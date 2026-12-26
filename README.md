@@ -1,6 +1,6 @@
 # command_platform
 
-本仓库是指控调度平台的公开单仓，用于统一保存设计、Phase 0 技术验证、Phase 1–8 实施方案、后续源码、契约与测试。目前已完成文档冻结和 Phase 0 技术验证，Phase 1 工程实施尚未启动。
+本仓库是指控调度平台的公开单仓，用于统一保存设计、Phase 0 技术验证、Phase 1–8 实施方案、源码、契约与测试。仓库已完成文档冻结、Phase 0 技术验证与预检，正在按切片推进 Phase 1 工程实施。
 
 ## 文档入口
 
@@ -10,11 +10,24 @@
 - [Phase 0 技术验证报告](docs/records/phase0/0.phase0-validation.md)
 - [第一阶段 Phase 0–8 联合审查](docs/records/stage1/1.10.stage1-joint-review.md)
 - [工程协作规则](AGENTS.md)
+- [开发与验证入口](CONTRIBUTING.md)
+- [Phase 1 实施记录](docs/records/phase1/1.phase1-record.md)
 
-设计与验收以 `docs/` 为准。根目录只保留项目入口、协作规则以及经明确授权的预检或工程配置文件。
+设计与验收以 `docs/` 为准。根目录提供项目入口、协作规则、锁定的 workspace 配置及可在 CI 复用的验证入口。
+
+## 快速验证
+
+```bash
+uv sync --all-packages --locked
+uv run --locked pytest -q
+uv run --locked python scripts/check_import_boundaries.py
+python3 scripts/check_docs.py
+docker compose -f infra/router/compose.yaml config --quiet
+```
 
 ## 当前状态
 
 - Phase 0：Z1–Z3 通过；Z4 原共用查询入口未通过，摘要与详情双入口方案已冻结，正式服务复验待实施。
-- Phase 1–8：设计与实施方案已冻结，全部工程验收用例均为 `NOT_STARTED`。
-- 仓库预检：`docs/` 基线已建立；预检完成后按 Phase 1 的 PR01–PR11 逐步实施。
+- Phase 1：PR01 建立 Python 3.12 workspace、公开包边界、隔离 Router 配置和基础 CI；其余切片尚未开始。
+- Phase 2–8：设计与实施方案已冻结，全部工程验收用例仍为 `NOT_STARTED`。
+- 仓库预检：已完成，后续工程改动均通过短分支与 PR 合并。

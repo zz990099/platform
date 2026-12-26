@@ -1,0 +1,11 @@
+{
+  "python": "3.12.13",
+  "uv": "0.11.23",
+  "protobuf_runtime": "7.37.1",
+  "zenoh_python": "1.10.2",
+  "protoc": "3.20.3",
+  "buf": "1.76.0",
+  "checkout_action": "3d3c42e5aac5ba805825da76410c181273ba90b1",
+  "setup_uv_action": "36300bab3f61b84e19f32b6bd26b7897f3c7e951",
+  "zenoh_router_image": "eclipse/zenoh:1.10.2"
+}

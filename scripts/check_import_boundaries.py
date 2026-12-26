@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Reject dependency-direction violations between public workspace packages."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import sys
+from pathlib import Path
+
+FORBIDDEN: dict[str, frozenset[str]] = {
+    "sdk/src": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "contracts/src": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_sdk",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "utils/src": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_contracts",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+}
+
+
+def imported_roots(tree: ast.AST) -> list[tuple[int, str]]:
+    """Return imported top-level module roots with source line numbers."""
+    imports: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imports.append((node.lineno, alias.name.split(".", 1)[0]))
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            imports.append((node.lineno, node.module.split(".", 1)[0]))
+    return imports
+
+
+def collect_violations(root: Path) -> tuple[int, list[str]]:
+    """Inspect configured source trees and return file count plus violations."""
+    file_count = 0
+    violations: list[str] = []
+    for source_name, forbidden_roots in FORBIDDEN.items():
+        source_root = root / source_name
+        if not source_root.exists():
+            continue
+        for path in sorted(source_root.rglob("*.py")):
+            file_count += 1
+            tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+            relative = path.relative_to(root).as_posix()
+            for line, imported_root in imported_roots(tree):
+                if imported_root in forbidden_roots:
+                    violations.append(f"{relative}:{line}: forbidden import root {imported_root!r}")
+    return file_count, violations
+
+
+def parse_args() -> argparse.Namespace:
+    """Parse command-line arguments."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--root",
+        type=Path,
+        default=Path.cwd(),
+        help="Repository root to inspect (defaults to the current directory)",
+    )
+    return parser.parse_args()
+
+
+def main() -> int:
+    """Run import-boundary checks and return the process exit code."""
+    args = parse_args()
+    file_count, violations = collect_violations(args.root.resolve())
+    if violations:
+        print("Import boundary checks failed:", file=sys.stderr)
+        for violation in violations:
+            print(f" - {violation}", file=sys.stderr)
+        return 1
+    print(f"Import boundary checks passed: {file_count} Python source files.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

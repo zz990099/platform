@@ -1,0 +1,18 @@
+{
+  "name": "command_platform",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "remoteUser": "vscode",
+  "postCreateCommand": "uv sync --all-packages --locked",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "bufbuild.vscode-buf",
+        "charliermarsh.ruff",
+        "ms-python.python",
+        "ms-python.vscode-pylance"
+      ]
+    }
+  }
+}

@@ -1,0 +1,65 @@
+[project]
+name = "command-platform-workspace"
+version = "0.0.0"
+description = "Workspace root for the command_platform project"
+requires-python = ">=3.12,<3.13"
+
+[dependency-groups]
+dev = [
+  "coverage[toml]==7.18.0",
+  "pyright==1.1.414",
+  "pytest==8.4.2",
+  "pytest-asyncio==1.5.0",
+  "ruff==0.17.8",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev"]
+
+[tool.uv.workspace]
+members = ["contracts", "sdk", "utils"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["contracts/src", "sdk/src", "utils/src", "scripts", "tests"]
+extend-exclude = [
+  ".artifacts",
+  ".venv",
+  "docs",
+  "node_modules",
+  "web",
+]
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "RUF", "SIM", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = [
+  "command_platform_contracts",
+  "command_platform_sdk",
+  "command_platform_utils",
+]
+
+[tool.pyright]
+pythonVersion = "3.12"
+typeCheckingMode = "strict"
+include = ["contracts/src", "sdk/src", "utils/src", "scripts"]
+exclude = [".artifacts", ".venv", "**/__pycache__"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["-ra"]
+
+[tool.coverage.run]
+branch = true
+source = [
+  "command_platform_contracts",
+  "command_platform_sdk",
+  "command_platform_utils",
+]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true

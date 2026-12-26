@@ -9,6 +9,8 @@
 3. Git 网络操作只使用本仓库配置的本地 SSH key。fetch、pull、push 和远端引用核对通过 SSH remote 完成，实际使用前核对 origin 的读取与推送地址和 SSH 身份均为 GITHUB_LOGIN。私钥、本机路径和 SSH 细节只留在仓库本地 Git 配置或本机 SSH agent，不改全局 SSH 配置，不写入公开文件、提交或报告。
 4. MCP 未连接、缺少所需工具、PAT scope/资源权限不足或返回不完整时，记录具体缺口并暂停依赖该能力的步骤，向用户说明需要补齐的最小 MCP/PAT 权限。不得切换工具、账号或权限绕过，不得用 gh、gh api、浏览器登录或直接 HTTP 请求替代。认证不符、权限拒绝和分支保护不得绕过。写入超时先通过 MCP 回查状态，无法确定是否成功时暂停该写入，避免重复 PR、评论或合并。
 5. 只允许 Squash and merge。只能使用能同时明确指定 squash 和已审 head 完整 SHA 的 MCP 合并工具，并按实际参数定义传值。MCP 缺少任一保证、工具不可用或权限被拒绝时停止合并并报告，不得用 gh 或其他通道代替。
+6. Actions 运行、job 和日志必须通过 GitHub MCP 核验。需要时确认当前 MCP 已暴露 `actions_list`、`actions_get`、`get_job_logs`；远程 GitHub MCP 可通过 `X-MCP-Toolsets: default,actions` 启用 Actions 工具集。修改 MCP 配置后必须重载会话，未重载的旧工具列表不能代表新配置未生效，也不能作为切换工具通道的理由。
+7. PAT 只保存在仓库外的本机环境变量或密钥注入中，不读取、打印或提交令牌。出现 403 时按实际失败操作核对目标仓库的最小权限：PR 创建、审查和合并通常需要 Pull requests 读写，MCP 提交合并结果通常需要 Contents 读写，检查与运行读取需要 Checks、Commit statuses、Actions 只读，规则与仓库设置读取通常需要 Administration 只读；涉及 `.github/workflows` 变更时按 GitHub 服务端要求补充 Workflows 权限。不得扩大账号权限或改用其他身份绕过。
 
 ## 工作方式
 
@@ -18,9 +20,18 @@
 - 使用仓库锁定工具与 CI 相同入口。按切片检查格式、静态类型、契约、单元和集成测试、覆盖率及安装边界。异步路径覆盖取消、超时、竞态及清理。禁止降门槛、跳过失败或虚构实测。尚未建立的命令以实施方案为准，落地后更新本文件。
 - 保护无关变更。禁止强推、破坏性清理、提交本机身份备忘、私有提示词、凭据和原始现场日志。公开 PR 和日志必须脱敏。
 
+## 工程命令与边界
+
+- 工具版本记录在 `toolchain.lock.json`，Python 固定在 `.python-version`，全部 Python 依赖由根 `pyproject.toml` 与 `uv.lock` 锁定。
+- 当前公共包为 `sdk/`、`contracts/`、`utils/`。SDK 只依赖 Zenoh 与 Protobuf，不依赖 utils 或业务内部包；contracts 只承载公开协议；utils 只依赖公开 SDK。边界由 `scripts/check_import_boundaries.py` 检查，负例不得删减。
+- 基础同步、构建和检查入口：`uv sync --all-packages --locked`、`uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels`、`uv run --locked ruff format --check .`、`uv run --locked ruff check .`、`uv run --locked pyright`、`uv run --locked pytest -q`、`python3 scripts/check_docs.py`、`docker compose -f infra/router/compose.yaml config --quiet`。
+- 隔离 Router 使用 `infra/router/compose.yaml` 与同目录的 `router.json5`，仅绑定宿主机回环地址。测试只能使用隔离端口、临时配置和测试身份，不接触用户现有服务。
+- 后续切片落地后，把真实命令、依赖变化、覆盖门槛和独立安装入口同步到本节；不得让文档示例脱离可执行配置。
+
 ## PR 与交接
 
 - 仅明确授权的空仓文档基线允许直推 main。后续从最新 origin/main 创建短分支，每个切片默认一个 PR。只暂存本次路径，检查完整差异和 git diff --cached --check，先自测、自审再提交。
-- 提交后重新读取实际 PR 差异，逐项核对验收、风险和测试。以 COMMENT 记录所审 SHA 和结论。同账号自审不能替代规定的独立批准。修复后重新审查。
-- 合并前复核目标、base、head、审批、讨论、冲突与预期检查。仅合并获授权且实际通过的 PR。基线或 head 改变后重新验证。禁止管理员绕过。合并后回查合并 SHA、origin/main 包含关系及主分支 CI，安全快进同步。
-- 阶段记录保留失败、修正与证据。预检和持续实施的本地检查点放在 Git 公共目录的 command-platform/ 下。恢复时核验远端实际状态，区分已合并、自动验证通过和现场验收通过。
+- 提交后重新读取实际 PR 差异，逐项核对验收、风险和测试。以 COMMENT 记录所审 SHA 和结论。同账号自审不能替代规定的独立批准。修复后重新审查。`chatgpt-codex-connector[bot]` 等自动 Codex 审查评论可能因额度或服务状态失败，不属于仓库必需检查或正式审批；应以 MCP 返回的 check runs、review threads、分支规则和实际审批为准。
+- 合并前复核目标、base、head、审批、讨论、冲突与预期检查。仅合并获授权且实际通过的 PR。基线或 head 改变后重新验证。禁止管理员绕过。合并后通过 MCP 回读 merge SHA、单父、合并参数和 `main` push CI，并用 SSH fetch 核对 merge tree 与已审 head tree、共同父版本及 `origin/main` 包含关系，再快进同步本地 `main`。PR 检查绿色不能代替 `main` 合并后检查。
+- Squash 合并后源分支通常不再是 `main` 的祖先。只有确认为同一 fork/仓库、对应 PR 已精确合并、源 head 无追加提交且 squash tree 已完整进入 `main` 后，才可删除源分支：先通过 SSH 删除远端分支，再 prune 并删除本地分支，保留 `main`。不得删除来源不明或未确认合并的分支。
+- 阶段记录保留失败、修正与证据。预检和持续实施的本地检查点必须放在真实 Git 公共目录的 `command-platform/` 下，不纳入版本库。兼容旧 Git 时用 `git rev-parse --git-common-dir` 并对相对路径相对仓库根解析，禁止假设 `--path-format=absolute` 可用；写入后核对路径确在 Git 元数据目录，且 `git status --porcelain` 不为状态文件产生未跟踪项。恢复时核验远端实际状态，区分已合并、自动验证通过和现场验收通过。

@@ -1,0 +1,59 @@
+name: Workspace checks
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: workspace-check-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  workspace-check:
+    name: workspace-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: "0.11.23"
+          python-version: "3.12.13"
+          enable-cache: true
+
+      - name: Synchronize and build workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv python install 3.12.13
+          uv sync --all-packages --locked
+          uv sync --all-packages --locked
+          uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels
+          git diff --exit-code -- uv.lock
+
+      - name: Run static boundaries and tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked ruff format --check .
+          uv run --locked ruff check .
+          uv run --locked pyright
+          uv run --locked python scripts/check_import_boundaries.py
+          uv run --locked pytest -q
+
+      - name: Validate Router Compose configuration
+        shell: bash
+        run: docker compose -f infra/router/compose.yaml config --quiet
