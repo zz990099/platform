@@ -1,0 +1,53 @@
+syntax = "proto3";
+
+package command_platform.devices.v1;
+
+import "command_platform/common/v1/geometry.proto";
+import "command_platform_sdk/platform/contract/v1/error.proto";
+import "google/protobuf/timestamp.proto";
+
+message DeviceInfo {
+  string device_id = 1;
+  string name = 2;
+  string device_type = 3;
+  string adapter_name = 4;
+  repeated string supported_actions = 5;
+  repeated string supported_services = 6;
+  repeated string supported_events = 7;
+}
+
+message DeviceState {
+  string device_id = 1;
+  bool connected = 2;
+  google.protobuf.Timestamp observed_at = 3;
+  command_platform.common.v1.Pose pose = 4;
+  optional double battery_percent = 5;
+}
+
+message DeviceRecord {
+  DeviceInfo info = 1;
+  DeviceState state = 2;
+}
+
+message ListDevicesRequest {}
+
+message ListDevicesReply {
+  repeated DeviceInfo devices = 1;
+  platform.contract.v1.Error error = 2;
+}
+
+message GetDeviceRequest {
+  string device_id = 1;
+}
+
+message GetDeviceReply {
+  oneof outcome {
+    DeviceRecord device = 1;
+    platform.contract.v1.Error error = 2;
+  }
+}
+
+service DeviceCatalog {
+  rpc ListDevices(ListDevicesRequest) returns (ListDevicesReply);
+  rpc GetDevice(GetDeviceRequest) returns (GetDeviceReply);
+}

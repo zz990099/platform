@@ -37,9 +37,17 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
     ),
     "command_platform_contracts": (
         "command_platform/py.typed",
+        "command_platform/common/__init__.pyi",
+        "command_platform/common/v1/__init__.pyi",
+        "command_platform/common/v1/geometry_pb2.pyi",
+        "command_platform/common/v1/task_pb2.pyi",
         "command_platform/contracts/v1/compute_pb2.pyi",
         "command_platform/contracts/v1/ping_pb2.pyi",
         "command_platform/contracts/v1/telemetry_pb2.pyi",
+        "command_platform/devices/__init__.pyi",
+        "command_platform/devices/v1/__init__.pyi",
+        "command_platform/devices/v1/device_pb2.pyi",
+        "command_platform/devices/v1/navigation_pb2.pyi",
         "command_platform_contracts/py.typed",
     ),
     "command_platform_utils": (
@@ -59,7 +67,9 @@ from pathlib import Path
 
 import command_platform_sdk
 import command_platform_contracts
+from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.contracts.v1 import compute_pb2, ping_pb2, telemetry_pb2
+from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform_sdk import ActionSpec, Node, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
 
@@ -93,6 +103,8 @@ assert (contracts_root / "py.typed").is_file()
 assert (contracts_root / "contracts" / "v1" / "compute_pb2.pyi").is_file()
 assert (contracts_root / "contracts" / "v1" / "ping_pb2.pyi").is_file()
 assert (contracts_root / "contracts" / "v1" / "telemetry_pb2.pyi").is_file()
+assert (contracts_root / "devices" / "v1" / "device_pb2.pyi").is_file()
+assert (contracts_root / "devices" / "v1" / "navigation_pb2.pyi").is_file()
 
 for entry in sys.path:
     normalized = entry.replace("\\\\", "/")
@@ -117,8 +129,32 @@ ping_spec: ServiceSpec[ping_pb2.PingRequest, ping_pb2.PingReply] = ServiceSpec(
 )
 assert ping_spec.contract == "command_platform.contracts.v1.Calculator.Ping"
 
+navigate_method = (
+    navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name["Navigate"]
+)
+navigate_spec = ActionSpec(
+    navigate_method,
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+)
+assert navigate_spec.contract == "command_platform.devices.v1.Navigation.Navigate"
+
+list_method = (
+    device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"].methods_by_name["ListDevices"]
+)
+list_spec = ServiceSpec(
+    list_method,
+    device_pb2.ListDevicesRequest,
+    device_pb2.ListDevicesReply,
+)
+assert list_spec.contract == "command_platform.devices.v1.DeviceCatalog.ListDevices"
+
 telemetry = telemetry_pb2.Telemetry(source_id="wheel-check", value=1.5, sequence=2)
 assert telemetry_pb2.Telemetry.FromString(telemetry.SerializeToString()) == telemetry
+position = geometry_pb2.LocalPosition(frame_id="map1", x=0.0, y=0.0, z=0.0)
+assert geometry_pb2.LocalPosition.FromString(position.SerializeToString()) == position
+assert task_pb2.TaskHeader(task_id="wheel-check").task_id == "wheel-check"
 assert action_pb2.GoalStatus.GOAL_STATUS_SUCCEEDED
 assert error_pb2.ErrorCode.ERROR_CODE_BUSY
 assert Node.__module__ == "command_platform_sdk.node"

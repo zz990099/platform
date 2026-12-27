@@ -7,10 +7,15 @@ name = "command-platform-utils"
 version = "0.1.0"
 description = "Higher-level utilities built on the command_platform SDK"
 requires-python = ">=3.12,<3.13"
-dependencies = ["command-platform-sdk==0.1.0"]
+dependencies = [
+  "command-platform-sdk==0.1.0",
+  "command-platform-contracts==0.1.0",
+  "pyyaml==6.0.3",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/command_platform_utils"]
 
 [tool.uv.sources]
 command-platform-sdk = { workspace = true }
+command-platform-contracts = { workspace = true }

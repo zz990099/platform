@@ -32,6 +32,27 @@
       "line_min": 95.0,
       "branch_min": 95.0,
       "required": true
+    },
+    {
+      "name": "device_devkit",
+      "include": ["device_devkit/src/device_devkit/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
+    },
+    {
+      "name": "device_manager",
+      "include": ["device_manager/src/device_manager/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
+    },
+    {
+      "name": "mock_adapter",
+      "include": ["adapters/mock/src/mock_adapter/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
     }
   ],
   "changed_lines_min": 90.0

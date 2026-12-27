@@ -1,0 +1,1 @@
+"""Common public device contracts."""

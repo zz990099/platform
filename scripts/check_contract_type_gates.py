@@ -16,6 +16,7 @@ PYRIGHT = Path(sys.executable).with_name("pyright")
 
 POSITIVE_SAMPLE = """\
 from command_platform.contracts.v1 import compute_pb2, ping_pb2
+from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform_sdk import ActionSpec, ServiceHandler, ServiceSpec
 
 compute_method = (
@@ -43,8 +44,37 @@ async def handle_ping(request: ping_pb2.PingRequest) -> ping_pb2.PingReply:
     return ping_pb2.PingReply(message=request.message)
 
 handler: ServiceHandler[ping_pb2.PingRequest, ping_pb2.PingReply] = handle_ping
+
+navigate_method = (
+    navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name["Navigate"]
+)
+navigate_spec: ActionSpec[
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+] = ActionSpec(
+    navigate_method,
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+)
+
+list_method = (
+    device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"].methods_by_name["ListDevices"]
+)
+list_spec: ServiceSpec[
+    device_pb2.ListDevicesRequest,
+    device_pb2.ListDevicesReply,
+] = ServiceSpec(
+    list_method,
+    device_pb2.ListDevicesRequest,
+    device_pb2.ListDevicesReply,
+)
+
 assert compute_spec.contract == compute_method.full_name
 assert ping_spec.contract == ping_method.full_name
+assert navigate_spec.contract == navigate_method.full_name
+assert list_spec.contract == list_method.full_name
 assert handler is handle_ping
 """
 
@@ -109,12 +139,31 @@ async def wrong_handler(request: ping_pb2.PingRequest) -> telemetry_pb2.Telemetr
 handler: ServiceHandler[ping_pb2.PingRequest, ping_pb2.PingReply] = wrong_handler
 """
 
+WRONG_NAVIGATE_GOAL_SAMPLE = """\
+from command_platform.common.v1 import geometry_pb2
+from command_platform.devices.v1 import navigation_pb2
+from command_platform_sdk import ActionSpec
+
+method = navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name["Navigate"]
+spec: ActionSpec[
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+] = ActionSpec(
+    method,
+    geometry_pb2.LocalPosition,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+)
+"""
+
 SAMPLES = {
     "positive.py": POSITIVE_SAMPLE,
     "wrong_goal.py": WRONG_GOAL_SAMPLE,
     "wrong_feedback.py": WRONG_FEEDBACK_SAMPLE,
     "wrong_result.py": WRONG_RESULT_SAMPLE,
     "wrong_handler.py": WRONG_HANDLER_SAMPLE,
+    "wrong_navigate_goal.py": WRONG_NAVIGATE_GOAL_SAMPLE,
 }
 
 
@@ -194,7 +243,13 @@ def main() -> int:
             "positive contract sample failed Pyright:\n  "
             + "\n  ".join(errors_by_file["positive.py"])
         )
-    for negative in ("wrong_goal.py", "wrong_feedback.py", "wrong_result.py", "wrong_handler.py"):
+    for negative in (
+        "wrong_goal.py",
+        "wrong_feedback.py",
+        "wrong_result.py",
+        "wrong_handler.py",
+        "wrong_navigate_goal.py",
+    ):
         if not errors_by_file.get(negative):
             failures.append(f"Pyright did not reject negative sample {negative}")
     unexpected = sorted(set(errors_by_file) - set(SAMPLES))
@@ -209,7 +264,8 @@ def main() -> int:
 
     print(
         "Contract type gates passed: positive sample clean; "
-        "Goal, Feedback, Result, and handler substitutions rejected by Pyright strict."
+        "Compute/Navigate bindings accepted; Goal, Feedback, Result, and handler substitutions "
+        "rejected by Pyright strict."
     )
     return 0
 

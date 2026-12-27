@@ -38,10 +38,40 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "utils/src": frozenset(
         {
             "builtin_tasks",
-            "command_platform_contracts",
             "device_devkit",
             "device_manager",
             "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "device_devkit/src": frozenset(
+        {
+            "builtin_tasks",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "device_manager/src": frozenset(
+        {
+            "builtin_tasks",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "adapters/mock/src": frozenset(
+        {
+            "builtin_tasks",
+            "device_manager",
             "resource_manager",
             "task_control",
             "task_devkit",
