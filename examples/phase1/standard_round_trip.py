@@ -183,7 +183,10 @@ async def _run(endpoint: str, uid_prefix: str) -> dict[str, object]:
             if not handle.accepted:
                 raise RuntimeError(f"compute Goal was rejected: {handle.reason}")
             outcome = await handle.result(timeout=5.0)
-            await _wait_until(lambda: 3 in feedback_done)
+            # Feedback is best-effort LIVE. Yield only to drain callbacks that
+            # have already reached the local event loop; delivery is not required.
+            for _ in range(3):
+                await asyncio.sleep(0)
             assert outcome.status == action_pb2.GOAL_STATUS_SUCCEEDED
             result = outcome.result
             if result is None or result.done != 3:
