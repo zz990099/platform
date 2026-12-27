@@ -6,6 +6,7 @@ import ast
 from pathlib import Path
 
 import pytest
+from scripts.check_contract_install import validate_standard_result
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples" / "phase1"
@@ -61,3 +62,27 @@ def test_preemption_example_adds_utils_only_for_server() -> None:
     assert "SimpleActionServer" in preemption.read_text(encoding="utf-8")
     assert {"send_goal", "result"} <= _call_attributes(preemption)
     assert {"send_goal", "result"} <= _call_attributes(standard)
+
+
+def _standard_summary(feedback: list[int]) -> dict[str, object]:
+    """Build one successful standard-example summary for validator tests."""
+    return {
+        "action_done": 3,
+        "action_feedback": feedback,
+        "action_status": "SUCCEEDED",
+        "live_sequence": 2,
+        "service_reply": "pong:delivery",
+    }
+
+
+@pytest.mark.parametrize("feedback", [[], [3], [2, 3], [1, 2, 3]])
+def test_standard_delivery_accepts_lossy_action_feedback(feedback: list[int]) -> None:
+    """LIVE Action feedback may be absent or arrive as any ordered subset."""
+    validate_standard_result(_standard_summary(feedback))
+
+
+@pytest.mark.parametrize("feedback", [[0], [4], [1, 1], [3, 2], [1, 4]])
+def test_standard_delivery_rejects_invalid_action_feedback(feedback: list[int]) -> None:
+    """Observed feedback must remain in range without duplicates or reordering."""
+    with pytest.raises(RuntimeError, match="ordered subset"):
+        validate_standard_result(_standard_summary(feedback))

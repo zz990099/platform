@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
@@ -534,8 +535,13 @@ def validate_standard_result(summary: dict[str, object]) -> None:
         require_int(item, "action_feedback item")
         for item in require_list(summary.get("action_feedback"), "action_feedback")
     ]
-    if feedback != [1, 2, 3]:
-        raise RuntimeError(f"standard example Action feedback was {feedback!r}")
+    if any(value not in (1, 2, 3) for value in feedback) or any(
+        left >= right for left, right in pairwise(feedback)
+    ):
+        raise RuntimeError(
+            f"standard example Action feedback was {feedback!r}; "
+            "expected an ordered subset of [1, 2, 3]"
+        )
 
 
 def validate_preemption_result(summary: dict[str, object]) -> None:
