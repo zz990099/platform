@@ -21,6 +21,7 @@ import command_platform_sdk
 from command_platform.contracts.v1 import compute_pb2, ping_pb2, telemetry_pb2
 from command_platform_sdk import (
     ActionSpec,
+    LiveRouter,
     Node,
     Service,
     ServiceCallError,
@@ -40,6 +41,7 @@ assert version("command-platform-contracts") == "0.1.0"
 assert "site-packages" in Path(command_platform_sdk.__file__).parts
 assert "site-packages" in Path(compute_pb2.__file__).parts
 assert Node.__module__ == "command_platform_sdk.node"
+assert LiveRouter.__module__ == "command_platform_sdk.live"
 assert Service.__module__ == "command_platform_sdk.service"
 assert ServiceClient.__module__ == "command_platform_sdk.service"
 assert issubclass(ServiceRejectedError, ServiceCallError)

@@ -16,6 +16,7 @@ def test_sdk_package_exports_its_version() -> None:
         "ActionEndpoints",
         "ContractValidationError",
         "InvalidUidError",
+        "LiveRouter",
         "Node",
         "NodeClosedError",
         "Publisher",

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import math
 import threading
 from collections.abc import Callable
@@ -15,6 +14,7 @@ from typing import Self, cast
 import zenoh
 from google.protobuf import message
 
+from command_platform_sdk.callbacks import require_async_callback
 from command_platform_sdk.node import NodeClosedError, SessionClosedError
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from command_platform_sdk.spec import ServiceHandler, ServiceSpec
@@ -110,17 +110,6 @@ class ServiceProtocolError(ServiceCallError):
         )
 
 
-def _require_async_callback(callback: object) -> None:
-    """Require an async callable suitable for a Service handler."""
-    if not callable(callback):
-        raise TypeError("service handler must be an async callable")
-    if inspect.iscoroutinefunction(callback):
-        return
-    if inspect.iscoroutinefunction(type(callback).__call__):
-        return
-    raise TypeError("service handler must be an async callable")
-
-
 def _require_capacity(capacity: object) -> int:
     """Require a positive integer handler capacity."""
     if isinstance(capacity, bool) or not isinstance(capacity, int):
@@ -203,7 +192,7 @@ class Service[RequestT: message.Message, ResponseT: message.Message]:
     ) -> None:
         if not isinstance(spec, ServiceSpec):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("spec must be a ServiceSpec")
-        _require_async_callback(handler)
+        require_async_callback(handler, label="service handler")
         validated_capacity = _require_capacity(capacity)
 
         self._uid = uid

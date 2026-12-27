@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import threading
 from collections import deque
 from collections.abc import Callable
@@ -14,6 +13,7 @@ from typing import TYPE_CHECKING, Self, cast
 import zenoh
 from google.protobuf import message
 
+from command_platform_sdk.callbacks import require_sync_callback
 from command_platform_sdk.spec import ServiceHandler, ServiceSpec
 from command_platform_sdk.uid import validate_uid
 
@@ -48,15 +48,6 @@ def _require_message_type(message_type: object) -> type[message.Message]:
     ):
         raise TypeError("message_type must be a generated Protobuf message class")
     return message_type
-
-
-def _require_sync_callback(callback: object) -> None:
-    """Require a synchronous subscription callback safe for async dispatch."""
-    if not callable(callback) or inspect.iscoroutinefunction(callback):
-        raise TypeError("subscription callback must be a synchronous callable")
-    call_method = type(callback).__call__
-    if inspect.iscoroutinefunction(call_method):
-        raise TypeError("subscription callback must be a synchronous callable")
 
 
 class _CallbackDispatcher[MessageT: message.Message]:
@@ -236,9 +227,10 @@ class Publisher[MessageT: message.Message]:
         _exc: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        self._close()
+        self.close()
 
-    def _close(self) -> None:
+    def close(self) -> None:
+        """Undeclare this publisher and release its Provider claim."""
         if self._closed:
             return
         self._closed = True
@@ -304,9 +296,10 @@ class Subscription[MessageT: message.Message]:
         _exc: BaseException | None,
         _traceback: TracebackType | None,
     ) -> None:
-        self._close()
+        self.close()
 
-    def _close(self) -> None:
+    def close(self) -> None:
+        """Discard queued samples and undeclare this subscription."""
         if self._closed:
             return
         self._dispatcher.close()
@@ -397,7 +390,7 @@ class Node:
         self._require_open()
         validated_uid = validate_uid(uid)
         validated_type = cast(type[MessageT], _require_message_type(message_type))
-        _require_sync_callback(callback)
+        require_sync_callback(callback, label="subscription callback")
         dispatcher = _CallbackDispatcher(
             loop=self._loop,
             callback=callback,
