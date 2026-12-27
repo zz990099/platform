@@ -158,3 +158,39 @@ def test_mock_adapter_importing_public_devkit_is_allowed(tmp_path: Path) -> None
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_resource_manager_importing_utils_is_rejected(tmp_path: Path) -> None:
+    """Resource Manager cannot depend on platform utility or device packages."""
+    source_file = tmp_path / "resource_manager" / "src" / "resource_manager" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("from command_platform_utils import FrameGraph\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform_utils'" in result.stderr
+
+
+def test_resource_manager_importing_contracts_and_sdk_is_allowed(tmp_path: Path) -> None:
+    """Resource Manager may depend only on public contracts and the SDK."""
+    source_file = tmp_path / "resource_manager" / "src" / "resource_manager" / "good.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.resources.v1 import resource_pb2\n"
+        "from command_platform_contracts.resources.v1.bindings import validate_claim\n"
+        "from command_platform_sdk import Node\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

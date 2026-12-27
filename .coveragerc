@@ -8,6 +8,7 @@ source =
     device_devkit
     device_manager
     mock_adapter
+    resource_manager
 omit =
     **/*_pb2.py
 

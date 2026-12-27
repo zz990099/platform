@@ -53,6 +53,13 @@
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
+    },
+    {
+      "name": "resource_manager",
+      "include": ["resource_manager/src/resource_manager/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
     }
   ],
   "changed_lines_min": 90.0

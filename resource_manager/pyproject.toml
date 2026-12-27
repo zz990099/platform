@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-resource-manager"
+version = "0.1.0"
+description = "In-memory resource arbitration for command_platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "command-platform-contracts==0.1.0",
+  "command-platform-sdk==0.1.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/resource_manager"]
+
+[tool.uv.sources]
+command-platform-contracts = { workspace = true }
+command-platform-sdk = { workspace = true }
