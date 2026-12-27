@@ -7,6 +7,7 @@ from typing import Any, cast
 import pytest
 from google.protobuf import message
 
+from command_platform.contracts.v1 import compute_pb2
 from device_devkit import DeviceAdapter, DeviceInstance
 from device_manager import (
     DeviceIndex,
@@ -134,7 +135,7 @@ def test_device_index_publishes_only_registered_instance_sources() -> None:
         device_id="UAV-001",
         factory=lambda: instance,
     )
-    payload = message.Message()
+    payload = compute_pb2.ComputeGoal(steps=1)
     index.publish_event(instance=instance, uid="mock/diagnostics", payload=payload)
     assert published == [(instance, "mock/diagnostics", payload)]
 
