@@ -69,6 +69,7 @@ dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-device-devkit" },
     { name = "command-platform-sdk" },
+    { name = "pyyaml" },
 ]
 
 [package.metadata]
@@ -76,6 +77,7 @@ requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
     { name = "command-platform-device-devkit", editable = "device_devkit" },
     { name = "command-platform-sdk", editable = "sdk" },
+    { name = "pyyaml", specifier = "==6.0.3" },
 ]
 
 [[package]]
