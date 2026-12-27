@@ -1,0 +1,13 @@
+resources:
+  bus:
+    type: mock_transport
+  discovery:
+    type: mock_discovery
+    config: {transport: bus}
+adapters:
+  - name: fleet_a
+    type: mock
+    config: {discovery: discovery, transport: bus, group: a}
+  - name: fleet_b
+    type: mock
+    config: {discovery: discovery, transport: bus, group: b}

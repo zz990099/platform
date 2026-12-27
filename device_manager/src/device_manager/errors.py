@@ -11,6 +11,38 @@ class DeviceManagerError(RuntimeError):
     """Base class for Device Manager startup, resource, and cleanup failures."""
 
 
+class DeviceOwnershipError(DeviceManagerError):
+    """Raised when a device identity belongs to a different Adapter configuration."""
+
+    def __init__(
+        self,
+        *,
+        device_id: str,
+        existing_adapter: str,
+        incoming_adapter: str,
+    ) -> None:
+        super().__init__(
+            f"device {device_id!r} belongs to Adapter config {existing_adapter!r}; "
+            f"config {incoming_adapter!r} cannot claim it"
+        )
+        self.device_id = device_id
+        self.existing_adapter = existing_adapter
+        self.incoming_adapter = incoming_adapter
+
+
+class DeviceIndexError(DeviceManagerError):
+    """Raised when an Adapter constructs an instance inconsistent with its registration."""
+
+
+class DeviceSourceError(DeviceManagerError):
+    """Raised when an instance attempts to publish as an unregistered device source."""
+
+    def __init__(self, *, device_id: str, uid: str) -> None:
+        super().__init__(f"device {device_id!r} is not the registered source for event {uid!r}")
+        self.device_id = device_id
+        self.uid = uid
+
+
 class PluginError(DeviceManagerError):
     """Raised when an entry-point plugin cannot be resolved or loaded."""
 

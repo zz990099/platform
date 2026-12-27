@@ -1113,3 +1113,115 @@ async def test_startup_cleanup_failure_is_added_to_primary_error(
         await DeviceManager.start(config, host=_RecordingHost())
     assert error.value.config_name == "resource_broken"
     assert [name for name, _ in error.value.cleanup_errors] == ["resource_good"]
+
+
+@pytest.mark.asyncio
+async def test_adapter_start_hooks_support_sync_and_async(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """All Adapter declarations are collected before sync/async start hooks run."""
+    events: list[str] = []
+
+    class SyncStartedAdapter(DeviceAdapter[SimpleNamespace]):
+        def start(self) -> None:
+            events.append("sync-start")
+
+    class AsyncStartedAdapter(DeviceAdapter[SimpleNamespace]):
+        async def start(self) -> None:
+            events.append("async-start")
+
+    created: list[DeviceAdapter[SimpleNamespace]] = []
+
+    def sync_factory(
+        context: AdapterContext,
+        config: SimpleNamespace,
+    ) -> DeviceAdapter[SimpleNamespace]:
+        adapter = SyncStartedAdapter(context, config)
+        events.append("sync-constructed")
+        created.append(adapter)
+        return adapter
+
+    def async_factory(
+        context: AdapterContext,
+        config: SimpleNamespace,
+    ) -> DeviceAdapter[SimpleNamespace]:
+        adapter = AsyncStartedAdapter(context, config)
+        events.append("async-constructed")
+        created.append(adapter)
+        return adapter
+
+    _install_entry_points(
+        monkeypatch,
+        {
+            (ADAPTER_PLUGIN_GROUP, "sync"): [sync_factory],
+            (ADAPTER_PLUGIN_GROUP, "async"): [async_factory],
+        },
+    )
+    manager = await DeviceManager.start(
+        DeviceManagerConfig(
+            resources=(),
+            adapters=(
+                AdapterConfig("fleet_a", "sync", {}),
+                AdapterConfig("fleet_b", "async", {}),
+            ),
+        ),
+        host=_RecordingHost(),
+    )
+    assert events == [
+        "sync-constructed",
+        "async-constructed",
+        "sync-start",
+        "async-start",
+    ]
+    assert len(created) == 2
+    await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_adapter_start_failure_rolls_back_started_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A start failure reports the Adapter name and closes already-started objects."""
+    log: list[str] = []
+
+    class StartedAdapter(DeviceAdapter[SimpleNamespace]):
+        def start(self) -> None:
+            log.append("started")
+
+        def close(self) -> None:
+            log.append("closed")
+
+    class FailingStartAdapter(DeviceAdapter[SimpleNamespace]):
+        async def start(self) -> None:
+            raise RuntimeError("start boom")
+
+    def started_factory(
+        context: AdapterContext,
+        config: SimpleNamespace,
+    ) -> DeviceAdapter[SimpleNamespace]:
+        return StartedAdapter(context, config)
+
+    def failing_factory(
+        context: AdapterContext,
+        config: SimpleNamespace,
+    ) -> DeviceAdapter[SimpleNamespace]:
+        return FailingStartAdapter(context, config)
+
+    _install_entry_points(
+        monkeypatch,
+        {
+            (ADAPTER_PLUGIN_GROUP, "started"): [started_factory],
+            (ADAPTER_PLUGIN_GROUP, "failing"): [failing_factory],
+        },
+    )
+    config = DeviceManagerConfig(
+        resources=(),
+        adapters=(
+            AdapterConfig("fleet_a", "started", {}),
+            AdapterConfig("fleet_b", "failing", {}),
+        ),
+    )
+    with pytest.raises(StartupError, match=r"Adapter 'fleet_b'.*failed to start") as error:
+        await DeviceManager.start(config, host=_RecordingHost())
+    assert error.value.config_name == "fleet_b"
+    assert log == ["started", "closed"]
