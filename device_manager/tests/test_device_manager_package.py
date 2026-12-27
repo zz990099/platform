@@ -10,6 +10,27 @@ pytestmark = pytest.mark.unit
 
 
 def test_device_manager_exports_version() -> None:
-    """The package exposes one locked version."""
+    """The package exposes its locked version and public host API."""
     assert device_manager.__version__ == "0.1.0"
-    assert device_manager.__all__ == ["__version__"]
+    assert set(device_manager.__all__) == {
+        "ADAPTER_PLUGIN_GROUP",
+        "RESOURCE_PLUGIN_GROUP",
+        "AdapterConfig",
+        "ConfigurationError",
+        "DeviceManager",
+        "DeviceManagerCloseError",
+        "DeviceManagerConfig",
+        "DeviceManagerError",
+        "PluginError",
+        "ResourceCloseError",
+        "ResourceConfig",
+        "ResourceConflictError",
+        "ResourceContainerClosedError",
+        "ResourceNotFoundError",
+        "SharedResources",
+        "StartupError",
+        "__version__",
+        "load_device_manager_config",
+        "parse_device_manager_config",
+        "resolve_plugin",
+    }
