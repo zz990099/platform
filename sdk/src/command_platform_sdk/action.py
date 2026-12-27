@@ -31,6 +31,7 @@ from command_platform_sdk.uid import action_endpoints, validate_uid
 
 DEFAULT_ACTION_MAX_GOALS = 64
 DEFAULT_ACTION_RESULT_TIMEOUT = 3600.0
+DEFAULT_ACTION_RESULT_WAITERS = 64
 USER_CANCEL_REASON = "USER_CANCEL"
 
 
@@ -450,6 +451,17 @@ class ActionServer[
         return self._result_timeout
 
     @property
+    def result_waiter_count(self) -> int:
+        """Return the number of active held get_result queries."""
+        self._ensure_loop()
+        return self._active_result_waiter_count()
+
+    @property
+    def result_waiter_capacity(self) -> int:
+        """Return the fixed internal capacity for held get_result queries."""
+        return DEFAULT_ACTION_RESULT_WAITERS
+
+    @property
     def is_closed(self) -> bool:
         """Return whether this ActionServer has released its resources."""
         return self._closed
@@ -735,6 +747,15 @@ class ActionServer[
                 )
                 _drop_query(query)
                 return
+            if self._active_result_waiter_count() >= DEFAULT_ACTION_RESULT_WAITERS:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_BUSY,
+                    "RESULT_WAITERS_EXHAUSTED",
+                    "action result waiter capacity is exhausted",
+                )
+                _drop_query(query)
+                return
             task = self._loop.create_task(
                 self._wait_and_reply_get_result(query, record.result_future)
             )
@@ -1004,6 +1025,7 @@ class ActionServer[
                 await asyncio.gather(*tasks, return_exceptions=True)
             self._queryables.clear()
             self._goals.clear()
+            self._result_wait_tasks.clear()
         finally:
             self._on_close()
 
@@ -1042,6 +1064,10 @@ class ActionServer[
         ]
         for goal_id in expired:
             self._goals.pop(goal_id, None)
+
+    def _active_result_waiter_count(self) -> int:
+        """Count held Query reply tasks that have not completed yet."""
+        return sum(not task.done() for task in self._result_wait_tasks)
 
     def _default_scheduler(
         self,

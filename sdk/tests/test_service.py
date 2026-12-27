@@ -10,7 +10,7 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 
 import pytest
 import zenoh
@@ -71,33 +71,46 @@ class FakeReplyPlan:
 
 
 class FakeReplyHandler:
-    """Thread-safe reader double matching the native Handler receive contract."""
+    """Thread-safe native callback driver matching Query completion semantics."""
 
     def __init__(
         self,
         plan: FakeReplyPlan,
         token: zenoh.CancellationToken | None,
+        native_handler: object,
     ) -> None:
         self._replies: deque[FakeReplySpec] = deque(plan.replies)
         self._block_until_cancelled = plan.block_until_cancelled
         self._token = token
+        callback_handler = cast(Any, native_handler)
+        self._callback = cast(Callable[[object], None], callback_handler.callback)
+        drop = callback_handler.drop
+        if drop is None:
+            raise AssertionError("fake callback handler requires a drop callback")
+        self._drop = drop
         self.entered = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
 
-    def recv(self) -> object:
-        """Return the next planned reply, or terminate like a closed channel."""
-        if self._block_until_cancelled:
-            self.entered.set()
-            if self._token is None:
-                raise AssertionError("blocking fake reply requires a cancellation token")
-            deadline = time.monotonic() + 5.0
-            while not self._token.is_cancelled:
-                if time.monotonic() >= deadline:
-                    raise AssertionError("blocking fake reply was never cancelled")
-                time.sleep(0.001)
-            raise zenoh.ZError("channel is empty and closed")
-        if not self._replies:
-            raise zenoh.ZError("channel is empty and closed")
-        return _materialize_reply(self._replies.popleft())
+    def _run(self) -> None:
+        """Deliver planned replies through callbacks and signal completion via drop."""
+        try:
+            if self._block_until_cancelled:
+                self.entered.set()
+                if self._token is None:
+                    raise AssertionError("blocking fake reply requires a cancellation token")
+                deadline = time.monotonic() + 5.0
+                while not self._token.is_cancelled:
+                    if time.monotonic() >= deadline:
+                        raise AssertionError("blocking fake reply was never cancelled")
+                    time.sleep(0.001)
+                return
+            while self._replies:
+                if self._token is not None and self._token.is_cancelled:
+                    break
+                self._callback(_materialize_reply(self._replies.popleft()))
+        finally:
+            self._drop()
 
 
 def _materialize_reply(spec: FakeReplySpec) -> object:
@@ -237,8 +250,8 @@ class FakeQuerier:
         )
         plan = self.plans.popleft() if self.plans else FakeReplyPlan([])
         token = cast(zenoh.CancellationToken | None, cancellation_token)
-        self.last_handler = FakeReplyHandler(plan, token)
-        return self.last_handler
+        self.last_handler = FakeReplyHandler(plan, token, handler)
+        return None
 
     def undeclare(self) -> None:
         """Record one native Querier release."""
