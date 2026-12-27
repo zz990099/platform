@@ -12,8 +12,10 @@ from typing import Protocol, cast
 from google.protobuf import timestamp_pb2
 
 from command_platform.common.v1 import geometry_pb2
-from command_platform.devices.v1 import device_pb2
+from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform_sdk import ActionSpec, GoalContext, Outcome, ServiceSpec
 from device_devkit import AdapterContext, DeviceAdapter, DeviceInstance
+from mock_adapter.contracts.v1 import diagnostics_pb2
 from mock_adapter.resources import (
     DiscoveryAnnouncement,
     MockDeviceSession,
@@ -22,6 +24,30 @@ from mock_adapter.resources import (
 )
 
 _MAX_DIAGNOSTICS = 32
+_MIN_SPEED_MPS = 0.1
+_MAX_SPEED_MPS = 2.0
+_NAVIGATION_SERVICE = navigation_pb2.DESCRIPTOR.services_by_name["Navigation"]
+NAVIGATE_UID = "navigation/navigate"
+GET_LIMITS_UID = "navigation/get_limits"
+DIAGNOSTICS_UID = "mock/diagnostics"
+NAVIGATE_SPEC: ActionSpec[
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+] = ActionSpec(
+    _NAVIGATION_SERVICE.methods_by_name["Navigate"],
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+)
+GET_LIMITS_SPEC: ServiceSpec[
+    navigation_pb2.GetLimitsRequest,
+    navigation_pb2.GetLimitsReply,
+] = ServiceSpec(
+    _NAVIGATION_SERVICE.methods_by_name["GetLimits"],
+    navigation_pb2.GetLimitsRequest,
+    navigation_pb2.GetLimitsReply,
+)
 
 
 class _AdapterSettings(Protocol):
@@ -155,6 +181,63 @@ class MockInstance(DeviceInstance):
             state.battery_percent = self._battery_percent
         return state
 
+    async def get_limits(
+        self,
+        request: navigation_pb2.GetLimitsRequest,
+    ) -> navigation_pb2.GetLimitsReply:
+        """Return the fixed read-only navigation limits for this mock device."""
+        del request
+        return navigation_pb2.GetLimitsReply(
+            limits=navigation_pb2.NavigationLimits(
+                min_speed_mps=_MIN_SPEED_MPS,
+                max_speed_mps=_MAX_SPEED_MPS,
+            )
+        )
+
+    async def navigate(
+        self,
+        context: GoalContext[navigation_pb2.NavigateGoal, navigation_pb2.NavigateFeedback],
+    ) -> Outcome[navigation_pb2.NavigateResult]:
+        """Validate one Phase 2 mock Goal and apply its local target to the snapshot."""
+        goal = context.goal
+        if not isinstance(goal, navigation_pb2.NavigateGoal):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("mock navigation requires a NavigateGoal")
+        if not goal.header.task_id.strip():
+            return Outcome.aborted("INVALID_TASK_ID")
+        if goal.device_id != self.device_id:
+            return Outcome.aborted("DEVICE_NOT_FOUND")
+        if goal.target.WhichOneof("value") != "local":
+            return Outcome.aborted("UNSUPPORTED_FRAME")
+        target = goal.target.local
+        if (
+            not math.isfinite(target.x)
+            or not math.isfinite(target.y)
+            or not math.isfinite(target.z)
+            or target.z != 0.0
+        ):
+            return Outcome.aborted("UNSUPPORTED_FRAME")
+        if (
+            not math.isfinite(goal.speed_mps)
+            or goal.speed_mps < _MIN_SPEED_MPS
+            or goal.speed_mps > _MAX_SPEED_MPS
+        ):
+            return Outcome.aborted("INVALID_SPEED")
+        if self._pose is None or self._pose.position.local.frame_id != target.frame_id:
+            return Outcome.aborted("UNSUPPORTED_FRAME")
+        if context.cancel_requested:
+            return Outcome.canceled("USER_CANCEL")
+
+        destination = _copy_pose(self._pose)
+        destination.position.CopyFrom(goal.target)
+        self._pose = destination
+        self.update_state(self.to_device_state())
+        return Outcome.succeeded(
+            navigation_pb2.NavigateResult(
+                final_position=goal.target,
+                remaining_distance_m=0.0,
+            )
+        )
+
 
 class MockAdapter(DeviceAdapter[SimpleNamespace]):
     """In-memory Adapter sharing transport and discovery with other config instances."""
@@ -180,6 +263,9 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
         self._errors: deque[str] = deque(maxlen=_MAX_DIAGNOSTICS)
         self._lock = threading.RLock()
         self._closed = False
+        self.register_action(NAVIGATE_UID, NAVIGATE_SPEC, MockInstance.navigate)
+        self.register_service(GET_LIMITS_UID, GET_LIMITS_SPEC, MockInstance.get_limits)
+        self.register_event(DIAGNOSTICS_UID, diagnostics_pb2.MockDiagnostics)
 
     @property
     def discovery_errors(self) -> tuple[str, ...]:
@@ -224,6 +310,12 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
         with self._lock:
             self._errors.append(f"{device_id}: {type(exc).__name__}: {exc}")
 
+    def _sync_state(self, instance: MockInstance) -> None:
+        try:
+            instance.update_state(instance.to_device_state())
+        except Exception as exc:
+            self._record_error(instance.device_id, exc)
+
     def on_discovered(self, announcement: DiscoveryAnnouncement) -> None:
         """Apply one announcement for this Adapter's group on its event loop."""
         if self._closed or announcement.group != self._group:
@@ -254,13 +346,14 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
             self._record_error(announcement.device_id, exc)
             return
 
-        if created[0]:
-            return
         if not isinstance(instance, MockInstance):
             self._record_error(
                 announcement.device_id,
                 TypeError("indexed device is not a MockInstance"),
             )
+            return
+        if created[0]:
+            self._sync_state(instance)
             return
         try:
             if announcement.connected:
@@ -271,6 +364,7 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
                     and not current_session.closed
                 ):
                     instance.update_discovery(announcement)
+                    self._sync_state(instance)
                     return
                 session = self._transport.open_session(announcement.device_id)
                 self._sessions.add(session)
@@ -281,6 +375,7 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
                     session.close()
                     self._sessions.discard(session)
                     raise
+                self._sync_state(instance)
                 return
 
             current_session = instance.session
@@ -289,6 +384,7 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
             if current_session is not None:
                 current_session.close()
                 self._sessions.discard(current_session)
+            self._sync_state(instance)
         except Exception as exc:
             self._record_error(announcement.device_id, exc)
 

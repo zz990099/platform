@@ -43,6 +43,14 @@ class DeviceSourceError(DeviceManagerError):
         self.uid = uid
 
 
+class DeviceStateError(DeviceManagerError):
+    """Raised when a state update is not owned by the registered device instance."""
+
+    def __init__(self, *, device_id: str, detail: str) -> None:
+        super().__init__(f"invalid state update for device {device_id!r}: {detail}")
+        self.device_id = device_id
+
+
 class PluginError(DeviceManagerError):
     """Raised when an entry-point plugin cannot be resolved or loaded."""
 

@@ -8,12 +8,14 @@ import pytest
 from google.protobuf import message
 
 from command_platform.contracts.v1 import compute_pb2
+from command_platform.devices.v1 import device_pb2
 from device_devkit import DeviceAdapter, DeviceInstance
 from device_manager import (
     DeviceIndex,
     DeviceIndexError,
     DeviceOwnershipError,
     DeviceSourceError,
+    DeviceStateError,
 )
 
 pytestmark = pytest.mark.unit
@@ -37,7 +39,8 @@ def test_device_index_registers_once_and_rejects_other_adapters() -> None:
     """One site index returns the existing instance and refuses cross-adapter claims."""
     published: list[tuple[DeviceInstance, str, message.Message]] = []
     index = DeviceIndex(
-        event_publisher=lambda instance, uid, payload: published.append((instance, uid, payload))
+        event_publisher=lambda instance, uid, payload: published.append((instance, uid, payload)),
+        state_publisher=lambda _instance, _state: None,
     )
     adapter_a = _NamedAdapter("fleet_a")
     adapter_b = _NamedAdapter("fleet_b")
@@ -79,7 +82,10 @@ def test_device_index_registers_once_and_rejects_other_adapters() -> None:
 
 def test_device_index_factory_failure_does_not_reserve_identity() -> None:
     """A failed factory leaves no entry, and a later discovery can register once."""
-    index = DeviceIndex(event_publisher=lambda _instance, _uid, _payload: None)
+    index = DeviceIndex(
+        event_publisher=lambda _instance, _uid, _payload: None,
+        state_publisher=lambda _instance, _state: None,
+    )
     adapter = _NamedAdapter("fleet_a")
     with pytest.raises(RuntimeError, match="factory failed"):
         index.get_or_create_instance(
@@ -102,7 +108,10 @@ def test_device_index_factory_failure_does_not_reserve_identity() -> None:
 
 def test_device_index_rejects_inconsistent_instance() -> None:
     """Constructed instances must match the requested Adapter and stable device id."""
-    index = DeviceIndex(event_publisher=lambda _instance, _uid, _payload: None)
+    index = DeviceIndex(
+        event_publisher=lambda _instance, _uid, _payload: None,
+        state_publisher=lambda _instance, _state: None,
+    )
     adapter_a = _NamedAdapter("fleet_a")
     adapter_b = _NamedAdapter("fleet_b")
     wrong_owner = _NamedInstance(adapter_b, "UAV-001")
@@ -126,7 +135,8 @@ def test_device_index_publishes_only_registered_instance_sources() -> None:
     """Event publication is allowed for the indexed instance and rejected otherwise."""
     published: list[tuple[DeviceInstance, str, message.Message]] = []
     index = DeviceIndex(
-        event_publisher=lambda instance, uid, payload: published.append((instance, uid, payload))
+        event_publisher=lambda instance, uid, payload: published.append((instance, uid, payload)),
+        state_publisher=lambda _instance, _state: None,
     )
     adapter = _NamedAdapter("fleet_a")
     instance = _NamedInstance(adapter, "UAV-001")
@@ -145,3 +155,55 @@ def test_device_index_publishes_only_registered_instance_sources() -> None:
     assert error.value.device_id == "UAV-001"
     assert error.value.uid == "mock/diagnostics"
     assert len(published) == 1
+
+
+def test_device_index_retains_and_publishes_defensive_state_snapshots() -> None:
+    """State snapshots are copied before storage/publication and require a real source."""
+    published: list[tuple[DeviceInstance, device_pb2.DeviceState]] = []
+    index = DeviceIndex(
+        event_publisher=lambda _instance, _uid, _payload: None,
+        state_publisher=lambda instance, state: published.append((instance, state)),
+    )
+    adapter = _NamedAdapter("fleet_a")
+    instance = _NamedInstance(adapter, "UAV-001")
+    index.get_or_create_instance(
+        adapter=adapter,
+        device_id="UAV-001",
+        factory=lambda: instance,
+    )
+    assert index.get_state("UAV-001") is None
+    assert index.get_state("unknown") is None
+
+    state = device_pb2.DeviceState(
+        device_id="UAV-001",
+        connected=True,
+        battery_percent=75.0,
+    )
+    index.update_state(instance=instance, state=state)
+    state.connected = False
+    state.battery_percent = 1.0
+    stored = index.get_state("UAV-001")
+    assert stored is not None
+    assert stored.connected
+    assert stored.battery_percent == 75.0
+    assert published[0][0] is instance
+    assert published[0][1].connected
+    published[0][1].connected = False
+    refreshed = index.get_state("UAV-001")
+    assert refreshed is not None
+    assert refreshed.connected
+
+    with pytest.raises(TypeError, match="DeviceState"):
+        index.update_state(instance=instance, state=cast(Any, object()))
+    with pytest.raises(DeviceStateError, match="registered device source") as wrong_source:
+        index.update_state(
+            instance=_NamedInstance(adapter, "UAV-001"),
+            state=device_pb2.DeviceState(device_id="UAV-001"),
+        )
+    assert wrong_source.value.device_id == "UAV-001"
+    with pytest.raises(DeviceStateError, match=r"does not match source") as wrong_id:
+        index.update_state(
+            instance=instance,
+            state=device_pb2.DeviceState(device_id="UAV-002"),
+        )
+    assert wrong_id.value.device_id == "UAV-001"

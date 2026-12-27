@@ -26,3 +26,11 @@ modules:
     breaking:
       use:
         - FILE
+
+  - path: adapters/mock/proto
+    lint:
+      use:
+        - STANDARD
+    breaking:
+      use:
+        - FILE
