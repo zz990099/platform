@@ -10,7 +10,11 @@ import sys
 from pathlib import Path
 from typing import Literal, cast
 
-from scripts.check_contract_install import (
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.check_contract_install import (  # noqa: E402
     EXPECTED_VERSION,
     FORBIDDEN_ARCHIVE_SUFFIXES,
     Artifact,
@@ -30,7 +34,6 @@ from scripts.check_contract_install import (
     temporary_workspace,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
 PHASE2_DISTRIBUTIONS = (
     "command_platform_sdk",
     "command_platform_contracts",
