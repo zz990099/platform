@@ -75,11 +75,26 @@ class _FakePublisher:
         self.session.undeclare_log.append(self.uid)
 
 
+@dataclass
+class _FakeQueryable:
+    uid: str
+    session: _FakeSession
+    undeclared: bool = False
+
+    def undeclare(self) -> None:
+        if self.undeclared:
+            raise RuntimeError("queryable already undeclared")
+        self.undeclared = True
+        self.session.queryable_undeclare_log.append(self.uid)
+
+
 class _FakeSession:
     def __init__(self) -> None:
         self.closed = False
         self.publishers: list[_FakePublisher] = []
+        self.queryables: list[_FakeQueryable] = []
         self.undeclare_log: list[str] = []
+        self.queryable_undeclare_log: list[str] = []
 
     def is_closed(self) -> bool:
         return self.closed
@@ -88,6 +103,18 @@ class _FakeSession:
         publisher = _FakePublisher(uid=str(uid), session=self)
         self.publishers.append(publisher)
         return publisher
+
+    def declare_queryable(
+        self,
+        uid: object,
+        _handler: object,
+        *,
+        complete: bool = False,
+    ) -> object:
+        assert complete
+        queryable = _FakeQueryable(uid=str(uid), session=self)
+        self.queryables.append(queryable)
+        return queryable
 
 
 @dataclass
@@ -1602,7 +1629,16 @@ async def test_node_close_guard_keeps_all_entities_available_until_goals_finish(
     assert node.is_closed
     assert server.is_closed
     assert publisher.is_closed
-    assert fake.undeclare_log == ["test/entity"]
+    assert fake.undeclare_log == [
+        "test/action/status",
+        "test/action/feedback",
+        "test/entity",
+    ]
+    assert fake.queryable_undeclare_log == [
+        "test/action/get_result",
+        "test/action/cancel",
+        "test/action/submit",
+    ]
     assert not native_session.is_closed()
     await node.close()
 

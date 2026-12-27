@@ -8,6 +8,20 @@ from command_platform_sdk.action import (
     GoalTerminalError,
     Outcome,
 )
+from command_platform_sdk.action_client import (
+    ActionCallError,
+    ActionCancelTimeoutError,
+    ActionClient,
+    ActionMultipleRepliesError,
+    ActionNotAcceptedError,
+    ActionProtocolError,
+    ActionResultTimeoutError,
+    ActionServerError,
+    ActionUnavailableError,
+    ActionUnknownGoalError,
+    GoalHandle,
+    SubmissionUnknown,
+)
 from command_platform_sdk.action_state_machine import InvalidGoalTransition
 from command_platform_sdk.live import LiveRouter
 from command_platform_sdk.node import (
@@ -48,12 +62,23 @@ __version__ = "0.1.0"
 
 __all__ = [
     "AcceptedGoal",
+    "ActionCallError",
+    "ActionCancelTimeoutError",
+    "ActionClient",
     "ActionEndpoints",
+    "ActionMultipleRepliesError",
+    "ActionNotAcceptedError",
+    "ActionProtocolError",
+    "ActionResultTimeoutError",
     "ActionServer",
+    "ActionServerError",
     "ActionSpec",
+    "ActionUnavailableError",
+    "ActionUnknownGoalError",
     "ActiveGoalsError",
     "ContractValidationError",
     "GoalContext",
+    "GoalHandle",
     "GoalScheduler",
     "GoalTerminalError",
     "InvalidGoalTransition",
@@ -74,6 +99,7 @@ __all__ = [
     "ServiceTimeoutError",
     "ServiceUnavailableError",
     "SessionClosedError",
+    "SubmissionUnknown",
     "Subscription",
     "SubscriptionCallback",
     "UidConflictError",

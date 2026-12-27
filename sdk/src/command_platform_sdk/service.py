@@ -17,13 +17,18 @@ from google.protobuf import message
 from command_platform_sdk.callbacks import require_async_callback
 from command_platform_sdk.node import NodeClosedError, SessionClosedError
 from command_platform_sdk.platform.contract.v1 import error_pb2
+from command_platform_sdk.query_transport import (
+    MAX_CAPTURED_REPLIES,
+    NATIVE_QUERY_TIMEOUT_SECONDS,
+    REPLY_CHANNEL_CAPACITY,
+    RawReply,
+    querier_matches,
+    read_replies,
+)
 from command_platform_sdk.spec import ServiceHandler, ServiceSpec
 
 _SERVICE_CONTRACT_PREFIX = b"command-platform.service.v1:"
 DEFAULT_SERVICE_CAPACITY = 64
-_MAX_CAPTURED_REPLIES = 64
-_REPLY_CHANNEL_CAPACITY = 8
-_NATIVE_QUERY_TIMEOUT_SECONDS = 365 * 24 * 60 * 60
 
 
 class ServiceCallError(RuntimeError):
@@ -158,13 +163,6 @@ def _drop_query(query: zenoh.Query) -> None:
     """Release one native Query exactly once."""
     with suppress(zenoh.ZError):
         query.drop()  # pyright: ignore[reportUnknownMemberType]
-
-
-def _queryable_matches(querier: zenoh.Querier) -> bool:
-    """Return the native matching state for one Querier."""
-    return bool(
-        querier.matching_status.matching  # pyright: ignore[reportAttributeAccessIssue, reportUnknownArgumentType, reportUnknownMemberType]
-    )
 
 
 @dataclass
@@ -427,62 +425,12 @@ class Service[RequestT: message.Message, ResponseT: message.Message]:
         await self.close()
 
 
-@dataclass(frozen=True)
-class _RawReply:
-    """Captured native reply bytes safe to carry from a reader thread."""
-
-    ok: bool
-    payload: bytes
-    attachment: bytes | None
-    is_put: bool
-
-
-def _capture_reply(reply: zenoh.Reply) -> _RawReply:
-    """Capture one native Reply into immutable bytes."""
-    sample = reply.ok
-    if sample is not None:
-        attachment = sample.attachment
-        return _RawReply(
-            ok=True,
-            payload=bytes(sample.payload),
-            attachment=bytes(attachment) if attachment is not None else None,
-            is_put=sample.kind == zenoh.SampleKind.PUT,
-        )
-    error = reply.err
-    if error is not None:
-        return _RawReply(
-            ok=False,
-            payload=bytes(error.payload),
-            attachment=None,
-            is_put=False,
-        )
-    return _RawReply(ok=False, payload=b"", attachment=None, is_put=False)
-
-
-def _read_replies(
-    handler: zenoh.Handler[zenoh.Reply],
-    token: zenoh.CancellationToken,
-    max_replies: int,
-) -> list[_RawReply]:
-    """Read all native replies until the Query channel closes or a cap is hit."""
-    replies: list[_RawReply] = []
-    while True:
-        try:
-            reply = handler.recv()
-        except zenoh.ZError:
-            return replies
-        replies.append(_capture_reply(reply))
-        if len(replies) >= max_replies:
-            token.cancel()  # pyright: ignore[reportUnknownMemberType]
-            return replies
-
-
 @dataclass(eq=False)
 class _ActiveCall:
     """One in-flight client call used for cancellation and shutdown cleanup."""
 
     token: zenoh.CancellationToken
-    reader: asyncio.Task[list[_RawReply]]
+    reader: asyncio.Task[list[RawReply]]
 
 
 class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
@@ -507,7 +455,7 @@ class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
             uid,
             target=zenoh.QueryTarget.ALL,
             consolidation=zenoh.ConsolidationMode.NONE,
-            timeout=_NATIVE_QUERY_TIMEOUT_SECONDS,
+            timeout=NATIVE_QUERY_TIMEOUT_SECONDS,
         )
 
     @property
@@ -528,7 +476,7 @@ class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
     @property
     def is_matching(self) -> bool:
         """Return whether a matching native Queryable is currently visible."""
-        return not self._closed and _queryable_matches(self._native)
+        return not self._closed and querier_matches(self._native)
 
     def _require_open(self) -> None:
         if self._closed:
@@ -550,13 +498,13 @@ class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
                 f"service {self._uid!r} expects {self._spec.request_type.__name__}, "
                 f"got {type(request).__name__}"
             )
-        if not _queryable_matches(self._native):
+        if not querier_matches(self._native):
             raise ServiceUnavailableError()
 
         token = zenoh.CancellationToken()
         try:
             handler = self._native.get(
-                handler=zenoh.handlers.FifoChannel(_REPLY_CHANNEL_CAPACITY),
+                handler=zenoh.handlers.FifoChannel(REPLY_CHANNEL_CAPACITY),
                 payload=request.SerializeToString(),
                 attachment=self._contract_bytes,
                 cancellation_token=token,  # pyright: ignore[reportArgumentType]
@@ -570,7 +518,7 @@ class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
             ) from exc
 
         reader = asyncio.create_task(
-            asyncio.to_thread(_read_replies, handler, token, _MAX_CAPTURED_REPLIES)
+            asyncio.to_thread(read_replies, handler, token, MAX_CAPTURED_REPLIES)
         )
         active = _ActiveCall(token=token, reader=reader)
         self._active_calls.append(active)
@@ -600,7 +548,7 @@ class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
                 self._active_calls.remove(active)
             token.cancel()  # pyright: ignore[reportUnknownMemberType]
 
-    def _decode_replies(self, raw_replies: list[_RawReply]) -> ResponseT:
+    def _decode_replies(self, raw_replies: list[RawReply]) -> ResponseT:
         """Validate the visible reply count, contract identity, and response type."""
         count = len(raw_replies)
         if count == 0:
