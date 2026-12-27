@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-sdk"
+version = "0.1.0"
+description = "Zenoh and Protobuf communication SDK for command_platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "eclipse-zenoh==1.10.2",
+  "protobuf==7.37.1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/command_platform_sdk"]

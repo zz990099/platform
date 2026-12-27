@@ -1,0 +1,14 @@
+services:
+  zenoh-router:
+    image: eclipse/zenoh:1.10.2
+    command:
+      - "--config"
+      - "/etc/zenoh/router.json5"
+    ports:
+      - "127.0.0.1:${ZENOH_TEST_PORT:-17447}:7447"
+    read_only: true
+    restart: "no"
+    tmpfs:
+      - /tmp
+    volumes:
+      - ./router.json5:/etc/zenoh/router.json5:ro
