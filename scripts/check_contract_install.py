@@ -19,13 +19,22 @@ from pathlib import Path
 
 import command_platform_sdk
 from command_platform.contracts.v1 import compute_pb2, ping_pb2, telemetry_pb2
-from command_platform_sdk import ActionSpec, ServiceSpec
+from command_platform_sdk import (
+    ActionSpec,
+    Node,
+    ServiceSpec,
+    action_endpoints,
+    validate_uid,
+)
 from command_platform_sdk.platform.contract.v1 import options_pb2
 
 assert version("command-platform-sdk") == "0.1.0"
 assert version("command-platform-contracts") == "0.1.0"
 assert "site-packages" in Path(command_platform_sdk.__file__).parts
 assert "site-packages" in Path(compute_pb2.__file__).parts
+assert Node.__module__ == "command_platform_sdk.node"
+assert validate_uid("wheel/check") == "wheel/check"
+assert action_endpoints("wheel/check").get_result == "wheel/check/get_result"
 contracts_spec = find_spec("command_platform")
 assert contracts_spec is not None
 assert contracts_spec.submodule_search_locations is not None

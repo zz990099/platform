@@ -13,9 +13,21 @@ def test_sdk_package_exports_its_version() -> None:
     """The package exposes the locked public version through its exported name."""
     assert set(command_platform_sdk.__all__) == {
         "ActionSpec",
+        "ActionEndpoints",
         "ContractValidationError",
+        "InvalidUidError",
+        "Node",
+        "NodeClosedError",
+        "Publisher",
         "ServiceHandler",
         "ServiceSpec",
+        "SessionClosedError",
+        "Subscription",
+        "SubscriptionCallback",
+        "UidConflictError",
         "__version__",
+        "action_endpoints",
+        "open_session",
+        "validate_uid",
     }
     assert command_platform_sdk.__version__ == "0.1.0"

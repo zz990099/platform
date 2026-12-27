@@ -54,6 +54,8 @@ docker compose -f infra/router/compose.yaml config --quiet
 
 `buf.yaml` 管理 `sdk/proto` 与 `contracts/proto` 两个模块，`buf.gen.yaml` 用 `protoc_builtin` 调用标准 Python 与 pyi 生成器。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
 
+`Node` 接收一个共享原生 Zenoh Session，绝不关闭调用方 Session；其 `create_publisher` / `create_subscription` 资源按创建顺序登记并在关闭时逆序释放。UID 校验不修改输入，拒绝空值、通配符和尾斜杠；Action 端点固定为 `submit`、`cancel`、`get_result`、`feedback`、`status`。订阅回调由原生线程写入有界队列，再合并唤醒 asyncio 事件循环；队列与单条消息上限属于内部保护。
+
 ## 变更流程
 
 从最新 `origin/main` 建立短分支，只暂存本切片路径。通过本地 SSH key 推送，PR 的创建、审查、检查和合并只使用已配置的 GitHub MCP。每个 PR 使用 Squash and merge 并锁定已审查的完整 head SHA；合并后核验 `main` 的 push CI，再清理源分支。

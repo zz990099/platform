@@ -30,6 +30,7 @@
 - `*_pb2.py` 与 `*_pb2.pyi` 是 Buf 调标准生成器的产物，禁止手改或交给 Ruff 重排；Pyright 使用其中存根校验调用方，覆盖率不统计生成物。`scripts/check_protos.py` 负责 Buf lint、临时目录生成一致性、Buf breaking 与自定义 Action 选项兼容检查；Buf `FILE` 规则不会单独捕获 MethodOptions 值变化，故必须保留该自定义检查。首个契约提交前使用 `tests/fixtures/proto/phase1-initial` 作为固定基线，之后对比目标分支。
 - `coverage-policy.json` 与 `scripts/check_coverage.py` 强制 SDK、utils 行 ≥90%/分支 ≥85%，状态机和抢占协调模块各 ≥95%/≥95%，变更可执行行 ≥90%。缺报告、零语句或零测试不得通过；分支覆盖率必须由 JSON 中的分支出口单独判定，不能用行覆盖率替代。状态机或抢占模块落地时，必须把对应 scope 的 `required` 改为 `true`。
 - pytest 夹具 `isolated_router` 每轮使用临时回环端口、独立 Compose 项目或本地 `zenohd` 进程，并通过 TCP 就绪探测和上下文收尾清理；`isolated_client` 与 `isolated_server` 启动独立 worker 进程，通过显式就绪文件连接该 Router，并在退出时要求正常终止；`manual_clock` 与 `execution_barrier` 用于可控时钟和确定性时序，禁止用 sleep 猜测竞争次序。CI 无本地二进制的环境默认走 `ROUTER_BACKEND=compose`。
+- `Node` 只借用调用方创建的共享 Zenoh Session，不关闭外部 Session；`create_*` 实体按创建顺序登记并在关闭时逆序释放，已关闭 Node 不再派发回调。UID 必须原样通过具体 Zenoh key 校验，拒绝空值、通配符和尾斜杠；Action 固定派生 `submit`、`cancel`、`get_result`、`feedback`、`status` 五个端点，其中第三个是 `get_result`。订阅回调使用直接原生回调接入有界队列并合并 asyncio 唤醒，禁止每次原生回调直接向事件循环无界排队。
 - `tests/support` 会进入子进程覆盖率的 `PYTHONPATH`，其中不得放置名为 `coverage.py`（或会遮蔽第三方包顶级的同名模块）；覆盖率辅助模块使用 `coverage_gate.py` 等不冲突名称。
 - 隔离 Router 使用 `infra/router/compose.yaml` 与同目录的 `router.json5`，仅绑定宿主机回环地址。测试只能使用隔离端口、临时配置和测试身份，不接触用户现有服务。
 - 后续切片落地后，把真实命令、依赖变化、覆盖门槛和独立安装入口同步到本节；不得让文档示例脱离可执行配置。
