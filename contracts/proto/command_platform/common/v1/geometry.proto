@@ -1,0 +1,41 @@
+syntax = "proto3";
+
+package command_platform.common.v1;
+
+message Vector3 {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+}
+
+message Quaternion {
+  double x = 1;
+  double y = 2;
+  double z = 3;
+  double w = 4;
+}
+
+message LocalPosition {
+  string frame_id = 1;
+  double x = 2;
+  double y = 3;
+  double z = 4;
+}
+
+message GeoPosition {
+  double latitude = 1;
+  double longitude = 2;
+  double altitude = 3;
+}
+
+message Position {
+  oneof value {
+    LocalPosition local = 1;
+    GeoPosition geo = 2;
+  }
+}
+
+message Pose {
+  Position position = 1;
+  Quaternion orientation = 2;
+}

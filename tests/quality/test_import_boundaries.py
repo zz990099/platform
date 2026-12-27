@@ -79,3 +79,66 @@ def test_contracts_importing_business_package_is_rejected(tmp_path: Path) -> Non
     )
     assert result.returncode == 1
     assert "forbidden import root 'device_manager'" in result.stderr
+
+
+def test_device_devkit_importing_core_is_rejected(tmp_path: Path) -> None:
+    """D02: public plugins cannot import Device Manager core."""
+    source_file = tmp_path / "device_devkit" / "src" / "device_devkit" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import device_manager\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'device_manager'" in result.stderr
+
+
+def test_device_manager_importing_mock_adapter_is_rejected(tmp_path: Path) -> None:
+    """D02: Device Manager core cannot depend on a specific adapter package."""
+    source_file = tmp_path / "device_manager" / "src" / "device_manager" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import mock_adapter\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'mock_adapter'" in result.stderr
+
+
+def test_mock_adapter_importing_core_is_rejected(tmp_path: Path) -> None:
+    """D02: the mock plugin remains independent from Device Manager core."""
+    source_file = tmp_path / "adapters" / "mock" / "src" / "mock_adapter" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import device_manager\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'device_manager'" in result.stderr
+
+
+def test_mock_adapter_importing_public_devkit_is_allowed(tmp_path: Path) -> None:
+    """D02: adapters may depend on the public development kit."""
+    source_file = tmp_path / "adapters" / "mock" / "src" / "mock_adapter" / "good.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import device_devkit\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr

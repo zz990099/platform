@@ -1,0 +1,110 @@
+{
+  "base_config": {
+    "default_frame": "map1",
+    "transforms": [
+      {
+        "parent": "map1",
+        "child": "map2",
+        "translation": {"x": 100.0, "y": 20.0, "z": 5.0},
+        "rotation_rpy_deg": {"roll": 0.0, "pitch": 0.0, "yaw": 90.0}
+      }
+    ]
+  },
+  "extended_config": {
+    "default_frame": "map1",
+    "transforms": [
+      {
+        "parent": "map1",
+        "child": "map2",
+        "translation": {"x": 100.0, "y": 20.0, "z": 5.0},
+        "rotation_rpy_deg": {"roll": 0.0, "pitch": 0.0, "yaw": 90.0}
+      },
+      {
+        "parent": "map2",
+        "child": "dock",
+        "translation": {"x": 2.0, "y": 0.0, "z": 0.0},
+        "rotation_rpy_deg": {"roll": 0.0, "pitch": 0.0, "yaw": 0.0}
+      }
+    ]
+  },
+  "tilted_config": {
+    "default_frame": "parent",
+    "transforms": [
+      {
+        "parent": "parent",
+        "child": "child",
+        "translation": {"x": 10.0, "y": 0.0, "z": 2.0},
+        "rotation_rpy_deg": {"roll": 0.0, "pitch": 30.0, "yaw": 0.0}
+      }
+    ]
+  },
+  "pitch_90_config": {
+    "default_frame": "parent",
+    "transforms": [
+      {
+        "parent": "parent",
+        "child": "vertical",
+        "translation": {"x": 0.0, "y": 0.0, "z": 0.0},
+        "rotation_rpy_deg": {"roll": 0.0, "pitch": 90.0, "yaw": 0.0}
+      }
+    ]
+  },
+  "base_gateway": {
+    "default_frame": "map1",
+    "transforms": [
+      {
+        "parent": "map1",
+        "child": "map2",
+        "translation": {"x": 100.0, "y": 20.0, "z": 5.0},
+        "rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.7071067811865475,
+          "w": 0.7071067811865476
+        }
+      }
+    ]
+  },
+  "devices": [
+    {
+      "device_id": "ROBOT-001",
+      "source_frame": "map1",
+      "position": {"x": 10.0, "y": 10.0, "z": 0.0},
+      "yaw_deg": 0.0,
+      "expected": {
+        "map1": {"x": 10.0, "y": 10.0, "z": 0.0, "yaw_deg": 0.0},
+        "map2": {"x": -10.0, "y": 90.0, "z": -5.0, "yaw_deg": -90.0},
+        "map3": null
+      }
+    },
+    {
+      "device_id": "UAV-001",
+      "source_frame": "map2",
+      "position": {"x": 10.0, "y": 5.0, "z": 0.0},
+      "yaw_deg": 0.0,
+      "expected": {
+        "map1": {"x": 95.0, "y": 30.0, "z": 5.0, "yaw_deg": 90.0},
+        "map2": {"x": 10.0, "y": 5.0, "z": 0.0, "yaw_deg": 0.0},
+        "map3": null
+      }
+    },
+    {
+      "device_id": "DOG-001",
+      "source_frame": "map3",
+      "position": {"x": 20.0, "y": 30.0, "z": 0.0},
+      "yaw_deg": 45.0,
+      "expected": {
+        "map1": null,
+        "map2": null,
+        "map3": {"x": 20.0, "y": 30.0, "z": 0.0, "yaw_deg": 45.0}
+      }
+    }
+  ],
+  "tilted_point": {
+    "source_frame": "child",
+    "target_frame": "parent",
+    "input": {"x": 2.0, "y": 2.0, "z": 0.0},
+    "expected": {"x": 11.732050807568877, "y": 2.0, "z": 1.0}
+  },
+  "dock_origin_in_map1": {"x": 100.0, "y": 22.0, "z": 5.0}
+}

@@ -1,6 +1,6 @@
 # 指控调度平台文档
 
-**v1.2 · 2026-12-27 · Phase 1–8 设计已冻结 · Phase 1 已交付 · Phase 2–8 待实施**
+**v1.2 · 2026-12-27 · Phase 1–8 设计已冻结 · Phase 1 已交付 · Phase 2 实施中**
 
 首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。后续按 [Phase 1 计划](development/1.phase1-implementation.md) 分 PR 实施。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
 
@@ -13,7 +13,7 @@
 | 全局 | [总体](design/1.command-platform.md) · [延期清单](design/1.2.deferred.md) · [联合审查](records/stage1/1.10.stage1-joint-review.md) | 见各 Phase | 联合审查保留冻结前的评审意见，后续状态看本页和各阶段记录 |
 | Phase 0 技术验证 | [Z1–Z4 定义在 §1.1](development/1.phase1-implementation.md) | 无独立产品实现 | [验证报告](records/phase0/0.phase0-validation.md)，证据包独立留存 |
 | Phase 1 工程基础与 SDK | [设计](design/1.1.phase1-design.md) | [实施](development/1.phase1-implementation.md) | [PR01–PR11 实施与交付记录](records/phase1/1.phase1-record.md) |
-| Phase 2 设备接入 | [设备联合设计](design/1.3.device-manager.md) | [实施](development/2.phase2-implementation.md) | 未启动 |
+| Phase 2 设备接入 | [设备联合设计](design/1.3.device-manager.md) | [实施](development/2.phase2-implementation.md) | [P2-01–P2-06 实施记录](records/phase2/2.phase2-record.md) |
 | Phase 3 资源管理 | [设计](design/1.4.resource-manager.md) | [实施](development/3.phase3-implementation.md) | 未启动 |
 | Phase 4 设备执行 | [设备联合设计](design/1.3.device-manager.md) | [实施](development/4.phase4-implementation.md) | 未启动 |
 | Phase 5 任务控制 | [设计](design/1.5.task-control.md) | [实施](development/5.phase5-implementation.md) | 未启动 |

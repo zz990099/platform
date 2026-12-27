@@ -1,0 +1,1 @@
+"""Public device management contracts."""

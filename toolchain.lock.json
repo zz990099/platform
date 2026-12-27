@@ -3,6 +3,8 @@
   "uv": "0.11.23",
   "pre_commit": "4.2.0",
   "protobuf_runtime": "7.37.1",
+  "pyyaml_runtime": "6.0.3",
+  "types_pyyaml": "6.0.12.20261226",
   "zenoh_python": "1.10.2",
   "grpcio_tools": "1.86.1",
   "protoc": "35.1",

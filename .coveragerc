@@ -5,6 +5,9 @@ relative_files = True
 source =
     command_platform_sdk
     command_platform_utils
+    device_devkit
+    device_manager
+    mock_adapter
 omit =
     **/*_pb2.py
 

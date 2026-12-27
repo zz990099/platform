@@ -13,6 +13,7 @@ dev = [
   "pytest==8.4.2",
   "pytest-asyncio==1.5.0",
   "ruff==0.17.8",
+  "types-pyyaml==6.0.12.20261226",
 ]
 
 [tool.uv]
@@ -20,12 +21,22 @@ package = false
 default-groups = ["dev"]
 
 [tool.uv.workspace]
-members = ["contracts", "sdk", "utils"]
+members = ["adapters/mock", "contracts", "device_devkit", "device_manager", "sdk", "utils"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["contracts/src", "examples", "sdk/src", "utils/src", "scripts", "tests"]
+src = [
+  "adapters/mock/src",
+  "contracts/src",
+  "device_devkit/src",
+  "device_manager/src",
+  "examples",
+  "sdk/src",
+  "utils/src",
+  "scripts",
+  "tests",
+]
 extend-exclude = [
   ".artifacts",
   ".venv",
@@ -45,6 +56,9 @@ known-first-party = [
   "command_platform_contracts",
   "command_platform_sdk",
   "command_platform_utils",
+  "device_devkit",
+  "device_manager",
+  "mock_adapter",
   "tests",
 ]
 
@@ -52,8 +66,14 @@ known-first-party = [
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 include = [
+  "adapters/mock/src",
+  "adapters/mock/tests",
   "contracts/src",
   "contracts/tests",
+  "device_devkit/src",
+  "device_devkit/tests",
+  "device_manager/src",
+  "device_manager/tests",
   "examples",
   "sdk/src",
   "sdk/tests",
@@ -71,7 +91,15 @@ exclude = [
 ]
 
 [tool.pytest.ini_options]
-testpaths = ["tests", "sdk", "contracts", "utils"]
+testpaths = [
+  "tests",
+  "sdk",
+  "contracts",
+  "utils",
+  "device_devkit",
+  "device_manager",
+  "adapters/mock",
+]
 norecursedirs = [".artifacts", ".venv", "build", "dist", "node_modules", "web"]
 addopts = ["-ra", "--strict-markers"]
 markers = [

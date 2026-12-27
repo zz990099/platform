@@ -21,8 +21,11 @@ uv sync --all-packages --locked
 
 - `sdk/`：通信 SDK，仅依赖 Zenoh 与 Protobuf，不依赖 `utils/` 或业务内部包。
 - `contracts/`：公开契约与标准生成物，可依赖 SDK 的公共 `platform.contract.v1` Proto 定义，不依赖 `utils/`、业务服务或 Core。
-- `utils/`：建立在 SDK 之上的平台工具，不依赖业务服务或插件实现。
-- 后续 `device_devkit/`、`task_devkit/` 是公开插件边界；业务服务不得把内部模块暴露成插件 API。
+- `utils/`：建立在 SDK 与公共 contracts 之上的平台工具，包含静态 `FrameGraph`，不依赖 DevKit、Mock、Core 或业务服务。
+- `device_devkit/`：公开设备插件接口包，仅依赖 SDK 与公共 contracts，不依赖 Device Manager Core 或具体 Mock。
+- `device_manager/`：Device Manager Core，可依赖 SDK、公共 contracts 与 DevKit，不依赖具体 Mock 实现。
+- `adapters/mock/`：Mock 插件包，依赖 SDK、公共 contracts 与 DevKit，不导入 Device Manager Core。
+- 后续 `task_devkit/` 仍是公开插件边界；业务服务不得把内部模块暴露成插件 API。
 
 依赖方向由 `scripts/check_import_boundaries.py` 检查，并配有负例测试。
 
@@ -60,6 +63,12 @@ docker compose -f infra/router/compose.yaml config --quiet
 Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求/回复消息保持生成类型，契约全名通过 Query/Reply `attachment` 双向核对；客户端收集全部原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
 
 LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscription(uid, MessageType, callback)`；需要按 Goal ID 分发时使用 `LiveRouter(node, uid, MessageType, key)`，通过 `register(key, callback)` / `unregister(key)` 管理临时同步路由，未登记键直接丢弃并计数，不保留历史或最新值。订阅回调入口为单一有界队列，容量和单条大小属于 Node 内部保护；满时逐出最旧项并计数，`Publisher.close()` / `Subscription.close()` 可重复调用，关闭后不再派发迟到回调。反馈和状态应分别使用独立共享通道，不按 Goal 创建端点。
+
+## 空间模型与 FrameGraph
+
+公共 `command_platform_utils.FrameGraph` 读取并校验 `configs/frames.yaml`，也可从 Python mapping 或 YAML 文本构造。旋转按列向量约定计算 `Rz(yaw) · Ry(pitch) · Rx(roll)`，四元数统一为 xyzw 且输出规范到 `w >= 0`（`q` 与 `-q` 等价）。`lookup_transform(source, target)` 返回从 source 到 target 的刚体变换；相同合法 Frame ID 即使未配置也返回单位变换，异名 Frame 必须配置在同一静态树中，否则 `can_transform=False`、`lookup_transform` 抛 `FrameUnavailable`。自环、重复边、多父、环、未知字段、空 ID 与非有限数在启动时拒绝。
+
+`transform_position` 与 `transform_pose` 接收生成的空间消息并返回新消息，不修改输入。缺省朝向保持缺省；显式零四元数、非有限分量或模长误差超过 `1e-6` 时抛 `InvalidQuaternionError`。地理坐标只保留消息往返能力，不纳入刚体变换。`to_gateway_dict()` 输出 Gateway 使用的规范平移和四元数。Python 与后续 TypeScript 共用 `tests/fixtures/geometry/transforms.json` 的验收向量。
 
 ## 独立交付与示例
 

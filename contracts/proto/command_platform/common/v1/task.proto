@@ -1,0 +1,7 @@
+syntax = "proto3";
+
+package command_platform.common.v1;
+
+message TaskHeader {
+  string task_id = 1;
+}

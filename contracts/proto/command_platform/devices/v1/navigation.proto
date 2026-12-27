@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package command_platform.devices.v1;
+
+import "command_platform/common/v1/geometry.proto";
+import "command_platform/common/v1/task.proto";
+import "command_platform_sdk/platform/contract/v1/error.proto";
+import "command_platform_sdk/platform/contract/v1/options.proto";
+
+message NavigateGoal {
+  command_platform.common.v1.TaskHeader header = 1;
+  string device_id = 2;
+  command_platform.common.v1.Position target = 3;
+  double speed_mps = 4;
+}
+
+message NavigateFeedback {
+  double remaining_distance_m = 1;
+}
+
+message NavigateResult {
+  command_platform.common.v1.Position final_position = 1;
+  double remaining_distance_m = 2;
+}
+
+message NavigationLimits {
+  double min_speed_mps = 1;
+  double max_speed_mps = 2;
+}
+
+message GetLimitsRequest {
+  string device_id = 1;
+}
+
+message GetLimitsReply {
+  oneof outcome {
+    NavigationLimits limits = 1;
+    platform.contract.v1.Error error = 2;
+  }
+}
+
+service Navigation {
+  rpc Navigate(NavigateGoal) returns (NavigateResult) {
+    option (platform.contract.v1.action) = {
+      feedback_type: ".command_platform.devices.v1.NavigateFeedback"
+    };
+  }
+  rpc GetLimits(GetLimitsRequest) returns (GetLimitsReply);
+}
