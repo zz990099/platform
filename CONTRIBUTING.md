@@ -44,6 +44,8 @@ uv run --locked python scripts/check_protos.py origin/main
 uv run --locked python scripts/check_contract_type_gates.py
 uv run --locked python scripts/check_contract_install.py \
   --dist-dir .artifacts/phase1/dist
+uv run --locked python scripts/check_phase2_delivery.py \
+  --dist-dir .artifacts/phase1/dist
 bash scripts/run_coverage_checks.sh origin/main
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
@@ -75,6 +77,8 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 `uv build --all-packages` 默认同时为当前 workspace 各包生成 wheel 与 sdist。Phase 1 独立交付脚本 `scripts/check_contract_install.py` 校验 SDK、contracts、utils 六个归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 contracts 并运行标准示例，再安装 utils 并保持 ActionClient/契约不变运行抢占示例，最后从三包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
 
 [Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
+
+Phase 2 独立交付由 `scripts/check_phase2_delivery.py` 检查五个相关包的 wheel/sdist。仅插件 venv 不安装 Device Manager Core 或 utils，必须通过 entry points 构造 Mock Adapter；宿主 venv 再加载同一插件并运行 `DeviceManagerRuntime`，验证目录、Service、LIVE、离线快照、重连、正常关闭和零 Action 写端点。传入 `--report` 生成不含本机路径的制品摘要、版本、entry points 与 `site-packages` 来源清单；Workspace CI 使用同候选构建产物并上传 Phase 2 报告。[Phase 2 示例目录](examples/phase2/README.md)给出仓库外复制运行和跨进程 D12 验收命令。
 
 ## 变更流程
 

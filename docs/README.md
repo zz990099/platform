@@ -1,6 +1,6 @@
 # 指控调度平台文档
 
-**v1.2 · 2026-12-27 · Phase 1–8 设计已冻结 · Phase 1 已交付 · Phase 2 实施中**
+**v1.2 · 2026-12-27 · Phase 1–8 设计已冻结 · Phase 1–2 已交付 · Phase 3 待实施**
 
 首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。后续按 [Phase 1 计划](development/1.phase1-implementation.md) 分 PR 实施。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
 
