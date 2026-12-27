@@ -7,14 +7,18 @@ import inspect
 import threading
 from collections import deque
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import AsyncExitStack
 from types import TracebackType
-from typing import Self, cast
+from typing import TYPE_CHECKING, Self, cast
 
 import zenoh
 from google.protobuf import message
 
+from command_platform_sdk.spec import ServiceHandler, ServiceSpec
 from command_platform_sdk.uid import validate_uid
+
+if TYPE_CHECKING:
+    from command_platform_sdk.service import Service, ServiceClient
 
 _DEFAULT_CALLBACK_CAPACITY = 256
 _DEFAULT_MAX_MESSAGE_BYTES = 1024 * 1024
@@ -337,7 +341,7 @@ class Node:
         self._loop = loop
         self._callback_capacity = callback_capacity
         self._max_message_bytes = max_message_bytes
-        self._resources = ExitStack()
+        self._resources = AsyncExitStack()
         self._providers: dict[str, str] = {}
         self._closed = False
 
@@ -420,9 +424,58 @@ class Node:
         self._resources.enter_context(subscription)
         return subscription
 
+    def create_service[RequestT: message.Message, ResponseT: message.Message](
+        self,
+        uid: str,
+        spec: ServiceSpec[RequestT, ResponseT],
+        handler: ServiceHandler[RequestT, ResponseT],
+        *,
+        capacity: int | None = None,
+    ) -> Service[RequestT, ResponseT]:
+        """Create and register one unary Service on this Node."""
+        from command_platform_sdk.service import DEFAULT_SERVICE_CAPACITY, Service
+
+        self._require_open()
+        validated_uid = validate_uid(uid)
+        resolved_capacity = DEFAULT_SERVICE_CAPACITY if capacity is None else capacity
+        self._claim_provider(validated_uid, "service")
+        try:
+            service = Service(
+                session=self._session,
+                uid=validated_uid,
+                spec=spec,
+                handler=handler,
+                loop=self._loop,
+                capacity=resolved_capacity,
+                on_close=lambda: self._release_provider(validated_uid),
+            )
+        except BaseException:
+            self._release_provider(validated_uid)
+            raise
+        self._resources.push_async_callback(service.close)
+        return service
+
+    def create_client[RequestT: message.Message, ResponseT: message.Message](
+        self,
+        uid: str,
+        spec: ServiceSpec[RequestT, ResponseT],
+    ) -> ServiceClient[RequestT, ResponseT]:
+        """Create and register one typed unary Service client on this Node."""
+        from command_platform_sdk.service import ServiceClient
+
+        self._require_open()
+        validated_uid = validate_uid(uid)
+        client = ServiceClient(
+            session=self._session,
+            uid=validated_uid,
+            spec=spec,
+        )
+        self._resources.push_async_callback(client.close)
+        return client
+
     async def close(self) -> None:
         """Close Node-owned entities in reverse creation order; the Session stays open."""
-        self._close_resources()
+        await self._close_resources()
 
     async def __aenter__(self) -> Self:
         self._require_open()
@@ -453,11 +506,11 @@ class Node:
     def _release_provider(self, uid: str) -> None:
         self._providers.pop(uid, None)
 
-    def _close_resources(self) -> None:
+    async def _close_resources(self) -> None:
         if self._closed:
             return
         self._closed = True
         try:
-            self._resources.close()
+            await self._resources.aclose()
         finally:
             self._providers.clear()
