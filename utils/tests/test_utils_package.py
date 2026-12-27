@@ -10,6 +10,7 @@ pytestmark = pytest.mark.unit
 
 
 def test_utils_package_exports_its_version() -> None:
-    """The package exposes the locked public version through its exported name."""
-    assert command_platform_utils.__all__ == ["__version__"]
+    """The package exposes SimpleActionServer and its locked public version."""
+    assert command_platform_utils.__all__ == ["SimpleActionServer", "__version__"]
+    assert command_platform_utils.SimpleActionServer.__name__ == "SimpleActionServer"
     assert command_platform_utils.__version__ == "0.1.0"
