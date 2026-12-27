@@ -57,6 +57,8 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform/py.typed",
         "command_platform/devices/v1/device_pb2.pyi",
         "command_platform/devices/v1/navigation_pb2.pyi",
+        "command_platform/resources/v1/resource_pb2.pyi",
+        "command_platform_contracts/resources/v1/bindings.py",
         "command_platform_contracts/py.typed",
     ),
     "command_platform_device_devkit": (

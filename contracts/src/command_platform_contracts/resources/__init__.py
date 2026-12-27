@@ -1,0 +1,1 @@
+"""Public resource-contract bindings."""

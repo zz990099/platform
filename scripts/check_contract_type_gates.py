@@ -17,6 +17,8 @@ PYRIGHT = Path(sys.executable).with_name("pyright")
 POSITIVE_SAMPLE = """\
 from command_platform.contracts.v1 import compute_pb2, ping_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform.resources.v1 import resource_pb2
+from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_sdk import ActionSpec, ServiceHandler, ServiceSpec
 
 compute_method = (
@@ -75,6 +77,12 @@ assert compute_spec.contract == compute_method.full_name
 assert ping_spec.contract == ping_method.full_name
 assert navigate_spec.contract == navigate_method.full_name
 assert list_spec.contract == list_method.full_name
+assert RESOURCE_SERVICE_BINDINGS.acquire.uid == "resources/acquire"
+assert RESOURCE_SERVICE_BINDINGS.release.spec.method.name == "Release"
+assert RESOURCE_SERVICE_BINDINGS.withdraw.spec.method.name == "Withdraw"
+assert RESOURCE_SERVICE_BINDINGS.get.spec.method.name == "Get"
+assert RESOURCE_SERVICE_BINDINGS.get_claim.spec.method.name == "GetClaim"
+assert resource_pb2.GetResponse.STATUS_OCCUPIED == 2
 assert handler is handle_ping
 """
 
@@ -157,6 +165,24 @@ spec: ActionSpec[
 )
 """
 
+WRONG_RESOURCE_RESPONSE_SAMPLE = """\
+from command_platform.resources.v1 import resource_pb2
+from command_platform_sdk import ServiceSpec
+
+method = (
+    resource_pb2.DESCRIPTOR.services_by_name["ResourceService"]
+    .methods_by_name["Acquire"]
+)
+spec: ServiceSpec[
+    resource_pb2.AcquireRequest,
+    resource_pb2.AcquireResponse,
+] = ServiceSpec(
+    method,
+    resource_pb2.ReleaseRequest,
+    resource_pb2.ReleaseResponse,
+)
+"""
+
 SAMPLES = {
     "positive.py": POSITIVE_SAMPLE,
     "wrong_goal.py": WRONG_GOAL_SAMPLE,
@@ -164,6 +190,7 @@ SAMPLES = {
     "wrong_result.py": WRONG_RESULT_SAMPLE,
     "wrong_handler.py": WRONG_HANDLER_SAMPLE,
     "wrong_navigate_goal.py": WRONG_NAVIGATE_GOAL_SAMPLE,
+    "wrong_resource_response.py": WRONG_RESOURCE_RESPONSE_SAMPLE,
 }
 
 
@@ -249,6 +276,7 @@ def main() -> int:
         "wrong_result.py",
         "wrong_handler.py",
         "wrong_navigate_goal.py",
+        "wrong_resource_response.py",
     ):
         if not errors_by_file.get(negative):
             failures.append(f"Pyright did not reject negative sample {negative}")
@@ -264,8 +292,8 @@ def main() -> int:
 
     print(
         "Contract type gates passed: positive sample clean; "
-        "Compute/Navigate bindings accepted; Goal, Feedback, Result, and handler substitutions "
-        "rejected by Pyright strict."
+        "Compute/Navigate/Resource bindings accepted; Goal, Feedback, Result, handler, "
+        "and resource response substitutions rejected by Pyright strict."
     )
     return 0
 

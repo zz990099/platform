@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package command_platform.resources.v1;
+
+message ResourceKey {
+  string site_id = 1;
+  string resource_id = 2;
+}
+
+message Claim {
+  ResourceKey resource = 1;
+  string task_id = 2;
+  string claim_id = 3;
+}
+
+message AcquireRequest {
+  Claim claim = 1;
+}
+
+message ReleaseRequest {
+  Claim claim = 1;
+}
+
+message WithdrawRequest {
+  Claim claim = 1;
+}
+
+message GetRequest {
+  oneof target {
+    ResourceKey resource = 1;
+    Claim claim = 2;
+  }
+}
+
+message AcquireResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_GRANTED = 1;
+    STATUS_BUSY = 2;
+    STATUS_CLOSED = 3;
+  }
+
+  Status status = 1;
+}
+
+message ReleaseResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_RELEASED = 1;
+    STATUS_MISMATCH = 2;
+  }
+
+  Status status = 1;
+}
+
+message WithdrawResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_CLOSED = 1;
+  }
+
+  Status status = 1;
+}
+
+message GetResponse {
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_FREE = 1;
+    STATUS_OCCUPIED = 2;
+    STATUS_GRANTED = 3;
+    STATUS_BUSY = 4;
+    STATUS_CLOSED = 5;
+    STATUS_NOT_FOUND = 6;
+  }
+
+  Status status = 1;
+  optional string owner_task_id = 2;
+  optional uint32 ref_count = 3;
+}
+
+service ResourceService {
+  rpc Acquire(AcquireRequest) returns (AcquireResponse);
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+  rpc Withdraw(WithdrawRequest) returns (WithdrawResponse);
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  rpc Get(GetRequest) returns (GetResponse);
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  rpc GetClaim(GetRequest) returns (GetResponse);
+}
