@@ -14,8 +14,9 @@ import zenoh
 from google.protobuf import message
 
 from command_platform_sdk.callbacks import require_sync_callback
+from command_platform_sdk.platform.contract.v1 import action_pb2
 from command_platform_sdk.spec import ActionSpec, ServiceHandler, ServiceSpec
-from command_platform_sdk.uid import validate_uid
+from command_platform_sdk.uid import action_endpoints, validate_uid
 
 if TYPE_CHECKING:
     from command_platform_sdk.action import (
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
         GoalScheduler,
         Outcome,
     )
+    from command_platform_sdk.action_client import ActionClient
     from command_platform_sdk.service import Service, ServiceClient
 
 _DEFAULT_CALLBACK_CAPACITY = 256
@@ -495,6 +497,49 @@ class Node:
         self._resources.push_async_callback(client.close)
         return client
 
+    def create_action_client[
+        GoalT: message.Message,
+        FeedbackT: message.Message,
+        ResultT: message.Message,
+    ](
+        self,
+        uid: str,
+        spec: ActionSpec[GoalT, FeedbackT, ResultT],
+    ) -> ActionClient[GoalT, FeedbackT, ResultT]:
+        """Create and register one typed ActionClient on this Node."""
+        from command_platform_sdk.action_client import ActionClient
+        from command_platform_sdk.live import LiveRouter
+
+        self._require_open()
+        validated_uid = validate_uid(uid)
+        endpoints = action_endpoints(validated_uid)
+        feedback_router = LiveRouter(
+            self,
+            endpoints.feedback,
+            action_pb2.FeedbackEvent,
+            lambda event: event.goal_id,
+        )
+        status_router = LiveRouter(
+            self,
+            endpoints.status,
+            action_pb2.StatusEvent,
+            lambda event: event.goal_id,
+        )
+        try:
+            client = ActionClient(
+                session=self._session,
+                uid=validated_uid,
+                spec=spec,
+                feedback_router=feedback_router,
+                status_router=status_router,
+            )
+        except BaseException:
+            status_router.close()
+            feedback_router.close()
+            raise
+        self._resources.push_async_callback(client.close)
+        return client
+
     def create_action_server[
         GoalT: message.Message,
         FeedbackT: message.Message,
@@ -523,12 +568,40 @@ class Node:
 
         self._require_open()
         validated_uid = validate_uid(uid)
+        endpoints = action_endpoints(validated_uid)
         resolved_max_goals = DEFAULT_ACTION_MAX_GOALS if max_goals is None else max_goals
         resolved_result_timeout = (
             DEFAULT_ACTION_RESULT_TIMEOUT if result_timeout is None else result_timeout
         )
-        self._claim_provider(validated_uid, "action server")
+        action_uids = (
+            validated_uid,
+            endpoints.submit,
+            endpoints.cancel,
+            endpoints.get_result,
+        )
+        claimed_uids: list[str] = []
+        feedback_publisher: Publisher[action_pb2.FeedbackEvent] | None = None
+        status_publisher: Publisher[action_pb2.StatusEvent] | None = None
+
+        def close_resources() -> None:
+            if status_publisher is not None:
+                status_publisher.close()
+            if feedback_publisher is not None:
+                feedback_publisher.close()
+            self._release_action_server(validated_uid, action_uids)
+
         try:
+            for provider_uid in action_uids:
+                self._claim_provider(provider_uid, "action server")
+                claimed_uids.append(provider_uid)
+            feedback_publisher = self.create_publisher(
+                endpoints.feedback,
+                action_pb2.FeedbackEvent,
+            )
+            status_publisher = self.create_publisher(
+                endpoints.status,
+                action_pb2.StatusEvent,
+            )
             server = ActionServer(
                 uid=validated_uid,
                 spec=spec,
@@ -538,11 +611,19 @@ class Node:
                 loop=self._loop,
                 max_goals=resolved_max_goals,
                 result_timeout=resolved_result_timeout,
-                on_close=lambda: self._release_action_server(validated_uid),
+                on_close=close_resources,
                 scheduler=scheduler,
+                feedback_sink=feedback_publisher.publish,
+                status_sink=status_publisher.publish,
+                session=self._session,
             )
         except BaseException:
-            self._release_provider(validated_uid)
+            if status_publisher is not None:
+                status_publisher.close()
+            if feedback_publisher is not None:
+                feedback_publisher.close()
+            for provider_uid in reversed(claimed_uids):
+                self._release_provider(provider_uid)
             raise
         self._action_servers[validated_uid] = server
         self._resources.push_async_callback(server.close)
@@ -590,9 +671,10 @@ class Node:
     def _release_provider(self, uid: str) -> None:
         self._providers.pop(uid, None)
 
-    def _release_action_server(self, uid: str) -> None:
+    def _release_action_server(self, uid: str, claimed_uids: tuple[str, ...]) -> None:
         self._action_servers.pop(uid, None)
-        self._release_provider(uid)
+        for claimed_uid in claimed_uids:
+            self._release_provider(claimed_uid)
 
     async def _close_resources(self) -> None:
         self._closed = True

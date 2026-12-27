@@ -7,11 +7,13 @@ import inspect
 import math
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Self, cast
 from uuid import UUID
 
+import zenoh
 from google.protobuf import message
 
 from command_platform_sdk.action_state_machine import (
@@ -22,10 +24,10 @@ from command_platform_sdk.callbacks import (
     require_async_callback,
     require_sync_callback,
 )
-from command_platform_sdk.node import ActiveGoalsError, NodeClosedError
-from command_platform_sdk.platform.contract.v1 import action_pb2
+from command_platform_sdk.node import ActiveGoalsError, NodeClosedError, SessionClosedError
+from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
 from command_platform_sdk.spec import ActionSpec
-from command_platform_sdk.uid import validate_uid
+from command_platform_sdk.uid import action_endpoints, validate_uid
 
 DEFAULT_ACTION_MAX_GOALS = 64
 DEFAULT_ACTION_RESULT_TIMEOUT = 3600.0
@@ -146,6 +148,29 @@ def _invoke_sync_decision[ArgumentT](
     if raw_decision is False:
         return False, "DECISION_FALSE"
     return False, "INVALID_DECISION"
+
+
+def _try_reply_query(query: zenoh.Query, payload: bytes) -> None:
+    """Send one normal Action reply, ignoring a Query already released by the client."""
+    with suppress(zenoh.ZError):
+        query.reply(query.key_expr, payload)  # pyright: ignore[reportUnknownMemberType]
+
+
+def _try_reply_query_error(query: zenoh.Query, payload: bytes) -> None:
+    """Send one structured error reply, ignoring a dropped Query."""
+    with suppress(zenoh.ZError):
+        query.reply_err(payload)  # pyright: ignore[reportUnknownMemberType]
+
+
+def _drop_query(query: zenoh.Query) -> None:
+    """Release one native Query exactly once."""
+    with suppress(zenoh.ZError):
+        query.drop()  # pyright: ignore[reportUnknownMemberType]
+
+
+def _encode_error(code: error_pb2.ErrorCode, reason: str, detail: str) -> bytes:
+    """Serialize one structured Platform Error for a native query error reply."""
+    return error_pb2.Error(code=code, reason=reason, message=detail).SerializeToString()
 
 
 @dataclass(slots=True)
@@ -364,6 +389,7 @@ class ActionServer[
         clock: Callable[[], float] = time.monotonic,
         feedback_sink: Callable[[action_pb2.FeedbackEvent], None] | None = None,
         status_sink: Callable[[action_pb2.StatusEvent], None] | None = None,
+        session: zenoh.Session | None = None,
     ) -> None:
         if not isinstance(spec, ActionSpec):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("spec must be an ActionSpec")
@@ -374,6 +400,8 @@ class ActionServer[
             require_sync_callback(scheduler, label="goal scheduler")
         if not callable(clock):
             raise TypeError("clock must be callable")
+        if session is not None and (feedback_sink is None or status_sink is None):
+            raise ValueError("native ActionServer requires feedback_sink and status_sink")
 
         self._uid = validate_uid(uid)
         self._spec = spec
@@ -391,7 +419,15 @@ class ActionServer[
         self._feedback_sink = feedback_sink
         self._status_sink = status_sink
         self._goals: dict[UUID, _GoalRecord[GoalT, FeedbackT, ResultT]] = {}
+        self._queryables: list[zenoh.Queryable[object]] = []
+        self._result_wait_tasks: set[asyncio.Task[None]] = set()
         self._closed = False
+        if session is not None:
+            if session.is_closed():  # pyright: ignore[reportUnknownMemberType]
+                raise SessionClosedError(
+                    f"cannot construct ActionServer {self._uid!r} with a closed Zenoh Session"
+                )
+            self._declare_endpoints(session)
 
     @property
     def uid(self) -> str:
@@ -417,6 +453,327 @@ class ActionServer[
     def is_closed(self) -> bool:
         """Return whether this ActionServer has released its resources."""
         return self._closed
+
+    def _declare_endpoints(self, session: zenoh.Session) -> None:
+        """Declare the three Action Queryables for one Node-owned server."""
+        endpoints = action_endpoints(self._uid)
+        declared: list[zenoh.Queryable[object]] = []
+        try:
+            for uid, callback in (
+                (endpoints.submit, self._on_submit_query),
+                (endpoints.cancel, self._on_cancel_query),
+                (endpoints.get_result, self._on_get_result_query),
+            ):
+                queryable = cast(
+                    zenoh.Queryable[object],
+                    session.declare_queryable(
+                        uid,
+                        zenoh.handlers.Callback(callback, indirect=False),
+                        complete=True,
+                    ),
+                )
+                declared.append(queryable)
+        except BaseException:
+            for queryable in reversed(declared):
+                with suppress(zenoh.ZError):
+                    queryable.undeclare()  # pyright: ignore[reportUnknownMemberType]
+            raise
+        self._queryables = declared
+
+    def _dispatch_query(
+        self,
+        handler: Callable[[zenoh.Query], None],
+        query: zenoh.Query,
+    ) -> None:
+        """Move one native Query onto the owning event loop."""
+        try:
+            self._loop.call_soon_threadsafe(handler, query)
+        except RuntimeError:
+            self._send_query_error(
+                query,
+                error_pb2.ERROR_CODE_SERVER_CLOSING,
+                "SERVER_CLOSING",
+                "action server event loop is closed",
+            )
+            _drop_query(query)
+
+    def _on_submit_query(self, query: zenoh.Query) -> None:
+        """Native callback delegating one submit Query to the Action loop."""
+        self._dispatch_query(self._handle_submit_query, query)
+
+    def _on_cancel_query(self, query: zenoh.Query) -> None:
+        """Native callback delegating one cancel Query to the Action loop."""
+        self._dispatch_query(self._handle_cancel_query, query)
+
+    def _on_get_result_query(self, query: zenoh.Query) -> None:
+        """Native callback delegating one get_result Query to the Action loop."""
+        self._dispatch_query(self._handle_get_result_query, query)
+
+    def _send_query_error(
+        self,
+        query: zenoh.Query,
+        code: error_pb2.ErrorCode,
+        reason: str,
+        detail: str,
+    ) -> None:
+        """Reply with one structured native error without raising on a dropped Query."""
+        _try_reply_query_error(query, _encode_error(code, reason, detail))
+
+    def _reply_normal(self, query: zenoh.Query, payload: bytes) -> None:
+        """Send one normal Action reply through the server reply boundary."""
+        _try_reply_query(query, payload)
+
+    def _handle_submit_query(self, query: zenoh.Query) -> None:
+        """Decode, contract-check, admit, and reply to one submit Query."""
+        try:
+            if self._closed:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_SERVER_CLOSING,
+                    "SERVER_CLOSING",
+                    "action server is closing",
+                )
+                return
+            payload = query.payload
+            if payload is None:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "submit request payload is missing",
+                )
+                return
+            try:
+                request = action_pb2.SubmitRequest.FromString(bytes(payload))
+            except message.DecodeError:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "submit request payload is invalid",
+                )
+                return
+            if request.contract != self._spec.contract:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "CONTRACT_MISMATCH",
+                    "action contract does not match",
+                )
+                return
+            try:
+                goal_id = UUID(request.goal_id)
+                goal = self._spec.goal_type.FromString(request.payload)
+            except (ValueError, message.DecodeError):
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "submit goal_id or goal payload is invalid",
+                )
+                return
+            reply = self.submit_goal(goal_id, goal)
+            self._reply_normal(query, reply.SerializeToString())
+        except NodeClosedError:
+            self._send_query_error(
+                query,
+                error_pb2.ERROR_CODE_SERVER_CLOSING,
+                "SERVER_CLOSING",
+                "action server is closing",
+            )
+        except Exception as exc:
+            self._send_query_error(
+                query,
+                error_pb2.ERROR_CODE_INTERNAL,
+                "INTERNAL",
+                type(exc).__name__,
+            )
+        finally:
+            _drop_query(query)
+
+    def _handle_cancel_query(self, query: zenoh.Query) -> None:
+        """Decode, contract-check, decide, and reply to one cancel Query."""
+        try:
+            if self._closed:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_SERVER_CLOSING,
+                    "SERVER_CLOSING",
+                    "action server is closing",
+                )
+                return
+            payload = query.payload
+            if payload is None:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "cancel request payload is missing",
+                )
+                return
+            try:
+                request = action_pb2.CancelRequest.FromString(bytes(payload))
+            except message.DecodeError:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "cancel request payload is invalid",
+                )
+                return
+            if request.contract != self._spec.contract:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "CONTRACT_MISMATCH",
+                    "action contract does not match",
+                )
+                return
+            try:
+                goal_id = UUID(request.goal_id)
+            except ValueError:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "cancel goal_id is invalid",
+                )
+                return
+            reply = self.cancel_goal(goal_id)
+            self._reply_normal(query, reply.SerializeToString())
+        except NodeClosedError:
+            self._send_query_error(
+                query,
+                error_pb2.ERROR_CODE_SERVER_CLOSING,
+                "SERVER_CLOSING",
+                "action server is closing",
+            )
+        except Exception as exc:
+            self._send_query_error(
+                query,
+                error_pb2.ERROR_CODE_INTERNAL,
+                "INTERNAL",
+                type(exc).__name__,
+            )
+        finally:
+            _drop_query(query)
+
+    def _handle_get_result_query(self, query: zenoh.Query) -> None:
+        """Decode, contract-check, and either reply now or await the shared Future."""
+        try:
+            if self._closed:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_SERVER_CLOSING,
+                    "SERVER_CLOSING",
+                    "action server is closing",
+                )
+                _drop_query(query)
+                return
+            payload = query.payload
+            if payload is None:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "get_result request payload is missing",
+                )
+                _drop_query(query)
+                return
+            try:
+                request = action_pb2.GetResultRequest.FromString(bytes(payload))
+            except message.DecodeError:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "get_result request payload is invalid",
+                )
+                _drop_query(query)
+                return
+            if request.contract != self._spec.contract:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "CONTRACT_MISMATCH",
+                    "action contract does not match",
+                )
+                _drop_query(query)
+                return
+            try:
+                goal_id = UUID(request.goal_id)
+            except ValueError:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INVALID_REQUEST,
+                    "INVALID_REQUEST",
+                    "get_result goal_id is invalid",
+                )
+                _drop_query(query)
+                return
+            self._purge_expired(self._clock())
+            record = self._goals.get(goal_id)
+            if record is None:
+                self._reply_normal(
+                    query,
+                    action_pb2.GetResultReply(
+                        error=error_pb2.Error(
+                            code=error_pb2.ERROR_CODE_UNKNOWN_GOAL,
+                            reason="UNKNOWN_GOAL",
+                            message="goal is unknown or expired",
+                        )
+                    ).SerializeToString(),
+                )
+                _drop_query(query)
+                return
+            if is_terminal_status(record.status):
+                self._reply_normal(
+                    query,
+                    action_pb2.GetResultReply(
+                        result=self._build_goal_result(record)
+                    ).SerializeToString(),
+                )
+                _drop_query(query)
+                return
+            task = self._loop.create_task(
+                self._wait_and_reply_get_result(query, record.result_future)
+            )
+            self._result_wait_tasks.add(task)
+            task.add_done_callback(self._result_wait_tasks.discard)
+        except Exception as exc:
+            self._send_query_error(
+                query,
+                error_pb2.ERROR_CODE_INTERNAL,
+                "INTERNAL",
+                type(exc).__name__,
+            )
+            _drop_query(query)
+
+    async def _wait_and_reply_get_result(
+        self,
+        query: zenoh.Query,
+        result_future: asyncio.Future[action_pb2.GoalResult],
+    ) -> None:
+        """Wait on the shared Goal Future and reply to one held get_result Query."""
+        try:
+            terminal = await asyncio.shield(result_future)
+            if not self._closed:
+                reply = action_pb2.GetResultReply(
+                    result=action_pb2.GoalResult.FromString(terminal.SerializeToString())
+                )
+                self._reply_normal(query, reply.SerializeToString())
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            if not self._closed:
+                self._send_query_error(
+                    query,
+                    error_pb2.ERROR_CODE_INTERNAL,
+                    "INTERNAL",
+                    type(exc).__name__,
+                )
+        finally:
+            _drop_query(query)
 
     @property
     def goal_count(self) -> int:
@@ -637,6 +994,15 @@ class ActionServer[
             raise ActiveGoalsError({self._uid: unfinished})
         self._closed = True
         try:
+            for queryable in reversed(self._queryables):
+                with suppress(zenoh.ZError):
+                    queryable.undeclare()  # pyright: ignore[reportUnknownMemberType]
+            tasks = list(self._result_wait_tasks)
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            self._queryables.clear()
             self._goals.clear()
         finally:
             self._on_close()
