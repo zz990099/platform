@@ -9,7 +9,7 @@
 3. Git 网络操作只使用本仓库配置的本地 SSH key。fetch、pull、push 和远端引用核对通过 SSH remote 完成，实际使用前核对 origin 的读取与推送地址和 SSH 身份均为 GITHUB_LOGIN。私钥、本机路径和 SSH 细节只留在仓库本地 Git 配置或本机 SSH agent，不改全局 SSH 配置，不写入公开文件、提交或报告。
 4. MCP 未连接、缺少所需工具、PAT scope/资源权限不足或返回不完整时，记录具体缺口并暂停依赖该能力的步骤，向用户说明需要补齐的最小 MCP/PAT 权限。不得切换工具、账号或权限绕过，不得用 gh、gh api、浏览器登录或直接 HTTP 请求替代。认证不符、权限拒绝和分支保护不得绕过。写入超时先通过 MCP 回查状态，无法确定是否成功时暂停该写入，避免重复 PR、评论或合并。
 5. 只允许 Squash and merge。只能使用能同时明确指定 squash 和已审 head 完整 SHA 的 MCP 合并工具，并按实际参数定义传值。MCP 缺少任一保证、工具不可用或权限被拒绝时停止合并并报告，不得用 gh 或其他通道代替。
-6. Actions 运行、job 和日志必须通过 GitHub MCP 核验。需要时确认当前 MCP 已暴露 `actions_list`、`actions_get`、`get_job_logs`；远程 GitHub MCP 可通过 `X-MCP-Toolsets: default,actions` 启用 Actions 工具集。修改 MCP 配置后必须重载会话，未重载的旧工具列表不能代表新配置未生效，也不能作为切换工具通道的理由。
+6. Actions 运行、job 和日志必须通过 GitHub MCP 核验。需要时确认当前 MCP 已暴露 `actions_list`、`actions_get`、`get_job_logs`；远程 GitHub MCP 可通过 `X-MCP-Toolsets: default,actions` 启用 Actions 工具集。修改 MCP 配置后必须重载会话，未重载的旧工具列表不能代表新配置未生效，也不能作为切换工具通道的理由。当前工具中 `actions_list`/`actions_get` 的 `resource_id` 使用字符串传递，`get_job_logs` 使用数字 `job_id`；参数类型失败先纠正参数，不切换通道。
 7. PAT 只保存在仓库外的本机环境变量或密钥注入中，不读取、打印或提交令牌。出现 403 时按实际失败操作核对目标仓库的最小权限：PR 创建、审查和合并通常需要 Pull requests 读写，MCP 提交合并结果通常需要 Contents 读写，检查与运行读取需要 Checks、Commit statuses、Actions 只读，规则与仓库设置读取通常需要 Administration 只读；涉及 `.github/workflows` 变更时按 GitHub 服务端要求补充 Workflows 权限。不得扩大账号权限或改用其他身份绕过。
 
 ## 工作方式
