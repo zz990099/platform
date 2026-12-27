@@ -138,7 +138,7 @@ def require_number(value: object, label: str) -> float:
     return float(value)
 
 
-def load_policy(path: Path) -> tuple[list[ScopePolicy], float]:
+def load_policy(path: Path) -> tuple[list[ScopePolicy], tuple[str, ...], float]:
     """Load and validate a coverage policy document."""
     raw_payload: object = json.loads(path.read_text(encoding="utf-8"))
     payload = require_object(raw_payload, "coverage policy")
@@ -181,7 +181,13 @@ def load_policy(path: Path) -> tuple[list[ScopePolicy], float]:
         payload.get("changed_lines_min", 90.0),
         "changed_lines_min",
     )
-    return scopes, changed_min
+    raw_exclude_value = payload.get("exclude", [])
+    if not isinstance(raw_exclude_value, list) or not all(
+        isinstance(pattern, str) and pattern for pattern in cast(list[object], raw_exclude_value)
+    ):
+        raise ValueError("coverage policy exclude must be a list of non-empty strings")
+    exclude = tuple(cast(list[str], raw_exclude_value))
+    return scopes, exclude, changed_min
 
 
 def load_coverage_file_entries(coverage_path: Path, root: Path) -> dict[str, dict[str, Any]]:
@@ -208,13 +214,15 @@ def load_coverage_file_entries(coverage_path: Path, root: Path) -> dict[str, dic
 
 
 def evaluate_scope(
-    policy: ScopePolicy, coverage_entries: dict[str, dict[str, Any]]
+    policy: ScopePolicy,
+    coverage_entries: dict[str, dict[str, Any]],
+    exclude: tuple[str, ...],
 ) -> ScopeEvaluation:
     """Measure one scope and produce threshold failures."""
     matched = [
         (path, entry)
         for path, entry in sorted(coverage_entries.items())
-        if matches_any(path, policy.include)
+        if matches_any(path, policy.include) and not matches_any(path, exclude)
     ]
     covered_lines = 0
     statements = 0
@@ -315,6 +323,7 @@ def evaluate_changed_lines(
     root: Path,
     base_ref: str,
     scopes: list[ScopePolicy],
+    exclude: tuple[str, ...],
     coverage_entries: dict[str, dict[str, Any]],
     minimum: float,
 ) -> tuple[dict[str, object], list[str]]:
@@ -328,7 +337,11 @@ def evaluate_changed_lines(
 
     for raw_path, added_lines in sorted(changed_by_file.items()):
         relative_path = normalize_path(raw_path, root)
-        if not matches_any(relative_path, patterns) or not relative_path.endswith(".py"):
+        if (
+            not matches_any(relative_path, patterns)
+            or matches_any(relative_path, exclude)
+            or not relative_path.endswith(".py")
+        ):
             continue
         entry = coverage_entries.get(relative_path)
         if entry is None:
@@ -392,13 +405,13 @@ def main() -> int:
     )
 
     try:
-        scopes, changed_min = load_policy(policy_path)
+        scopes, exclude, changed_min = load_policy(policy_path)
         coverage_entries = load_coverage_file_entries(coverage_path, root)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(f"Coverage check failed: {exc}", file=sys.stderr)
         return 1
 
-    evaluations = [evaluate_scope(scope, coverage_entries) for scope in scopes]
+    evaluations = [evaluate_scope(scope, coverage_entries, exclude) for scope in scopes]
     errors: list[str] = []
     for policy, evaluation in zip(scopes, evaluations, strict=True):
         if not policy.required and not evaluation.files:
@@ -421,6 +434,7 @@ def main() -> int:
                 root,
                 args.base_ref,
                 scopes,
+                exclude,
                 coverage_entries,
                 changed_min,
             )
@@ -442,6 +456,7 @@ def main() -> int:
     summary = {
         "schema_version": 1,
         "passed": passed,
+        "exclude": list(exclude),
         "scopes": [evaluation.as_json() for evaluation in evaluations],
         "changed_lines": changed_summary,
         "errors": errors,

@@ -5,8 +5,12 @@ relative_files = True
 source =
     command_platform_sdk
     command_platform_utils
+omit =
+    **/*_pb2.py
 
 [report]
+omit =
+    **/*_pb2.py
 show_missing = True
 skip_covered = True
 

@@ -1,0 +1,82 @@
+syntax = "proto3";
+
+package platform.contract.v1;
+
+import "command_platform_sdk/platform/contract/v1/error.proto";
+
+enum GoalStatus {
+  GOAL_STATUS_UNSPECIFIED = 0;
+  GOAL_STATUS_ACCEPTED = 1;
+  GOAL_STATUS_EXECUTING = 2;
+  GOAL_STATUS_CANCELING = 3;
+  GOAL_STATUS_SUCCEEDED = 4;
+  GOAL_STATUS_CANCELED = 5;
+  GOAL_STATUS_ABORTED = 6;
+}
+
+enum SubmitDecision {
+  SUBMIT_DECISION_UNSPECIFIED = 0;
+  SUBMIT_DECISION_ACCEPTED = 1;
+  SUBMIT_DECISION_REJECTED = 2;
+  SUBMIT_DECISION_BUSY = 3;
+  SUBMIT_DECISION_GOAL_CONFLICT = 4;
+}
+
+enum CancelDecision {
+  CANCEL_DECISION_UNSPECIFIED = 0;
+  CANCEL_DECISION_ACCEPTED = 1;
+  CANCEL_DECISION_DENIED = 2;
+  CANCEL_DECISION_UNKNOWN_GOAL = 3;
+}
+
+message SubmitRequest {
+  string goal_id = 1;
+  string contract = 2;
+  bytes payload = 3;
+}
+
+message SubmitReply {
+  SubmitDecision decision = 1;
+  string reason = 2;
+}
+
+message CancelRequest {
+  string goal_id = 1;
+  string contract = 2;
+}
+
+message CancelReply {
+  CancelDecision decision = 1;
+  string reason = 2;
+}
+
+message GetResultRequest {
+  string goal_id = 1;
+  string contract = 2;
+}
+
+message GoalResult {
+  GoalStatus status = 1;
+  string reason = 2;
+  string stop_reason = 3;
+  optional bytes result = 4;
+}
+
+message GetResultReply {
+  oneof outcome {
+    GoalResult result = 1;
+    Error error = 2;
+  }
+}
+
+message FeedbackEvent {
+  string goal_id = 1;
+  uint64 sequence = 2;
+  bytes payload = 3;
+}
+
+message StatusEvent {
+  string goal_id = 1;
+  GoalStatus status = 2;
+  uint64 revision = 3;
+}

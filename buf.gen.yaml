@@ -1,0 +1,27 @@
+version: v2
+
+plugins:
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: sdk/src
+    types:
+      - platform.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: sdk/src
+    types:
+      - platform.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: contracts/src
+    types:
+      - command_platform.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: contracts/src
+    types:
+      - command_platform.**

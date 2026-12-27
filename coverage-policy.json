@@ -1,5 +1,9 @@
 {
   "schema_version": 1,
+  "exclude": [
+    "**/*_pb2.py",
+    "**/*_pb2.pyi"
+  ],
   "scopes": [
     {
       "name": "sdk",

@@ -27,31 +27,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Set up uv and Python
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-        with:
-          version: "0.11.23"
-          python-version: "3.12.13"
-          enable-cache: true
-
-      - name: Synchronize and build workspace
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv python install 3.12.13
-          uv sync --all-packages --locked
-          uv sync --all-packages --locked
-          uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels
-          git diff --exit-code -- uv.lock
-
-      - name: Run pre-commit static gates
-        shell: bash
-        run: |
-          set -euo pipefail
-          uv run --locked pre-commit validate-config
-          uv run --locked pre-commit run --all-files --show-diff-on-failure
-
-      - name: Run tests with subprocess coverage
+      - name: Resolve base commit
+        id: base
         shell: bash
         run: |
           set -euo pipefail
@@ -65,11 +42,56 @@ jobs:
             echo "Base commit is unavailable in checkout: $base_ref" >&2
             exit 1
           fi
-          bash scripts/run_coverage_checks.sh "$base_ref"
+          echo "sha=$base_ref" >> "$GITHUB_OUTPUT"
+
+      - name: Set up uv and Python
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          version: "0.11.23"
+          python-version: "3.12.13"
+          enable-cache: true
+
+      - name: Set up Buf
+        uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99
+        with:
+          version: "1.76.0"
+          github_token: ${{ github.token }}
+
+      - name: Synchronize and build workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv python install 3.12.13
+          uv sync --all-packages --locked
+          uv sync --all-packages --locked
+          uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels
+          git diff --exit-code -- uv.lock
+
+      - name: Run pre-commit static gates
+        env:
+          BASE_REF: ${{ steps.base.outputs.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked pre-commit validate-config
+          uv run --locked pre-commit run --all-files --show-diff-on-failure
+
+      - name: Run tests with subprocess coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/run_coverage_checks.sh "${{ steps.base.outputs.sha }}"
 
       - name: Run negative quality gates
         shell: bash
         run: uv run --locked python scripts/check_negative_gates.py
+
+      - name: Verify isolated contract wheel installation
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked python scripts/check_contract_install.py \
+            --wheel-dir .artifacts/phase1/wheels
 
       - name: Validate Router Compose configuration
         shell: bash

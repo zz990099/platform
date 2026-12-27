@@ -1,0 +1,16 @@
+syntax = "proto3";
+
+package command_platform.contracts.v1;
+
+import "command_platform_sdk/platform/contract/v1/error.proto";
+
+message PingRequest {
+  string message = 1;
+}
+
+message PingReply {
+  oneof outcome {
+    string message = 1;
+    platform.contract.v1.Error error = 2;
+  }
+}

@@ -7,7 +7,13 @@ name = "command-platform-contracts"
 version = "0.1.0"
 description = "Public Protobuf contracts for command_platform"
 requires-python = ">=3.12,<3.13"
-dependencies = ["protobuf==7.37.1"]
+dependencies = [
+  "command-platform-sdk==0.1.0",
+  "protobuf==7.37.1",
+]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/command_platform_contracts"]
+packages = ["src/command_platform_contracts", "src/command_platform"]
+
+[tool.uv.sources]
+command-platform-sdk = { workspace = true }

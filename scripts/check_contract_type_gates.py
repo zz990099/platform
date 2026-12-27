@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Verify generated contract generics with Pyright positive and negative samples."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+from collections import defaultdict
+from pathlib import Path
+from typing import cast
+
+ROOT = Path(__file__).resolve().parents[1]
+PYRIGHT = Path(sys.executable).with_name("pyright")
+
+POSITIVE_SAMPLE = """\
+from command_platform.contracts.v1 import compute_pb2, ping_pb2
+from command_platform_sdk import ActionSpec, ServiceHandler, ServiceSpec
+
+compute_method = (
+    compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
+)
+compute_spec: ActionSpec[
+    compute_pb2.ComputeGoal,
+    compute_pb2.ComputeFeedback,
+    compute_pb2.ComputeResult,
+] = ActionSpec(
+    compute_method,
+    compute_pb2.ComputeGoal,
+    compute_pb2.ComputeFeedback,
+    compute_pb2.ComputeResult,
+)
+
+ping_method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Ping"]
+ping_spec: ServiceSpec[ping_pb2.PingRequest, ping_pb2.PingReply] = ServiceSpec(
+    ping_method,
+    ping_pb2.PingRequest,
+    ping_pb2.PingReply,
+)
+
+async def handle_ping(request: ping_pb2.PingRequest) -> ping_pb2.PingReply:
+    return ping_pb2.PingReply(message=request.message)
+
+handler: ServiceHandler[ping_pb2.PingRequest, ping_pb2.PingReply] = handle_ping
+assert compute_spec.contract == compute_method.full_name
+assert ping_spec.contract == ping_method.full_name
+assert handler is handle_ping
+"""
+
+WRONG_GOAL_SAMPLE = """\
+from command_platform.contracts.v1 import compute_pb2, telemetry_pb2
+from command_platform_sdk import ActionSpec
+
+method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
+spec: ActionSpec[
+    compute_pb2.ComputeGoal,
+    compute_pb2.ComputeFeedback,
+    compute_pb2.ComputeResult,
+] = ActionSpec(
+    method,
+    telemetry_pb2.Telemetry,
+    compute_pb2.ComputeFeedback,
+    compute_pb2.ComputeResult,
+)
+"""
+
+WRONG_FEEDBACK_SAMPLE = """\
+from command_platform.contracts.v1 import compute_pb2, telemetry_pb2
+from command_platform_sdk import ActionSpec
+
+method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
+spec: ActionSpec[
+    compute_pb2.ComputeGoal,
+    compute_pb2.ComputeFeedback,
+    compute_pb2.ComputeResult,
+] = ActionSpec(
+    method,
+    compute_pb2.ComputeGoal,
+    telemetry_pb2.Telemetry,
+    compute_pb2.ComputeResult,
+)
+"""
+
+WRONG_RESULT_SAMPLE = """\
+from command_platform.contracts.v1 import compute_pb2, telemetry_pb2
+from command_platform_sdk import ActionSpec
+
+method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
+spec: ActionSpec[
+    compute_pb2.ComputeGoal,
+    compute_pb2.ComputeFeedback,
+    compute_pb2.ComputeResult,
+] = ActionSpec(
+    method,
+    compute_pb2.ComputeGoal,
+    compute_pb2.ComputeFeedback,
+    telemetry_pb2.Telemetry,
+)
+"""
+
+WRONG_HANDLER_SAMPLE = """\
+from command_platform.contracts.v1 import ping_pb2, telemetry_pb2
+from command_platform_sdk import ServiceHandler
+
+async def wrong_handler(request: ping_pb2.PingRequest) -> telemetry_pb2.Telemetry:
+    return telemetry_pb2.Telemetry(source_id=request.message, value=0.0, sequence=0)
+
+handler: ServiceHandler[ping_pb2.PingRequest, ping_pb2.PingReply] = wrong_handler
+"""
+
+SAMPLES = {
+    "positive.py": POSITIVE_SAMPLE,
+    "wrong_goal.py": WRONG_GOAL_SAMPLE,
+    "wrong_feedback.py": WRONG_FEEDBACK_SAMPLE,
+    "wrong_result.py": WRONG_RESULT_SAMPLE,
+    "wrong_handler.py": WRONG_HANDLER_SAMPLE,
+}
+
+
+def require_object(value: object, label: str) -> dict[str, object]:
+    """Require one JSON object in the Pyright output."""
+    if not isinstance(value, dict):
+        raise ValueError(f"{label} must be an object")
+    return cast(dict[str, object], value)
+
+
+def diagnostic_errors_by_file(payload: dict[str, object]) -> dict[str, list[str]]:
+    """Group error diagnostics by basename from Pyright JSON output."""
+    raw_diagnostics = payload.get("generalDiagnostics")
+    if not isinstance(raw_diagnostics, list):
+        raise ValueError("Pyright JSON output has no generalDiagnostics list")
+    errors: dict[str, list[str]] = defaultdict(list)
+    for raw_diagnostic in cast(list[object], raw_diagnostics):
+        diagnostic = require_object(raw_diagnostic, "Pyright diagnostic")
+        if diagnostic.get("severity") != "error":
+            continue
+        raw_file = diagnostic.get("file")
+        if not isinstance(raw_file, str):
+            raise ValueError("Pyright diagnostic has no file path")
+        message = diagnostic.get("message")
+        if not isinstance(message, str):
+            message = "unknown diagnostic"
+        errors[Path(raw_file).name].append(message)
+    return dict(errors)
+
+
+def run_sample_suite(temporary_root: Path) -> dict[str, list[str]]:
+    """Run Pyright once over all positive and negative contract samples."""
+    for name, source in SAMPLES.items():
+        (temporary_root / name).write_text(source, encoding="utf-8")
+
+    config = {
+        "pythonVersion": "3.12",
+        "typeCheckingMode": "strict",
+        "include": ["."],
+        "exclude": ["**/*_pb2.py", "**/*_pb2.pyi"],
+        "extraPaths": [
+            str(ROOT / "sdk" / "src"),
+            str(ROOT / "contracts" / "src"),
+        ],
+    }
+    config_path = temporary_root / "pyrightconfig.json"
+    config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+    result = subprocess.run(
+        [str(PYRIGHT), "--project", str(config_path), "--outputjson"],
+        cwd=temporary_root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    try:
+        raw_payload: object = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(
+            f"Pyright did not return JSON:\n{result.stdout}\n{result.stderr}"
+        ) from exc
+    return diagnostic_errors_by_file(require_object(raw_payload, "Pyright output"))
+
+
+def main() -> int:
+    """Require the positive sample to pass and every negative sample to fail."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="cp-contract-types-") as temp_dir:
+            errors_by_file = run_sample_suite(Path(temp_dir))
+    except (OSError, RuntimeError, ValueError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    failures: list[str] = []
+    if errors_by_file.get("positive.py"):
+        failures.append(
+            "positive contract sample failed Pyright:\n  "
+            + "\n  ".join(errors_by_file["positive.py"])
+        )
+    for negative in ("wrong_goal.py", "wrong_feedback.py", "wrong_result.py", "wrong_handler.py"):
+        if not errors_by_file.get(negative):
+            failures.append(f"Pyright did not reject negative sample {negative}")
+    unexpected = sorted(set(errors_by_file) - set(SAMPLES))
+    if unexpected:
+        failures.append("unexpected Pyright errors in: " + ", ".join(unexpected))
+
+    if failures:
+        print("Contract type gates failed:", file=sys.stderr)
+        for failure in failures:
+            print(f" - {failure}", file=sys.stderr)
+        return 1
+
+    print(
+        "Contract type gates passed: positive sample clean; "
+        "Goal, Feedback, Result, and handler substitutions rejected by Pyright strict."
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
