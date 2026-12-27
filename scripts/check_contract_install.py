@@ -22,7 +22,14 @@ from command_platform.contracts.v1 import compute_pb2, ping_pb2, telemetry_pb2
 from command_platform_sdk import (
     ActionSpec,
     Node,
+    Service,
+    ServiceCallError,
+    ServiceClient,
+    ServiceProtocolError,
+    ServiceRejectedError,
     ServiceSpec,
+    ServiceTimeoutError,
+    ServiceUnavailableError,
     action_endpoints,
     validate_uid,
 )
@@ -33,6 +40,12 @@ assert version("command-platform-contracts") == "0.1.0"
 assert "site-packages" in Path(command_platform_sdk.__file__).parts
 assert "site-packages" in Path(compute_pb2.__file__).parts
 assert Node.__module__ == "command_platform_sdk.node"
+assert Service.__module__ == "command_platform_sdk.service"
+assert ServiceClient.__module__ == "command_platform_sdk.service"
+assert issubclass(ServiceRejectedError, ServiceCallError)
+assert issubclass(ServiceTimeoutError, ServiceCallError)
+assert issubclass(ServiceUnavailableError, ServiceCallError)
+assert issubclass(ServiceProtocolError, ServiceCallError)
 assert validate_uid("wheel/check") == "wheel/check"
 assert action_endpoints("wheel/check").get_result == "wheel/check/get_result"
 contracts_spec = find_spec("command_platform")

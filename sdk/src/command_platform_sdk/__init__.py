@@ -9,6 +9,16 @@ from command_platform_sdk.node import (
     SubscriptionCallback,
     UidConflictError,
 )
+from command_platform_sdk.service import (
+    Service,
+    ServiceCallError,
+    ServiceClient,
+    ServiceMultipleRepliesError,
+    ServiceProtocolError,
+    ServiceRejectedError,
+    ServiceTimeoutError,
+    ServiceUnavailableError,
+)
 from command_platform_sdk.session import open_session
 from command_platform_sdk.spec import (
     ActionSpec,
@@ -33,8 +43,16 @@ __all__ = [
     "Node",
     "NodeClosedError",
     "Publisher",
+    "Service",
+    "ServiceCallError",
+    "ServiceClient",
     "ServiceHandler",
+    "ServiceMultipleRepliesError",
+    "ServiceProtocolError",
+    "ServiceRejectedError",
     "ServiceSpec",
+    "ServiceTimeoutError",
+    "ServiceUnavailableError",
     "SessionClosedError",
     "Subscription",
     "SubscriptionCallback",

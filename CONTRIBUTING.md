@@ -56,6 +56,8 @@ docker compose -f infra/router/compose.yaml config --quiet
 
 `Node` 接收一个共享原生 Zenoh Session，绝不关闭调用方 Session；其 `create_publisher` / `create_subscription` 资源按创建顺序登记并在关闭时逆序释放。UID 校验不修改输入，拒绝空值、通配符和尾斜杠；Action 端点固定为 `submit`、`cancel`、`get_result`、`feedback`、`status`。订阅回调由原生线程写入有界队列，再合并唤醒 asyncio 事件循环；队列与单条消息上限属于内部保护。
 
+Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求/回复消息保持生成类型，契约全名通过 Query/Reply `attachment` 双向核对；客户端收集全部原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
+
 ## 变更流程
 
 从最新 `origin/main` 建立短分支，只暂存本切片路径。通过本地 SSH key 推送，PR 的创建、审查、检查和合并只使用已配置的 GitHub MCP。每个 PR 使用 Squash and merge 并锁定已审查的完整 head SHA；合并后核验 `main` 的 push CI，再清理源分支。
