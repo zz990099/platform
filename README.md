@@ -26,6 +26,8 @@ uv run --locked python scripts/check_contract_type_gates.py
 uv build --all-packages --out-dir .artifacts/phase1/dist
 uv run --locked python scripts/check_contract_install.py \
   --dist-dir .artifacts/phase1/dist
+uv run --locked python scripts/check_phase2_delivery.py \
+  --dist-dir .artifacts/phase1/dist
 bash scripts/run_coverage_checks.sh origin/main
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
@@ -35,6 +37,6 @@ docker compose -f infra/router/compose.yaml config --quiet
 
 - Phase 0：Z1–Z3 通过；Z4 原共用查询入口未通过，摘要与详情双入口方案已冻结，正式服务复验待实施。
 - Phase 1：PR01–PR11 已完成统一质量门禁、标准生成契约、Node/UID、Service、LIVE、Action、`SimpleActionServer`、有界运行与访问控制，以及三包 wheel/sdist 独立安装和示例交付。[独立交付示例](examples/phase1/README.md)可从仓库外目录复制运行。
-- Phase 2：P2-01 已加入公共几何/设备/导航契约、DevKit/Core/Mock 包边界与纯 Python 静态 `FrameGraph`；P2-02–P2-06 待实施。
+- Phase 2：P2-01–P2-06 已完成公共几何/设备/导航契约、DevKit/Core/Mock 包边界、静态 `FrameGraph`、插件加载、共享发现、统一只读 Service/LIVE、全局设备索引与状态快照，以及五包 wheel/sdist 独立交付和双进程 D12 演示。[Phase 2 独立示例](examples/phase2/README.md)可从仓库外复制运行。
 - Phase 3–8：设计与实施方案已冻结，全部工程验收用例仍为 `NOT_STARTED`。
 - 仓库预检：已完成，后续工程改动均通过短分支与 PR 合并。

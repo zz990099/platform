@@ -95,6 +95,15 @@ jobs:
             --report .artifacts/phase1/independent-delivery.json \
             --require-clean
 
+      - name: Verify Phase 2 plugin and host delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked python scripts/check_phase2_delivery.py \
+            --dist-dir .artifacts/phase1/dist \
+            --report .artifacts/phase2/independent-delivery.json \
+            --require-clean
+
       - name: Validate Router Compose configuration
         shell: bash
         run: docker compose -f infra/router/compose.yaml config --quiet
@@ -110,6 +119,7 @@ jobs:
             .artifacts/phase1/coverage/coverage-summary.json
             .artifacts/phase1/coverage/tests.xml
             .artifacts/phase1/independent-delivery.json
+            .artifacts/phase2/independent-delivery.json
           if-no-files-found: error
           retention-days: 7
 
