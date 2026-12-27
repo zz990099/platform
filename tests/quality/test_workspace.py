@@ -12,6 +12,7 @@ import command_platform_utils
 import device_devkit
 import device_manager
 import mock_adapter
+import resource_manager
 
 pytestmark = pytest.mark.unit
 
@@ -24,6 +25,7 @@ def test_public_package_modules_are_importable() -> None:
     assert device_devkit.__version__ == "0.1.0"
     assert device_manager.__version__ == "0.1.0"
     assert mock_adapter.__version__ == "0.1.0"
+    assert resource_manager.__version__ == "0.1.0"
 
 
 def test_distribution_metadata_matches_workspace_packages() -> None:
@@ -34,3 +36,4 @@ def test_distribution_metadata_matches_workspace_packages() -> None:
     assert version("command-platform-device-devkit") == "0.1.0"
     assert version("command-platform-device-manager") == "0.1.0"
     assert version("command-platform-mock-adapter") == "0.1.0"
+    assert version("command-platform-resource-manager") == "0.1.0"

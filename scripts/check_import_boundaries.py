@@ -68,6 +68,18 @@ FORBIDDEN: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
+    "resource_manager/src": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
     "adapters/mock/src": frozenset(
         {
             "builtin_tasks",

@@ -8,6 +8,7 @@ members = [
     "command-platform-device-devkit",
     "command-platform-device-manager",
     "command-platform-mock-adapter",
+    "command-platform-resource-manager",
     "command-platform-sdk",
     "command-platform-utils",
     "command-platform-workspace",
@@ -94,6 +95,21 @@ dependencies = [
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
     { name = "command-platform-device-devkit", editable = "device_devkit" },
+    { name = "command-platform-sdk", editable = "sdk" },
+]
+
+[[package]]
+name = "command-platform-resource-manager"
+version = "0.1.0"
+source = { editable = "resource_manager" }
+dependencies = [
+    { name = "command-platform-contracts" },
+    { name = "command-platform-sdk" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-contracts", editable = "contracts" },
     { name = "command-platform-sdk", editable = "sdk" },
 ]
 
