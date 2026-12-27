@@ -131,14 +131,41 @@ async def test_l01_publish_before_subscribe_has_no_history_replay(
             "test/l01/telemetry",
             telemetry_pb2.Telemetry,
         )
-        for sequence in range(5):
-            publisher.publish(
-                telemetry_pb2.Telemetry(
-                    source_id="old",
-                    value=1.0,
-                    sequence=sequence,
-                )
+        old_sequences_seen: set[int] = set()
+        first_old_event = asyncio.Event()
+        all_old_event = asyncio.Event()
+
+        def on_old(message: telemetry_pb2.Telemetry) -> None:
+            old_sequences_seen.add(message.sequence)
+            if message.sequence == 0:
+                first_old_event.set()
+            if {0, 1, 2, 3, 4}.issubset(old_sequences_seen):
+                all_old_event.set()
+
+        with subscriber_node.create_subscription(
+            "test/l01/telemetry",
+            telemetry_pb2.Telemetry,
+            on_old,
+        ):
+            await _publish_until_event(
+                lambda: publisher.publish(
+                    telemetry_pb2.Telemetry(
+                        source_id="old",
+                        value=1.0,
+                        sequence=0,
+                    )
+                ),
+                first_old_event,
             )
+            for sequence in range(1, 5):
+                publisher.publish(
+                    telemetry_pb2.Telemetry(
+                        source_id="old",
+                        value=1.0,
+                        sequence=sequence,
+                    )
+                )
+            await asyncio.wait_for(all_old_event.wait(), timeout=2.0)
 
         old_received: list[int] = []
         new_received: list[int] = []

@@ -24,7 +24,7 @@
       "include": ["sdk/src/command_platform_sdk/*state_machine*.py"],
       "line_min": 95.0,
       "branch_min": 95.0,
-      "required": false
+      "required": true
     },
     {
       "name": "preemption",
