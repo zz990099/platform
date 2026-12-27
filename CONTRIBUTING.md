@@ -72,7 +72,7 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 ## 独立交付与示例
 
-`uv build --all-packages` 默认同时生成 `sdk`、`contracts`、`utils` 的 wheel 与 sdist。`scripts/check_contract_install.py` 会校验全部六个归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 contracts 并运行标准示例，再安装 utils 并保持 ActionClient/契约不变运行抢占示例，最后从三包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
+`uv build --all-packages` 默认同时为当前 workspace 各包生成 wheel 与 sdist。Phase 1 独立交付脚本 `scripts/check_contract_install.py` 校验 SDK、contracts、utils 六个归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 contracts 并运行标准示例，再安装 utils 并保持 ActionClient/契约不变运行抢占示例，最后从三包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
 
 [Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
 
