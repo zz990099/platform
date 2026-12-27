@@ -64,7 +64,7 @@ jobs:
           uv python install 3.12.13
           uv sync --all-packages --locked
           uv sync --all-packages --locked
-          uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels
+          uv build --all-packages --out-dir .artifacts/phase1/dist
           git diff --exit-code -- uv.lock
 
       - name: Run pre-commit static gates
@@ -86,12 +86,14 @@ jobs:
         shell: bash
         run: uv run --locked python scripts/check_negative_gates.py
 
-      - name: Verify isolated contract wheel installation
+      - name: Verify independent wheel and sdist delivery
         shell: bash
         run: |
           set -euo pipefail
           uv run --locked python scripts/check_contract_install.py \
-            --wheel-dir .artifacts/phase1/wheels
+            --dist-dir .artifacts/phase1/dist \
+            --report .artifacts/phase1/independent-delivery.json \
+            --require-clean
 
       - name: Validate Router Compose configuration
         shell: bash
@@ -107,5 +109,14 @@ jobs:
             .artifacts/phase1/coverage/coverage.xml
             .artifacts/phase1/coverage/coverage-summary.json
             .artifacts/phase1/coverage/tests.xml
+            .artifacts/phase1/independent-delivery.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Phase 1 distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phase1-distributions
+          path: .artifacts/phase1/dist/*
           if-no-files-found: error
           retention-days: 7
