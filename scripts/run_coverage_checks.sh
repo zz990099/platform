@@ -10,9 +10,16 @@ from pathlib import Path
 import sys
 
 out_dir = Path(sys.argv[1])
-for data_file in out_dir.glob(".coverage*"):
-    if data_file.is_file():
-        data_file.unlink()
+for pattern in (
+    ".coverage*",
+    "coverage.json",
+    "coverage.xml",
+    "coverage-summary.json",
+    "tests.xml",
+):
+    for data_file in out_dir.glob(pattern):
+        if data_file.is_file() or data_file.is_symlink():
+            data_file.unlink()
 PY
 
 export PYTHONPATH="$PWD/tests/support"
@@ -22,7 +29,7 @@ export COVERAGE_FILE="$out/.coverage"
 uv run --locked coverage run --parallel-mode -m pytest \
   -m "unit or contract or integration or fault" \
   --junitxml="$out/tests.xml"
-uv run --locked coverage combine --keep
+uv run --locked coverage combine
 uv run --locked coverage json -o "$out/coverage.json"
 uv run --locked coverage xml -o "$out/coverage.xml"
 

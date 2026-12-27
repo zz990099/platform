@@ -191,6 +191,12 @@ def load_coverage_file_entries(coverage_path: Path, root: Path) -> dict[str, dic
     raw_files_value = payload.get("files")
     if not isinstance(raw_files_value, dict) or not raw_files_value:
         raise ValueError("coverage JSON contains no measured files")
+    raw_meta_value = payload.get("meta")
+    if (
+        not isinstance(raw_meta_value, dict)
+        or cast(dict[str, object], raw_meta_value).get("branch_coverage") is not True
+    ):
+        raise ValueError("coverage JSON must be generated with branch coverage enabled")
     raw_files = cast(dict[object, object], raw_files_value)
 
     entries: dict[str, dict[str, Any]] = {}

@@ -72,6 +72,57 @@ def test_e04_high_line_low_branch_coverage_fails_branch_gate(tmp_path: Path) -> 
     assert "demo.py: line 100.00%, branch 50.00%" in result.stdout
 
 
+def test_line_only_coverage_report_fails_branch_mode_gate(tmp_path: Path) -> None:
+    """A report generated without branch tracking cannot pass the branch policy."""
+    coverage_json = tmp_path / "line-only.json"
+    coverage_json.write_text(
+        json.dumps(
+            {
+                "meta": {
+                    "format": 3,
+                    "version": "7.18.0",
+                    "branch_coverage": False,
+                },
+                "files": {
+                    "demo.py": {
+                        "executed_lines": [1, 2, 3, 4],
+                        "missing_lines": [],
+                        "excluded_lines": [],
+                        "summary": coverage_summary(
+                            covered_lines=4,
+                            statements=4,
+                            covered_branches=0,
+                            branches=0,
+                        ),
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    policy = tmp_path / "policy.json"
+    write_policy(
+        policy,
+        [
+            {
+                "name": "demo",
+                "include": ["demo.py"],
+                "line_min": 90.0,
+                "branch_min": 85.0,
+                "required": True,
+            }
+        ],
+    )
+
+    result = run_coverage_check(
+        root=tmp_path,
+        coverage_json=coverage_json,
+        policy=policy,
+    )
+    assert result.returncode == 1
+    assert "coverage JSON must be generated with branch coverage enabled" in result.stderr
+
+
 def test_changed_lines_gate_fails_below_threshold(tmp_path: Path) -> None:
     """Changed executable lines are measured independently from scope totals."""
     project = tmp_path / "git-project"
@@ -202,7 +253,15 @@ def test_missing_or_empty_coverage_report_fails(tmp_path: Path) -> None:
 
     empty_report = tmp_path / "empty.json"
     empty_report.write_text(
-        json.dumps({"meta": {"format": 3}, "files": {}}),
+        json.dumps(
+            {
+                "meta": {
+                    "format": 3,
+                    "branch_coverage": True,
+                },
+                "files": {},
+            }
+        ),
         encoding="utf-8",
     )
     empty = run_coverage_check(
