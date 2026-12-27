@@ -1,0 +1,15 @@
+[run]
+branch = True
+parallel = True
+relative_files = True
+source =
+    command_platform_sdk
+    command_platform_utils
+
+[report]
+show_missing = True
+skip_covered = True
+
+[json]
+pretty_print = True
+show_contexts = False

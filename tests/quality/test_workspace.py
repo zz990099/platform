@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from importlib.metadata import version
 
+import pytest
+
 import command_platform_contracts
 import command_platform_sdk
 import command_platform_utils
+
+pytestmark = pytest.mark.unit
 
 
 def test_public_package_modules_are_importable() -> None:
