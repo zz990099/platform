@@ -32,6 +32,7 @@
 - pytest 夹具 `isolated_router` 每轮使用临时回环端口、独立 Compose 项目或本地 `zenohd` 进程，并通过 TCP 就绪探测和上下文收尾清理；`isolated_client` 与 `isolated_server` 启动独立 worker 进程，通过显式就绪文件连接该 Router，并在退出时要求正常终止；`manual_clock` 与 `execution_barrier` 用于可控时钟和确定性时序，禁止用 sleep 猜测竞争次序。CI 无本地二进制的环境默认走 `ROUTER_BACKEND=compose`。
 - `Node` 只借用调用方创建的共享 Zenoh Session，不关闭外部 Session；`create_*` 实体按创建顺序登记并在关闭时逆序释放，已关闭 Node 不再派发回调。UID 必须原样通过具体 Zenoh key 校验，拒绝空值、通配符和尾斜杠；Action 固定派生 `submit`、`cancel`、`get_result`、`feedback`、`status` 五个端点，其中第三个是 `get_result`。订阅回调使用直接原生回调接入有界队列并合并 asyncio 唤醒，禁止每次原生回调直接向事件循环无界排队。
 - `Service` 使用精确 UID 与原生 Queryable/Querier：请求/回复 payload 保持生成消息字节，契约全名经带版本的 Query/Reply `attachment` 双向核对；客户端固定 `QueryTarget.ALL` + `ConsolidationMode.NONE`，每次 `call` 使用显式 timeout、单一有界回复入口和独立取消令牌，禁止自动重试。唯一有效回复返回类型化响应；远程结构化拒绝、无匹配服务、超时/结果不明、多回复与错误契约/类型分别抛出对应 SDK 错误。服务端直接回调只检查关闭与容量并调度事件循环，默认 64 并发，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；关闭时取消在途 handler 并释放 Query。
+- LIVE 复用原生 Pub/Sub 与单一有界回调入口，不增加第二层 Ring/FIFO，不保存历史、快照或最新值；客户端按内部 Goal ID 使用 `LiveRouter` 管理临时同步 handler，未知键消息直接丢弃并计数。反馈与状态各共用一个独立通道。满队列逐出最旧项并计数，关闭先清队列并拒绝迟到回调，再注销原生订阅；反馈/状态路由解析与正式协议客户端留到 PR08。
 - `tests/support` 会进入子进程覆盖率的 `PYTHONPATH`，其中不得放置名为 `coverage.py`（或会遮蔽第三方包顶级的同名模块）；覆盖率辅助模块使用 `coverage_gate.py` 等不冲突名称。
 - 隔离 Router 使用 `infra/router/compose.yaml` 与同目录的 `router.json5`，仅绑定宿主机回环地址。测试只能使用隔离端口、临时配置和测试身份，不接触用户现有服务。
 - 后续切片落地后，把真实命令、依赖变化、覆盖门槛和独立安装入口同步到本节；不得让文档示例脱离可执行配置。

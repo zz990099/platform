@@ -1,5 +1,6 @@
 """Public communication SDK package for command_platform."""
 
+from command_platform_sdk.live import LiveRouter
 from command_platform_sdk.node import (
     Node,
     NodeClosedError,
@@ -40,6 +41,7 @@ __all__ = [
     "ActionSpec",
     "ContractValidationError",
     "InvalidUidError",
+    "LiveRouter",
     "Node",
     "NodeClosedError",
     "Publisher",

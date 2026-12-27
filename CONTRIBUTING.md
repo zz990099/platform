@@ -58,6 +58,8 @@ docker compose -f infra/router/compose.yaml config --quiet
 
 Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求/回复消息保持生成类型，契约全名通过 Query/Reply `attachment` 双向核对；客户端收集全部原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
 
+LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscription(uid, MessageType, callback)`；需要按 Goal ID 分发时使用 `LiveRouter(node, uid, MessageType, key)`，通过 `register(key, callback)` / `unregister(key)` 管理临时同步路由，未登记键直接丢弃并计数，不保留历史或最新值。订阅回调入口为单一有界队列，容量和单条大小属于 Node 内部保护；满时逐出最旧项并计数，`Publisher.close()` / `Subscription.close()` 可重复调用，关闭后不再派发迟到回调。反馈和状态应分别使用独立共享通道，不按 Goal 创建端点。
+
 ## 变更流程
 
 从最新 `origin/main` 建立短分支，只暂存本切片路径。通过本地 SSH key 推送，PR 的创建、审查、检查和合并只使用已配置的 GitHub MCP。每个 PR 使用 Squash and merge 并锁定已审查的完整 head SHA；合并后核验 `main` 的 push CI，再清理源分支。
