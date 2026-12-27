@@ -9,8 +9,11 @@ from device_manager.config import (
 )
 from device_manager.errors import (
     ConfigurationError,
+    DeviceIndexError,
     DeviceManagerCloseError,
     DeviceManagerError,
+    DeviceOwnershipError,
+    DeviceSourceError,
     PluginError,
     ResourceCloseError,
     ResourceConflictError,
@@ -18,6 +21,7 @@ from device_manager.errors import (
     ResourceNotFoundError,
     StartupError,
 )
+from device_manager.index import DeviceIndex, EventPublisher
 from device_manager.manager import DeviceManager
 from device_manager.plugins import (
     ADAPTER_PLUGIN_GROUP,
@@ -33,10 +37,15 @@ __all__ = [
     "RESOURCE_PLUGIN_GROUP",
     "AdapterConfig",
     "ConfigurationError",
+    "DeviceIndex",
+    "DeviceIndexError",
     "DeviceManager",
     "DeviceManagerCloseError",
     "DeviceManagerConfig",
     "DeviceManagerError",
+    "DeviceOwnershipError",
+    "DeviceSourceError",
+    "EventPublisher",
     "PluginError",
     "ResourceCloseError",
     "ResourceConfig",

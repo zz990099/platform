@@ -142,6 +142,20 @@ class DeviceManager:
                         f"{adapter_config.plugin!r} failed: {exc}",
                         config_name=adapter_config.name,
                     ) from exc
+
+            for adapter in adapters:
+                start = getattr(adapter, "start", None)
+                if not callable(start):
+                    continue
+                try:
+                    result: object = start()
+                    if inspect.isawaitable(result):
+                        await cast(Awaitable[object], result)
+                except Exception as exc:
+                    raise StartupError(
+                        f"Adapter {adapter.config_name!r} failed to start: {exc}",
+                        config_name=adapter.config_name,
+                    ) from exc
         except Exception as primary:
             cleanup_errors = await _close_adapters(adapters)
             try:

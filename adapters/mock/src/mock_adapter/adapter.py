@@ -1,0 +1,312 @@
+"""Mock device Adapter and per-device instance lifecycle."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import threading
+from collections import deque
+from types import SimpleNamespace
+from typing import Protocol, cast
+
+from google.protobuf import timestamp_pb2
+
+from command_platform.common.v1 import geometry_pb2
+from command_platform.devices.v1 import device_pb2
+from device_devkit import AdapterContext, DeviceAdapter, DeviceInstance
+from mock_adapter.resources import (
+    DiscoveryAnnouncement,
+    MockDeviceSession,
+    MockDiscovery,
+    MockTransport,
+)
+
+_MAX_DIAGNOSTICS = 32
+
+
+class _AdapterSettings(Protocol):
+    discovery: str
+    transport: str
+    group: str
+
+
+def _copy_pose(pose: geometry_pb2.Pose) -> geometry_pb2.Pose:
+    copied = geometry_pb2.Pose()
+    copied.CopyFrom(pose)
+    return copied
+
+
+def _timestamp_from_seconds(value: float) -> timestamp_pb2.Timestamp:
+    seconds = math.floor(value)
+    nanos = round((value - seconds) * 1_000_000_000)
+    if nanos == 1_000_000_000:
+        seconds += 1
+        nanos = 0
+    return timestamp_pb2.Timestamp(seconds=seconds, nanos=nanos)
+
+
+class MockInstance(DeviceInstance):
+    """One stable mock device instance retaining its latest discovery snapshot."""
+
+    def __init__(
+        self,
+        adapter: DeviceAdapter[SimpleNamespace],
+        announcement: DiscoveryAnnouncement,
+        session: MockDeviceSession | None,
+    ) -> None:
+        super().__init__(adapter, announcement.device_id)
+        self._name = announcement.name
+        self._device_type = announcement.device_type
+        self._connected = announcement.connected
+        self._observed_at = announcement.observed_at
+        self._pose = _copy_pose(announcement.pose) if announcement.pose is not None else None
+        self._battery_percent = announcement.battery_percent
+        self._session = session
+
+    @property
+    def name(self) -> str:
+        """Return the latest discovered device name."""
+        return self._name
+
+    @property
+    def device_type(self) -> str:
+        """Return the latest discovered device type."""
+        return self._device_type
+
+    @property
+    def connected(self) -> bool:
+        """Return the latest observed connection state."""
+        return self._connected
+
+    @property
+    def observed_at(self) -> float:
+        """Return the last retained telemetry observation time."""
+        return self._observed_at
+
+    @property
+    def battery_percent(self) -> float | None:
+        """Return the last retained battery percentage, if reported."""
+        return self._battery_percent
+
+    @property
+    def pose(self) -> geometry_pb2.Pose | None:
+        """Return a defensive copy of the last retained pose, if reported."""
+        return None if self._pose is None else _copy_pose(self._pose)
+
+    @property
+    def session(self) -> MockDeviceSession | None:
+        """Return the active or most recently bound mock session."""
+        return self._session
+
+    def update_discovery(self, announcement: DiscoveryAnnouncement) -> None:
+        """Update discovery metadata and retain the last telemetry snapshot."""
+        if announcement.device_id != self.device_id:
+            raise ValueError(
+                f"discovery device {announcement.device_id!r} does not match "
+                f"instance {self.device_id!r}"
+            )
+        self._name = announcement.name
+        self._device_type = announcement.device_type
+        if announcement.connected:
+            self._connected = True
+            if announcement.pose is not None:
+                self._pose = _copy_pose(announcement.pose)
+                self._observed_at = announcement.observed_at
+            if announcement.battery_percent is not None:
+                self._battery_percent = announcement.battery_percent
+                if announcement.pose is None:
+                    self._observed_at = announcement.observed_at
+            return
+
+        self._connected = False
+
+    def bind_session(self, session: MockDeviceSession) -> None:
+        """Bind one new session after confirming no active session remains."""
+        if self._session is not None and not self._session.closed:
+            raise ValueError(f"device {self.device_id!r} already has an active session")
+        self._session = session
+
+    def clear_session(self) -> None:
+        """Detach the current session without changing retained telemetry."""
+        self._session = None
+
+    def to_device_info(self) -> device_pb2.DeviceInfo:
+        """Build the public catalog description from the declaration table."""
+        return device_pb2.DeviceInfo(
+            device_id=self.device_id,
+            name=self._name,
+            device_type=self._device_type,
+            adapter_name=self.adapter.config_name,
+            supported_actions=list(self.supported_actions),
+            supported_services=list(self.supported_services),
+            supported_events=list(self.supported_events),
+        )
+
+    def to_device_state(self) -> device_pb2.DeviceState:
+        """Build a public state snapshot, retaining the last telemetry on offline."""
+        state = device_pb2.DeviceState(
+            device_id=self.device_id,
+            connected=self._connected,
+        )
+        state.observed_at.CopyFrom(_timestamp_from_seconds(self._observed_at))
+        if self._pose is not None:
+            state.pose.CopyFrom(self._pose)
+        if self._battery_percent is not None:
+            state.battery_percent = self._battery_percent
+        return state
+
+
+class MockAdapter(DeviceAdapter[SimpleNamespace]):
+    """In-memory Adapter sharing transport and discovery with other config instances."""
+
+    def __init__(self, context: AdapterContext, config: SimpleNamespace) -> None:
+        super().__init__(context, config)
+        settings = cast(_AdapterSettings, config)
+        group = settings.group
+        if not group.strip():
+            raise ValueError("mock Adapter group must be a non-empty string")
+        discovery_value = context.resources.get(settings.discovery)
+        transport_value = context.resources.get(settings.transport)
+        if not isinstance(discovery_value, MockDiscovery):
+            raise TypeError("mock Adapter requires a mock_discovery resource")
+        if not isinstance(transport_value, MockTransport):
+            raise TypeError("mock Adapter requires a mock_transport resource")
+        self._discovery = discovery_value
+        self._transport = transport_value
+        self._group = group
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._discovery_token: int | None = None
+        self._sessions: set[MockDeviceSession] = set()
+        self._errors: deque[str] = deque(maxlen=_MAX_DIAGNOSTICS)
+        self._lock = threading.RLock()
+        self._closed = False
+
+    @property
+    def discovery_errors(self) -> tuple[str, ...]:
+        """Return recent bounded discovery/session diagnostics."""
+        with self._lock:
+            return tuple(self._errors)
+
+    @property
+    def is_closed(self) -> bool:
+        """Return whether discovery and device sessions are closed."""
+        return self._closed
+
+    def start(self) -> None:
+        """Subscribe to the shared discovery group on the owning event loop."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("cannot start a closed MockAdapter")
+            if self._discovery_token is not None:
+                return
+            try:
+                loop = asyncio.get_running_loop()
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    "MockAdapter.start requires a running asyncio event loop"
+                ) from exc
+            self._loop = loop
+            self._discovery_token = self._discovery.subscribe(
+                self._group,
+                self._schedule_discovery,
+            )
+
+    def _schedule_discovery(self, announcement: DiscoveryAnnouncement) -> None:
+        loop = self._loop
+        if loop is None or loop.is_closed() or self._closed:
+            return
+        try:
+            loop.call_soon_threadsafe(self.on_discovered, announcement)
+        except RuntimeError:
+            return
+
+    def _record_error(self, device_id: str, exc: Exception) -> None:
+        with self._lock:
+            self._errors.append(f"{device_id}: {type(exc).__name__}: {exc}")
+
+    def on_discovered(self, announcement: DiscoveryAnnouncement) -> None:
+        """Apply one announcement for this Adapter's group on its event loop."""
+        if self._closed or announcement.group != self._group:
+            return
+        created = [False]
+        opened_sessions: list[MockDeviceSession] = []
+
+        def factory() -> DeviceInstance:
+            session = (
+                self._transport.open_session(announcement.device_id)
+                if announcement.connected
+                else None
+            )
+            if session is not None:
+                opened_sessions.append(session)
+            instance = MockInstance(self, announcement, session)
+            created[0] = True
+            if session is not None:
+                self._sessions.add(session)
+            return instance
+
+        try:
+            instance = self.get_or_create_instance(announcement.device_id, factory)
+        except Exception as exc:
+            for session in opened_sessions:
+                session.close()
+                self._sessions.discard(session)
+            self._record_error(announcement.device_id, exc)
+            return
+
+        if created[0]:
+            return
+        if not isinstance(instance, MockInstance):
+            self._record_error(
+                announcement.device_id,
+                TypeError("indexed device is not a MockInstance"),
+            )
+            return
+        try:
+            if announcement.connected:
+                current_session = instance.session
+                if (
+                    current_session is not None
+                    and current_session.connected
+                    and not current_session.closed
+                ):
+                    instance.update_discovery(announcement)
+                    return
+                session = self._transport.open_session(announcement.device_id)
+                self._sessions.add(session)
+                try:
+                    instance.bind_session(session)
+                    instance.update_discovery(announcement)
+                except Exception:
+                    session.close()
+                    self._sessions.discard(session)
+                    raise
+                return
+
+            current_session = instance.session
+            instance.clear_session()
+            instance.update_discovery(announcement)
+            if current_session is not None:
+                current_session.close()
+                self._sessions.discard(current_session)
+        except Exception as exc:
+            self._record_error(announcement.device_id, exc)
+
+    def close(self) -> None:
+        """Unsubscribe discovery once and close every remaining device session."""
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            token = self._discovery_token
+            self._discovery_token = None
+            sessions = tuple(self._sessions)
+            self._sessions.clear()
+            self._loop = None
+        if token is not None:
+            self._discovery.unsubscribe(token)
+        for session in sessions:
+            session.close()
+
+
+__all__ = ["MockAdapter", "MockInstance"]

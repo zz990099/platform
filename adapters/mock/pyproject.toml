@@ -13,6 +13,13 @@ dependencies = [
   "command-platform-sdk==0.1.0",
 ]
 
+[project.entry-points."command_platform.resources"]
+mock_transport = "mock_adapter.resources:MockTransport"
+mock_discovery = "mock_adapter.resources:MockDiscovery"
+
+[project.entry-points."command_platform.adapters"]
+mock = "mock_adapter.adapter:MockAdapter"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/mock_adapter"]
 
