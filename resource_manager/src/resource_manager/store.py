@@ -16,6 +16,7 @@ from command_platform_contracts.resources.v1.bindings import (
     validate_get_resource_response,
     validate_release_response,
     validate_resource_key,
+    validate_withdraw_response,
 )
 
 type _ResourceKey = tuple[str, str]
@@ -27,6 +28,7 @@ class RecentDecision(StrEnum):
 
     BUSY = "BUSY"
     RELEASED = "RELEASED"
+    WITHDRAWN = "WITHDRAWN"
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +48,7 @@ class ActiveSnapshot:
 
 @dataclass(frozen=True, slots=True)
 class RecentSnapshot:
-    """Immutable view of one retained BUSY or RELEASED decision."""
+    """Immutable view of one retained BUSY, RELEASED, or WITHDRAWN decision."""
 
     site_id: str
     resource_id: str
@@ -95,6 +97,7 @@ class MemoryResourceStore:
     def acquire(self, claim: resource_pb2.Claim) -> resource_pb2.AcquireResponse:
         """Acquire one claim according to retained decisions and ownership."""
         validated = validate_claim(claim, expected_site_id=self._site_id)
+        now = self._begin_operation()
         claim_key = _claim_key(validated)
         recent = self._recent.get(claim_key)
         if recent is not None:
@@ -121,7 +124,7 @@ class MemoryResourceStore:
                 resource_pb2.AcquireResponse(status=resource_pb2.AcquireResponse.STATUS_GRANTED)
             )
 
-        self._record_recent(claim_key, RecentDecision.BUSY)
+        self._record_recent(claim_key, RecentDecision.BUSY, now)
         return validate_acquire_response(
             resource_pb2.AcquireResponse(status=resource_pb2.AcquireResponse.STATUS_BUSY)
         )
@@ -129,6 +132,7 @@ class MemoryResourceStore:
     def release(self, claim: resource_pb2.Claim) -> resource_pb2.ReleaseResponse:
         """Release one exact active claim or replay an already released result."""
         validated = validate_claim(claim, expected_site_id=self._site_id)
+        now = self._begin_operation()
         claim_key = _claim_key(validated)
         recent = self._recent.get(claim_key)
         if recent is not None and recent.decision is RecentDecision.RELEASED:
@@ -136,28 +140,30 @@ class MemoryResourceStore:
                 resource_pb2.ReleaseResponse(status=resource_pb2.ReleaseResponse.STATUS_RELEASED)
             )
 
-        resource_key = _resource_key(validated.resource)
-        occupancy = self._active.get(resource_key)
-        if (
-            occupancy is None
-            or occupancy.task_id != validated.task_id
-            or validated.claim_id not in occupancy.claim_ids
-        ):
+        if not self._remove_active_claim(validated):
             return validate_release_response(
                 resource_pb2.ReleaseResponse(status=resource_pb2.ReleaseResponse.STATUS_MISMATCH)
             )
 
-        occupancy.claim_ids.remove(validated.claim_id)
-        if not occupancy.claim_ids:
-            del self._active[resource_key]
-        self._record_recent(claim_key, RecentDecision.RELEASED)
+        self._record_recent(claim_key, RecentDecision.RELEASED, now)
         return validate_release_response(
             resource_pb2.ReleaseResponse(status=resource_pb2.ReleaseResponse.STATUS_RELEASED)
+        )
+
+    def withdraw(self, claim: resource_pb2.Claim) -> resource_pb2.WithdrawResponse:
+        """Close one claim, removing its exact active reference if still held."""
+        validated = validate_claim(claim, expected_site_id=self._site_id)
+        now = self._begin_operation()
+        self._remove_active_claim(validated)
+        self._record_recent(_claim_key(validated), RecentDecision.WITHDRAWN, now)
+        return validate_withdraw_response(
+            resource_pb2.WithdrawResponse(status=resource_pb2.WithdrawResponse.STATUS_CLOSED)
         )
 
     def get(self, resource: resource_pb2.ResourceKey) -> resource_pb2.GetResponse:
         """Return the current FREE or OCCUPIED summary for one resource."""
         validated = validate_resource_key(resource, expected_site_id=self._site_id)
+        self._begin_operation()
         occupancy = self._active.get(_resource_key(validated))
         if occupancy is None:
             return validate_get_resource_response(
@@ -174,6 +180,7 @@ class MemoryResourceStore:
     def get_claim(self, claim: resource_pb2.Claim) -> resource_pb2.GetResponse:
         """Return one exact active claim state or its retained decision."""
         validated = validate_claim(claim, expected_site_id=self._site_id)
+        self._begin_operation()
         occupancy = self._active.get(_resource_key(validated.resource))
         if (
             occupancy is not None
@@ -227,10 +234,41 @@ class MemoryResourceStore:
             raise ValueError("clock must return a finite monotonic value")
         return float(now)
 
-    def _record_recent(self, claim_key: _ClaimKey, decision: RecentDecision) -> None:
-        self._recent[claim_key] = _RecentEntry(
-            decision=decision,
-            expires_at=self._now() + self._retention_s,
+    def _begin_operation(self) -> float:
+        now = self._now()
+        expired = [
+            claim_key for claim_key, entry in self._recent.items() if now >= entry.expires_at
+        ]
+        for claim_key in expired:
+            del self._recent[claim_key]
+        return now
+
+    def _remove_active_claim(self, claim: resource_pb2.Claim) -> bool:
+        resource_key = _resource_key(claim.resource)
+        occupancy = self._active.get(resource_key)
+        if (
+            occupancy is None
+            or occupancy.task_id != claim.task_id
+            or claim.claim_id not in occupancy.claim_ids
+        ):
+            return False
+        occupancy.claim_ids.remove(claim.claim_id)
+        if not occupancy.claim_ids:
+            del self._active[resource_key]
+        return True
+
+    def _record_recent(
+        self,
+        claim_key: _ClaimKey,
+        decision: RecentDecision,
+        now: float,
+    ) -> None:
+        self._recent.setdefault(
+            claim_key,
+            _RecentEntry(
+                decision=decision,
+                expires_at=now + self._retention_s,
+            ),
         )
 
 

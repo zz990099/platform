@@ -30,6 +30,7 @@ RESOURCE_B = "UAV-B"
 TASK_T1 = "task-t1"
 TASK_T2 = "task-t2"
 
+CLAIM_P = "11111111-1111-4111-8111-111111111111"
 CLAIM_A = "123e4567-e89b-42d3-a456-426614174000"
 CLAIM_B = "223e4567-e89b-42d3-a456-426614174001"
 CLAIM_T2_BUSY = "323e4567-e89b-42d3-a456-426614174002"
@@ -40,10 +41,8 @@ CLAIM_T1_EXTRA = "523e4567-e89b-42d3-a456-426614174004"
 class _ManualClock:
     def __init__(self, start: float = 0.0) -> None:
         self.value = start
-        self.calls = 0
 
     def __call__(self) -> float:
-        self.calls += 1
         return self.value
 
     def advance(self, seconds: float) -> None:
@@ -301,6 +300,207 @@ def test_a306_mismatches_duplicate_release_and_late_old_release() -> None:
     _assert_invariants(store)
 
 
+def test_a307_withdraw_before_acquire_preserves_parent_and_closes_child() -> None:
+    """A3-07: withdrawing an unacquired child keeps the parent's single claim."""
+    clock = _ManualClock(100.0)
+    store = MemoryResourceStore(site_id=SITE_ID, retention_s=30.0, clock=clock)
+    parent = _claim(RESOURCE_A, TASK_T1, CLAIM_P)
+    child = _claim(RESOURCE_A, TASK_T1, CLAIM_A)
+
+    assert store.acquire(parent).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    assert store.withdraw(child).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+    summary = store.get(_resource(RESOURCE_A))
+    assert summary.status == resource_pb2.GetResponse.STATUS_OCCUPIED
+    assert summary.owner_task_id == TASK_T1
+    assert summary.ref_count == 1
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_GRANTED
+    assert store.get_claim(child).status == resource_pb2.GetResponse.STATUS_CLOSED
+    _assert_invariants(store)
+
+    clock.advance(5.0)
+    assert store.withdraw(child).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+    assert store.get_claim(child).status == resource_pb2.GetResponse.STATUS_CLOSED
+    child_row = _recent_row(
+        store,
+        resource_id=RESOURCE_A,
+        task_id=TASK_T1,
+        claim_id=CLAIM_A,
+    )
+    assert child_row.decision is RecentDecision.WITHDRAWN
+    assert child_row.expires_at == 130.0
+    assert store.acquire(child).status == resource_pb2.AcquireResponse.STATUS_CLOSED
+    summary = store.get(_resource(RESOURCE_A))
+    assert summary.owner_task_id == TASK_T1
+    assert summary.ref_count == 1
+    _assert_invariants(store)
+
+
+def test_a308_withdraw_after_grant_and_late_withdraws_preserve_decisions() -> None:
+    """A3-08: only active matching claims are removed; BUSY and RELEASED stay."""
+    clock = _ManualClock(100.0)
+    store = MemoryResourceStore(site_id=SITE_ID, retention_s=30.0, clock=clock)
+    parent = _claim(RESOURCE_A, TASK_T1, CLAIM_P)
+    child = _claim(RESOURCE_A, TASK_T1, CLAIM_A)
+    busy_t2 = _claim(RESOURCE_A, TASK_T2, CLAIM_T2_BUSY)
+    other_resource_claim = _claim(RESOURCE_B, TASK_T1, CLAIM_B)
+    foreign_withdraw = _claim(RESOURCE_B, TASK_T2, CLAIM_T2_GRANTED)
+
+    assert store.acquire(parent).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    assert store.acquire(child).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    assert store.withdraw(child).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+    assert store.get_claim(child).status == resource_pb2.GetResponse.STATUS_CLOSED
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_GRANTED
+    summary = store.get(_resource(RESOURCE_A))
+    assert summary.owner_task_id == TASK_T1
+    assert summary.ref_count == 1
+
+    assert store.acquire(busy_t2).status == resource_pb2.AcquireResponse.STATUS_BUSY
+    busy_expires_at = _recent_row(
+        store,
+        resource_id=RESOURCE_A,
+        task_id=TASK_T2,
+        claim_id=CLAIM_T2_BUSY,
+    ).expires_at
+    clock.advance(5.0)
+    assert store.withdraw(busy_t2).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+    assert store.get_claim(busy_t2).status == resource_pb2.GetResponse.STATUS_BUSY
+    busy_row = _recent_row(
+        store,
+        resource_id=RESOURCE_A,
+        task_id=TASK_T2,
+        claim_id=CLAIM_T2_BUSY,
+    )
+    assert busy_row.decision is RecentDecision.BUSY
+    assert busy_row.expires_at == busy_expires_at
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_GRANTED
+
+    assert store.release(parent).status == resource_pb2.ReleaseResponse.STATUS_RELEASED
+    released_row = _recent_row(
+        store,
+        resource_id=RESOURCE_A,
+        task_id=TASK_T1,
+        claim_id=CLAIM_P,
+    )
+    assert released_row.decision is RecentDecision.RELEASED
+    clock.advance(5.0)
+    assert store.withdraw(parent).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_CLOSED
+    assert store.release(parent).status == resource_pb2.ReleaseResponse.STATUS_RELEASED
+    preserved_row = _recent_row(
+        store,
+        resource_id=RESOURCE_A,
+        task_id=TASK_T1,
+        claim_id=CLAIM_P,
+    )
+    assert preserved_row.decision is RecentDecision.RELEASED
+    assert preserved_row.expires_at == released_row.expires_at
+    assert store.get(_resource(RESOURCE_A)).status == resource_pb2.GetResponse.STATUS_FREE
+
+    assert store.acquire(other_resource_claim).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    assert store.withdraw(foreign_withdraw).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+    summary = store.get(_resource(RESOURCE_B))
+    assert summary.status == resource_pb2.GetResponse.STATUS_OCCUPIED
+    assert summary.owner_task_id == TASK_T1
+    assert summary.ref_count == 1
+    assert store.get_claim(foreign_withdraw).status == resource_pb2.GetResponse.STATUS_CLOSED
+    assert store.withdraw(other_resource_claim).status == (
+        resource_pb2.WithdrawResponse.STATUS_CLOSED
+    )
+    assert store.get(_resource(RESOURCE_B)).status == resource_pb2.GetResponse.STATUS_FREE
+    _assert_invariants(store)
+
+
+def test_a309_retention_boundary_purges_recent_without_touching_active() -> None:
+    """A3-09: decisions purge at now >= expires_at; active claims never expire."""
+    clock = _ManualClock(100.0)
+    store = MemoryResourceStore(site_id=SITE_ID, retention_s=30.0, clock=clock)
+    parent = _claim(RESOURCE_A, TASK_T1, CLAIM_P)
+    child = _claim(RESOURCE_A, TASK_T1, CLAIM_A)
+    t2_old = _claim(RESOURCE_A, TASK_T2, CLAIM_T2_BUSY)
+    t2_new = _claim(RESOURCE_A, TASK_T2, CLAIM_T2_GRANTED)
+
+    assert store.acquire(parent).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    assert store.acquire(t2_old).status == resource_pb2.AcquireResponse.STATUS_BUSY
+    assert (
+        _recent_row(
+            store,
+            resource_id=RESOURCE_A,
+            task_id=TASK_T2,
+            claim_id=CLAIM_T2_BUSY,
+        ).expires_at
+        == 130.0
+    )
+
+    clock.advance(29.0)
+    assert store.acquire(t2_old).status == resource_pb2.AcquireResponse.STATUS_BUSY
+    assert store.get_claim(t2_old).status == resource_pb2.GetResponse.STATUS_BUSY
+    assert (
+        _recent_row(
+            store,
+            resource_id=RESOURCE_A,
+            task_id=TASK_T2,
+            claim_id=CLAIM_T2_BUSY,
+        ).expires_at
+        == 130.0
+    )
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_GRANTED
+
+    clock.advance(1.0)
+    assert store.get_claim(t2_old).status == resource_pb2.GetResponse.STATUS_NOT_FOUND
+    assert store.recent_snapshot() == frozenset()
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_GRANTED
+    summary = store.get(_resource(RESOURCE_A))
+    assert summary.owner_task_id == TASK_T1
+    assert summary.ref_count == 1
+
+    assert store.acquire(t2_old).status == resource_pb2.AcquireResponse.STATUS_BUSY
+    assert store.acquire(t2_new).status == resource_pb2.AcquireResponse.STATUS_BUSY
+    assert store.release(parent).status == resource_pb2.ReleaseResponse.STATUS_RELEASED
+    assert store.get(_resource(RESOURCE_A)).status == resource_pb2.GetResponse.STATUS_FREE
+    assert (
+        _recent_row(
+            store,
+            resource_id=RESOURCE_A,
+            task_id=TASK_T1,
+            claim_id=CLAIM_P,
+        ).expires_at
+        == 160.0
+    )
+
+    clock.advance(29.0)
+    assert store.acquire(parent).status == resource_pb2.AcquireResponse.STATUS_CLOSED
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_CLOSED
+
+    clock.advance(1.0)
+    assert store.get_claim(parent).status == resource_pb2.GetResponse.STATUS_NOT_FOUND
+    assert store.recent_snapshot() == frozenset()
+    assert store.acquire(parent).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    assert store.get(_resource(RESOURCE_A)).owner_task_id == TASK_T1
+
+    assert store.withdraw(child).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+    assert (
+        _recent_row(
+            store,
+            resource_id=RESOURCE_A,
+            task_id=TASK_T1,
+            claim_id=CLAIM_A,
+        ).expires_at
+        == 190.0
+    )
+    clock.advance(29.0)
+    assert store.get_claim(child).status == resource_pb2.GetResponse.STATUS_CLOSED
+    assert store.acquire(child).status == resource_pb2.AcquireResponse.STATUS_CLOSED
+
+    clock.advance(1.0)
+    assert store.get_claim(child).status == resource_pb2.GetResponse.STATUS_NOT_FOUND
+    assert store.recent_snapshot() == frozenset()
+    assert store.acquire(child).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    summary = store.get(_resource(RESOURCE_A))
+    assert summary.owner_task_id == TASK_T1
+    assert summary.ref_count == 2
+    _assert_invariants(store)
+
+
 def test_recent_expiry_metadata_is_set_once_and_never_refreshed() -> None:
     """P3-02: first decisions record expires_at; replays never refresh it."""
     clock = _ManualClock(100.0)
@@ -319,7 +519,6 @@ def test_recent_expiry_metadata_is_set_once_and_never_refreshed() -> None:
     )
     assert busy_row.decision is RecentDecision.BUSY
     assert busy_row.expires_at == 130.0
-    assert clock.calls == 1
 
     clock.advance(10.0)
     assert store.acquire(t2_claim).status == resource_pb2.AcquireResponse.STATUS_BUSY
@@ -333,7 +532,6 @@ def test_recent_expiry_metadata_is_set_once_and_never_refreshed() -> None:
         ).expires_at
         == 130.0
     )
-    assert clock.calls == 1
 
     assert store.release(t1_claim).status == resource_pb2.ReleaseResponse.STATUS_RELEASED
     released_row = _recent_row(
@@ -344,7 +542,6 @@ def test_recent_expiry_metadata_is_set_once_and_never_refreshed() -> None:
     )
     assert released_row.decision is RecentDecision.RELEASED
     assert released_row.expires_at == 140.0
-    assert clock.calls == 2
 
     clock.advance(5.0)
     assert store.release(t1_claim).status == resource_pb2.ReleaseResponse.STATUS_RELEASED
@@ -359,7 +556,6 @@ def test_recent_expiry_metadata_is_set_once_and_never_refreshed() -> None:
         ).expires_at
         == 140.0
     )
-    assert clock.calls == 2
     _assert_invariants(store)
 
 
@@ -415,6 +611,7 @@ def test_invalid_inputs_raise_and_leave_both_tables_unchanged() -> None:
     calls: tuple[Callable[[resource_pb2.Claim], object], ...] = (
         store.acquire,
         store.release,
+        store.withdraw,
         store.get_claim,
     )
     for invalid_claim, reason in invalid_claims:
@@ -425,6 +622,8 @@ def test_invalid_inputs_raise_and_leave_both_tables_unchanged() -> None:
 
     with pytest.raises(TypeError, match="Claim"):
         store.acquire(cast(Any, _resource(RESOURCE_A)))
+    with pytest.raises(TypeError, match="Claim"):
+        store.withdraw(cast(Any, _resource(RESOURCE_A)))
     with pytest.raises(TypeError, match="ResourceKey"):
         store.get(cast(Any, _claim(RESOURCE_A, TASK_T1, CLAIM_A)))
 
@@ -453,17 +652,12 @@ def test_store_configuration_rejects_invalid_site_retention_and_clock() -> None:
         retention_s=10.0,
         clock=lambda: float("nan"),
     )
-    assert (
-        bad_clock_store.acquire(_claim(RESOURCE_A, TASK_T1, CLAIM_A)).status
-        == resource_pb2.AcquireResponse.STATUS_GRANTED
-    )
     with pytest.raises(ValueError, match="clock"):
-        bad_clock_store.acquire(_claim(RESOURCE_A, TASK_T2, CLAIM_T2_BUSY))
+        bad_clock_store.acquire(_claim(RESOURCE_A, TASK_T1, CLAIM_A))
+    assert bad_clock_store.active_snapshot() == frozenset()
     assert bad_clock_store.recent_snapshot() == frozenset()
-    summary = bad_clock_store.get(_resource(RESOURCE_A))
-    assert summary.status == resource_pb2.GetResponse.STATUS_OCCUPIED
-    assert summary.owner_task_id == TASK_T1
-    assert summary.ref_count == 1
+    with pytest.raises(ResourceValidationError):
+        bad_clock_store.acquire(_claim(RESOURCE_A, TASK_T1, "not-a-uuid"))
 
 
 def test_snapshots_are_frozen_defensive_and_do_not_leak_mutable_sets() -> None:
