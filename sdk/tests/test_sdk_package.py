@@ -11,5 +11,11 @@ pytestmark = pytest.mark.unit
 
 def test_sdk_package_exports_its_version() -> None:
     """The package exposes the locked public version through its exported name."""
-    assert command_platform_sdk.__all__ == ["__version__"]
+    assert set(command_platform_sdk.__all__) == {
+        "ActionSpec",
+        "ContractValidationError",
+        "ServiceHandler",
+        "ServiceSpec",
+        "__version__",
+    }
     assert command_platform_sdk.__version__ == "0.1.0"

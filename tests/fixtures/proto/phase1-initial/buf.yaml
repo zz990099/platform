@@ -1,0 +1,28 @@
+version: v2
+
+modules:
+  - path: sdk/proto
+    lint:
+      use:
+        - STANDARD
+      except:
+        # Python modules live under command_platform_sdk while the wire package
+        # remains the public platform.contract.v1 namespace.
+        - PACKAGE_DIRECTORY_MATCH
+    breaking:
+      use:
+        - FILE
+
+  - path: contracts/proto
+    lint:
+      use:
+        - STANDARD
+      except:
+        # Action RPCs intentionally use Goal/Result message names and the
+        # frozen design names the sample service Calculator.
+        - SERVICE_SUFFIX
+        - RPC_REQUEST_STANDARD_NAME
+        - RPC_RESPONSE_STANDARD_NAME
+    breaking:
+      use:
+        - FILE

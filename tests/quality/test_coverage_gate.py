@@ -271,3 +271,114 @@ def test_missing_or_empty_coverage_report_fails(tmp_path: Path) -> None:
     )
     assert empty.returncode == 1
     assert "coverage JSON contains no measured files" in empty.stderr
+
+
+def test_generated_pb2_is_excluded_from_scope_and_changed_lines(tmp_path: Path) -> None:
+    """Standard generated files are omitted from scope and changed-line gates."""
+    project = tmp_path / "git-project"
+    source_root = project / "sdk" / "src" / "command_platform_sdk"
+    source_root.mkdir(parents=True)
+    generated = source_root / "contract_pb2.py"
+    handwritten = source_root / "module.py"
+    generated.write_text("VALUE = 1\n", encoding="utf-8")
+    handwritten.write_text("def value() -> int:\n    return 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    subprocess.run(
+        [
+            "git",
+            "add",
+            "sdk/src/command_platform_sdk/contract_pb2.py",
+            "sdk/src/command_platform_sdk/module.py",
+        ],
+        cwd=project,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "baseline",
+        ],
+        cwd=project,
+        check=True,
+    )
+    generated.write_text("VALUE = 1\nVALUE += 1\n", encoding="utf-8")
+
+    coverage_json = tmp_path / "coverage.json"
+    coverage_json.write_text(
+        json.dumps(
+            {
+                "meta": {
+                    "format": 3,
+                    "version": "7.18.0",
+                    "branch_coverage": True,
+                },
+                "files": {
+                    "sdk/src/command_platform_sdk/module.py": {
+                        "executed_lines": [1, 2],
+                        "missing_lines": [],
+                        "excluded_lines": [],
+                        "summary": coverage_summary(
+                            covered_lines=2,
+                            statements=2,
+                            covered_branches=0,
+                            branches=0,
+                        ),
+                    },
+                    "sdk/src/command_platform_sdk/contract_pb2.py": {
+                        "executed_lines": [],
+                        "missing_lines": [1, 2],
+                        "excluded_lines": [],
+                        "summary": coverage_summary(
+                            covered_lines=0,
+                            statements=2,
+                            covered_branches=0,
+                            branches=0,
+                        ),
+                    },
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    policy = tmp_path / "policy.json"
+    write_policy(
+        policy,
+        [
+            {
+                "name": "sdk",
+                "include": ["sdk/src/command_platform_sdk/*"],
+                "line_min": 100.0,
+                "branch_min": 100.0,
+                "required": True,
+            }
+        ],
+        exclude=["**/*_pb2.py"],
+    )
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(CHECK_COVERAGE),
+            "--root",
+            str(project),
+            "--coverage-json",
+            str(coverage_json),
+            "--policy",
+            str(policy),
+            "--base-ref",
+            "HEAD",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr + result.stdout
+    assert "Changed executable lines: 0/0" in result.stdout

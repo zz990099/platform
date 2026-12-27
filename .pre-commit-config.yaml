@@ -22,6 +22,20 @@ repos:
         pass_filenames: false
         always_run: true
 
+      - id: buf-contracts
+        name: protobuf lint, generation, breaking, and action options
+        entry: uv run --locked python scripts/check_protos.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: contract-types
+        name: contract generic type gates
+        entry: uv run --locked python scripts/check_contract_type_gates.py
+        language: system
+        pass_filenames: false
+        always_run: true
+
       - id: import-boundaries
         name: import boundaries
         entry: uv run --locked python scripts/check_import_boundaries.py

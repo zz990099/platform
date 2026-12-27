@@ -43,3 +43,39 @@ def test_sdk_importing_utils_is_rejected(tmp_path: Path) -> None:
     )
     assert result.returncode == 1
     assert "forbidden import root 'command_platform_utils'" in result.stderr
+
+
+def test_contracts_importing_public_sdk_protocol_is_allowed(tmp_path: Path) -> None:
+    """Contracts may reference the public SDK protobuf namespace."""
+    source_file = (
+        tmp_path / "contracts" / "src" / "command_platform_contracts" / "public_protocol.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform_sdk.platform.contract.v1 import options_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_contracts_importing_business_package_is_rejected(tmp_path: Path) -> None:
+    """Contracts still cannot depend on business services or Core internals."""
+    source_file = tmp_path / "contracts" / "src" / "command_platform_contracts" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import device_manager\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'device_manager'" in result.stderr

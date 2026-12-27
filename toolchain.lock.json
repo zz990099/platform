@@ -4,7 +4,8 @@
   "pre_commit": "4.2.0",
   "protobuf_runtime": "7.37.1",
   "zenoh_python": "1.10.2",
-  "protoc": "3.20.3",
+  "grpcio_tools": "1.86.1",
+  "protoc": "35.1",
   "buf": "1.76.0",
   "pytest": "8.4.2",
   "pytest_asyncio": "1.5.0",
@@ -13,6 +14,7 @@
   "pyright": "1.1.414",
   "checkout_action": "3d3c42e5aac5ba805825da76410c181273ba90b1",
   "setup_uv_action": "36300bab3f61b84e19f32b6bd26b7897f3c7e951",
+  "buf_setup_action": "a47c93e0b1648d5651a065437926377d060baa99",
   "upload_artifact_action": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
   "zenoh_router_image": "eclipse/zenoh:1.10.2"
 }

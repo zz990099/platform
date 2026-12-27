@@ -6,7 +6,7 @@
 
 - Python 3.12（`.python-version` 固定为 `3.12.13`）
 - uv `0.11.23`
-- Buf `1.76.0`、protoc `3.20.3`（契约阶段使用）
+- Buf `1.76.0`；Python/pyi 生成使用锁定 `grpcio-tools==1.86.1`（libprotoc 35.1），由 `scripts/protoc` 交给 Buf
 - Docker Engine 与 Compose v2（隔离 Router 与后续部署使用）
 - Node 18 与 pnpm（Web 阶段使用）
 
@@ -20,7 +20,7 @@ uv sync --all-packages --locked
 ## 包边界
 
 - `sdk/`：通信 SDK，仅依赖 Zenoh 与 Protobuf，不依赖 `utils/` 或业务内部包。
-- `contracts/`：公开契约与标准生成物，不依赖 SDK、`utils/` 或业务内部包。
+- `contracts/`：公开契约与标准生成物，可依赖 SDK 的公共 `platform.contract.v1` Proto 定义，不依赖 `utils/`、业务服务或 Core。
 - `utils/`：建立在 SDK 之上的平台工具，不依赖业务服务或插件实现。
 - 后续 `device_devkit/`、`task_devkit/` 是公开插件边界；业务服务不得把内部模块暴露成插件 API。
 
@@ -37,6 +37,9 @@ git diff --exit-code -- uv.lock
 uv run --locked pre-commit validate-config
 uv run --locked pre-commit run --all-files --show-diff-on-failure
 uv run --locked python scripts/check_negative_gates.py
+uv run --locked python scripts/check_protos.py origin/main
+uv run --locked python scripts/check_contract_type_gates.py
+uv run --locked python scripts/check_contract_install.py --wheel-dir .artifacts/phase1/wheels
 bash scripts/run_coverage_checks.sh origin/main
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
@@ -48,6 +51,8 @@ docker compose -f infra/router/compose.yaml config --quiet
 包内单元测试放在 `sdk/tests/`、`contracts/tests/`、`utils/tests/`；跨进程用例放在 `tests/integration/`，故障注入放在 `tests/fault/`，并设置对应的 pytest marker。`tests/support` 会被加入子进程覆盖率的 `PYTHONPATH`，其中不得创建名为 `coverage.py` 的模块，否则会遮蔽 `coverage` 包。
 
 覆盖率策略定义在 [coverage-policy.json](coverage-policy.json)，检查器为 `scripts/check_coverage.py`。`scripts/run_coverage_checks.sh` 收集并合并 pytest 及其 Python 子进程的覆盖率，生成 JUnit、JSON、XML 与门禁摘要。
+
+`buf.yaml` 管理 `sdk/proto` 与 `contracts/proto` 两个模块，`buf.gen.yaml` 用 `protoc_builtin` 调用标准 Python 与 pyi 生成器。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
 
 ## 变更流程
 

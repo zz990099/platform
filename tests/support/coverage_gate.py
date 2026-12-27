@@ -34,17 +34,22 @@ def coverage_summary(
     }
 
 
-def write_policy(path: Path, scopes: list[dict[str, object]]) -> None:
+def write_policy(
+    path: Path,
+    scopes: list[dict[str, object]],
+    *,
+    exclude: list[str] | None = None,
+) -> None:
     """Write a minimal coverage policy for one test."""
+    payload: dict[str, object] = {
+        "schema_version": 1,
+        "scopes": scopes,
+        "changed_lines_min": 90.0,
+    }
+    if exclude is not None:
+        payload["exclude"] = exclude
     path.write_text(
-        json.dumps(
-            {
-                "schema_version": 1,
-                "scopes": scopes,
-                "changed_lines_min": 90.0,
-            },
-            indent=2,
-        ),
+        json.dumps(payload, indent=2),
         encoding="utf-8",
     )
 

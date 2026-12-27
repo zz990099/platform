@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package platform.contract.v1;
+
+import "google/protobuf/descriptor.proto";
+
+message ActionMethodOptions {
+  string feedback_type = 1;
+}
+
+extend google.protobuf.MethodOptions {
+  ActionMethodOptions action = 51001;
+}

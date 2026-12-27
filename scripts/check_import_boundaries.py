@@ -25,7 +25,6 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "contracts/src": frozenset(
         {
             "builtin_tasks",
-            "command_platform_sdk",
             "command_platform_utils",
             "device_devkit",
             "device_manager",

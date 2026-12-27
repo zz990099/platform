@@ -7,6 +7,7 @@ requires-python = ">=3.12,<3.13"
 [dependency-groups]
 dev = [
   "coverage[toml]==7.18.0",
+  "grpcio-tools==1.86.1",
   "pre-commit==4.2.0",
   "pyright==1.1.414",
   "pytest==8.4.2",
@@ -28,6 +29,8 @@ src = ["contracts/src", "sdk/src", "utils/src", "scripts", "tests"]
 extend-exclude = [
   ".artifacts",
   ".venv",
+  "**/*_pb2.py",
+  "**/*_pb2.pyi",
   "docs",
   "node_modules",
   "web",
@@ -38,6 +41,7 @@ select = ["B", "E", "F", "I", "RUF", "SIM", "UP"]
 
 [tool.ruff.lint.isort]
 known-first-party = [
+  "command_platform",
   "command_platform_contracts",
   "command_platform_sdk",
   "command_platform_utils",
@@ -57,7 +61,13 @@ include = [
   "scripts",
   "tests",
 ]
-exclude = [".artifacts", ".venv", "**/__pycache__"]
+exclude = [
+  ".artifacts",
+  ".venv",
+  "**/__pycache__",
+  "**/*_pb2.py",
+  "**/*_pb2.pyi",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "sdk", "contracts", "utils"]
