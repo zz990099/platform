@@ -213,26 +213,38 @@ class DeviceInstance:
     def supported_actions(self) -> tuple[str, ...]:
         if self._supported_actions is not None:
             return self._supported_actions
-        return self._adapter.context.declared_uids(InterfaceKind.ACTION)
+        return _services_for(self._adapter.context).declarations.registered_uids(
+            self._adapter.config_name,
+            InterfaceKind.ACTION,
+        )
 
     @property
     def supported_services(self) -> tuple[str, ...]:
         if self._supported_services is not None:
             return self._supported_services
-        return self._adapter.context.declared_uids(InterfaceKind.SERVICE)
+        return _services_for(self._adapter.context).declarations.registered_uids(
+            self._adapter.config_name,
+            InterfaceKind.SERVICE,
+        )
 
     @property
     def supported_events(self) -> tuple[str, ...]:
         if self._supported_events is not None:
             return self._supported_events
-        return self._adapter.context.declared_uids(InterfaceKind.EVENT)
+        return _services_for(self._adapter.context).declarations.registered_uids(
+            self._adapter.config_name,
+            InterfaceKind.EVENT,
+        )
 
     def action_spec(self, uid: str) -> ActionSpec[Any, Any, Any]:
         if uid not in self.supported_actions:
             raise DeclarationError(
                 f"device {self._device_id!r} does not support Action UID {uid!r}"
             )
-        declaration = cast(ActionDeclaration, self._adapter.context.declaration(uid))
+        declaration = cast(
+            ActionDeclaration,
+            _services_for(self._adapter.context).declarations.declaration(uid),
+        )
         return declaration.spec
 
     def action_handler(self, uid: str) -> StoredActionHandler:
@@ -240,14 +252,20 @@ class DeviceInstance:
             raise DeclarationError(
                 f"device {self._device_id!r} does not support Action UID {uid!r}"
             )
-        return self._adapter.context.action_handler(uid)
+        return _services_for(self._adapter.context).declarations.action_handler(
+            uid,
+            self._adapter.config_name,
+        )
 
     def service_spec(self, uid: str) -> ServiceSpec[Any, Any]:
         if uid not in self.supported_services:
             raise DeclarationError(
                 f"device {self._device_id!r} does not support Service UID {uid!r}"
             )
-        declaration = cast(ServiceDeclaration, self._adapter.context.declaration(uid))
+        declaration = cast(
+            ServiceDeclaration,
+            _services_for(self._adapter.context).declarations.declaration(uid),
+        )
         return declaration.spec
 
     def service_handler(self, uid: str) -> StoredServiceHandler:
@@ -255,12 +273,18 @@ class DeviceInstance:
             raise DeclarationError(
                 f"device {self._device_id!r} does not support Service UID {uid!r}"
             )
-        return self._adapter.context.service_handler(uid)
+        return _services_for(self._adapter.context).declarations.service_handler(
+            uid,
+            self._adapter.config_name,
+        )
 
     def event_type(self, uid: str) -> type[message.Message]:
         if uid not in self.supported_events:
             raise DeclarationError(f"device {self._device_id!r} does not support Event UID {uid!r}")
-        declaration = cast(EventDeclaration, self._adapter.context.declaration(uid))
+        declaration = cast(
+            EventDeclaration,
+            _services_for(self._adapter.context).declarations.declaration(uid),
+        )
         return declaration.message_type
 
     def publish_event(self, uid: str, payload: message.Message) -> None:
@@ -268,7 +292,8 @@ class DeviceInstance:
             raise EventPublishError(
                 f"device {self._device_id!r} cannot publish undeclared Event UID {uid!r}"
             )
-        declaration = cast(EventDeclaration, self._adapter.context.declaration(uid))
+        services = _services_for(self._adapter.context)
+        declaration = cast(EventDeclaration, services.declarations.declaration(uid))
         event_type = declaration.message_type
         if not isinstance(payload, event_type):
             raise TypeError(
@@ -284,7 +309,7 @@ class DeviceInstance:
                 f"event {uid!r} device_id {current_device_id!r} does not match "
                 f"source device {self._device_id!r}"
             )
-        self._adapter.context.publish_event(instance=self, uid=uid, payload=payload)
+        services.host.publish_event(instance=self, uid=uid, payload=payload)
 
 
 def _require_device_instance(value: object, *, label: str) -> DeviceInstance:
@@ -681,7 +706,12 @@ def _resolve_subset(
         return None
     if isinstance(overrides, str):
         raise TypeError("supported interface subset must be an iterable of UIDs, not a string")
-    declared = set(adapter.context.declared_uids(kind))
+    declared = set(
+        _services_for(adapter.context).declarations.registered_uids(
+            adapter.config_name,
+            kind,
+        )
+    )
     selected: list[str] = []
     seen: set[str] = set()
     for uid in overrides:
@@ -728,7 +758,12 @@ class DeviceAdapter[ConfigT]:
         spec: ActionSpec[GoalT, FeedbackT, ResultT],
         handler: DeviceActionHandler[InstanceT, GoalT, FeedbackT, ResultT],
     ) -> None:
-        self._context.register_action(uid, spec, handler)
+        _services_for(self._context).declarations.register_action(
+            self.config_name,
+            uid,
+            spec,
+            handler,
+        )
 
     def register_service[
         InstanceT: DeviceInstance,
@@ -740,10 +775,19 @@ class DeviceAdapter[ConfigT]:
         spec: ServiceSpec[RequestT, ResponseT],
         handler: DeviceServiceHandler[InstanceT, RequestT, ResponseT],
     ) -> None:
-        self._context.register_service(uid, spec, handler)
+        _services_for(self._context).declarations.register_service(
+            self.config_name,
+            uid,
+            spec,
+            handler,
+        )
 
     def register_event(self, uid: str, message_type: type[message.Message]) -> None:
-        self._context.register_event(uid, message_type)
+        _services_for(self._context).declarations.register_event(
+            self.config_name,
+            uid,
+            message_type,
+        )
 
     def get_or_create_instance(
         self,
@@ -777,7 +821,7 @@ class DeviceAdapter[ConfigT]:
                 )
             return instance
 
-        raw_instance: object = self._context.get_or_create_instance(
+        raw_instance: object = _services_for(self._context).host.get_or_create_instance(
             adapter=self,
             device_id=resolved_device_id,
             factory=checked_factory,
@@ -817,6 +861,17 @@ class DeviceHost(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class _ContextServices:
+    declarations: DeclarationTable
+    host: DeviceHost
+
+
+def _services_for(context: AdapterContext) -> _ContextServices:
+    # Same-module DevKit entities share the host bridge without widening AdapterContext.
+    return context._services  # pyright: ignore[reportPrivateUsage]
+
+
 class AdapterContext:
     """Narrow host context exposed to one configured adapter instance."""
 
@@ -830,8 +885,7 @@ class AdapterContext:
     ) -> None:
         self._config_name = _require_non_blank(config_name, label="config_name")
         self._resources = resources
-        self._declarations = declarations
-        self._host = host
+        self._services = _ContextServices(declarations=declarations, host=host)
 
     @property
     def config_name(self) -> str:
@@ -840,67 +894,3 @@ class AdapterContext:
     @property
     def resources(self) -> ResourceProvider:
         return self._resources
-
-    def register_action[
-        InstanceT: DeviceInstance,
-        GoalT: message.Message,
-        FeedbackT: message.Message,
-        ResultT: message.Message,
-    ](
-        self,
-        uid: str,
-        spec: ActionSpec[GoalT, FeedbackT, ResultT],
-        handler: DeviceActionHandler[InstanceT, GoalT, FeedbackT, ResultT],
-    ) -> None:
-        self._declarations.register_action(self._config_name, uid, spec, handler)
-
-    def register_service[
-        InstanceT: DeviceInstance,
-        RequestT: message.Message,
-        ResponseT: message.Message,
-    ](
-        self,
-        uid: str,
-        spec: ServiceSpec[RequestT, ResponseT],
-        handler: DeviceServiceHandler[InstanceT, RequestT, ResponseT],
-    ) -> None:
-        self._declarations.register_service(self._config_name, uid, spec, handler)
-
-    def register_event(self, uid: str, message_type: type[message.Message]) -> None:
-        self._declarations.register_event(self._config_name, uid, message_type)
-
-    def declared_uids(self, kind: InterfaceKind) -> tuple[str, ...]:
-        return self._declarations.registered_uids(self._config_name, kind)
-
-    def declaration(
-        self, uid: str
-    ) -> ActionDeclaration | ServiceDeclaration | EventDeclaration | None:
-        return self._declarations.declaration(uid)
-
-    def action_handler(self, uid: str) -> StoredActionHandler:
-        return self._declarations.action_handler(uid, self._config_name)
-
-    def service_handler(self, uid: str) -> StoredServiceHandler:
-        return self._declarations.service_handler(uid, self._config_name)
-
-    def get_or_create_instance(
-        self,
-        *,
-        adapter: DeviceAdapter[Any],
-        device_id: str,
-        factory: Callable[[], DeviceInstance],
-    ) -> DeviceInstance:
-        return self._host.get_or_create_instance(
-            adapter=adapter,
-            device_id=device_id,
-            factory=factory,
-        )
-
-    def publish_event(
-        self,
-        *,
-        instance: DeviceInstance,
-        uid: str,
-        payload: message.Message,
-    ) -> None:
-        self._host.publish_event(instance=instance, uid=uid, payload=payload)

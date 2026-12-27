@@ -345,6 +345,9 @@ def test_d03_context_exposes_shared_resources() -> None:
     )
     assert context.config_name == "fleet_a"
     assert context.resources.get("bus") is resource
+    assert not hasattr(context, "register_action")
+    assert not hasattr(context, "get_or_create_instance")
+    assert not hasattr(context, "publish_event")
 
 
 @pytest.mark.asyncio
