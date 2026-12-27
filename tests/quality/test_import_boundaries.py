@@ -81,6 +81,22 @@ def test_contracts_importing_business_package_is_rejected(tmp_path: Path) -> Non
     assert "forbidden import root 'device_manager'" in result.stderr
 
 
+def test_contracts_importing_device_devkit_is_rejected(tmp_path: Path) -> None:
+    """Shared resource contracts cannot depend on the device plugin DevKit."""
+    source_file = tmp_path / "contracts" / "src" / "command_platform_contracts" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("from device_devkit import DeclarationTable\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'device_devkit'" in result.stderr
+
+
 def test_device_devkit_importing_core_is_rejected(tmp_path: Path) -> None:
     """D02: public plugins cannot import Device Manager core."""
     source_file = tmp_path / "device_devkit" / "src" / "device_devkit" / "bad.py"
