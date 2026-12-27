@@ -23,10 +23,9 @@ from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
 from command_platform_sdk.query_transport import (
     MAX_CAPTURED_REPLIES,
     NATIVE_QUERY_TIMEOUT_SECONDS,
-    REPLY_CHANNEL_CAPACITY,
+    NativeReplyCollector,
     RawReply,
     querier_matches,
-    read_replies,
 )
 from command_platform_sdk.spec import ActionSpec
 from command_platform_sdk.uid import action_endpoints, validate_uid
@@ -620,9 +619,14 @@ class ActionClient[
             raise _QueryUnavailable()
 
         token = zenoh.CancellationToken()
+        collector = NativeReplyCollector(
+            loop=asyncio.get_running_loop(),
+            token=token,
+            max_replies=MAX_CAPTURED_REPLIES,
+        )
         try:
-            handler = native.get(
-                handler=zenoh.handlers.FifoChannel(REPLY_CHANNEL_CAPACITY),
+            native.get(
+                handler=collector.handler,
                 payload=payload,
                 cancellation_token=token,  # pyright: ignore[reportArgumentType]
             )
@@ -630,9 +634,7 @@ class ActionClient[
             token.cancel()  # pyright: ignore[reportUnknownMemberType]
             raise _QuerySendFailed(exc) from exc
 
-        reader = asyncio.create_task(
-            asyncio.to_thread(read_replies, handler, token, MAX_CAPTURED_REPLIES)
-        )
+        reader = asyncio.create_task(collector.wait())
         active = _ActiveActionCall(token=token, reader=reader)
         self._active_calls.append(active)
         try:

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from types import SimpleNamespace
-from typing import cast
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
@@ -155,28 +156,6 @@ class FakeReply:
     err: SimpleNamespace | None
 
 
-class FakeHandler:
-    def __init__(
-        self,
-        replies: list[FakeReply],
-        token: zenoh.CancellationToken,
-        *,
-        block: bool,
-    ) -> None:
-        self._replies = replies
-        self._token = token
-        self._block = block
-
-    def recv(self) -> zenoh.Reply:
-        if self._block:
-            while not self._token.is_cancelled:  # pyright: ignore[reportUnknownMemberType]
-                time.sleep(0.001)
-            raise zenoh.ZError("channel is empty and closed")
-        if self._replies:
-            return cast(zenoh.Reply, self._replies.pop(0))
-        raise zenoh.ZError("channel is empty and closed")
-
-
 class FakeQuerier:
     def __init__(self, uid: str) -> None:
         self.uid = uid
@@ -185,7 +164,6 @@ class FakeQuerier:
         self.block = False
         self.get_error: Exception | None = None
         self.undeclared = False
-        self.handlers: list[FakeHandler] = []
 
     @property
     def matching_status(self) -> SimpleNamespace:
@@ -195,10 +173,26 @@ class FakeQuerier:
         if self.get_error is not None:
             raise self.get_error
         token = cast(zenoh.CancellationToken, kwargs["cancellation_token"])
-        handler = FakeHandler(list(self.replies), token, block=self.block)
+        callback_handler = cast(Any, kwargs["handler"])
+        callback = cast(Callable[[object], None], callback_handler.callback)
+        drop = callback_handler.drop
+        if drop is None:
+            raise AssertionError("fake callback handler requires a drop callback")
+        replies = list(self.replies)
         self.replies.clear()
-        self.handlers.append(handler)
-        return handler
+        if self.block:
+
+            def wait_and_drop() -> None:
+                while not token.is_cancelled:  # pyright: ignore[reportUnknownMemberType]
+                    time.sleep(0.001)
+                drop()
+
+            threading.Thread(target=wait_and_drop, daemon=True).start()
+            return None
+        for reply in replies:
+            callback(cast(zenoh.Reply, reply))
+        drop()
+        return None
 
     def undeclare(self) -> None:
         if self.undeclared:

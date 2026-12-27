@@ -180,6 +180,16 @@ class SimpleActionServer[
         return self._server.result_timeout
 
     @property
+    def result_waiter_count(self) -> int:
+        """Return the number of active held get_result queries."""
+        return self._server.result_waiter_count
+
+    @property
+    def result_waiter_capacity(self) -> int:
+        """Return the fixed internal capacity for held get_result queries."""
+        return self._server.result_waiter_capacity
+
+    @property
     def is_closed(self) -> bool:
         """Return whether the underlying ActionServer has been released."""
         return self._server.is_closed

@@ -20,10 +20,9 @@ from command_platform_sdk.platform.contract.v1 import error_pb2
 from command_platform_sdk.query_transport import (
     MAX_CAPTURED_REPLIES,
     NATIVE_QUERY_TIMEOUT_SECONDS,
-    REPLY_CHANNEL_CAPACITY,
+    NativeReplyCollector,
     RawReply,
     querier_matches,
-    read_replies,
 )
 from command_platform_sdk.spec import ServiceHandler, ServiceSpec
 
@@ -502,9 +501,14 @@ class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
             raise ServiceUnavailableError()
 
         token = zenoh.CancellationToken()
+        collector = NativeReplyCollector(
+            loop=asyncio.get_running_loop(),
+            token=token,
+            max_replies=MAX_CAPTURED_REPLIES,
+        )
         try:
-            handler = self._native.get(
-                handler=zenoh.handlers.FifoChannel(REPLY_CHANNEL_CAPACITY),
+            self._native.get(
+                handler=collector.handler,
                 payload=request.SerializeToString(),
                 attachment=self._contract_bytes,
                 cancellation_token=token,  # pyright: ignore[reportArgumentType]
@@ -517,9 +521,7 @@ class ServiceClient[RequestT: message.Message, ResponseT: message.Message]:
                 result_unknown=True,
             ) from exc
 
-        reader = asyncio.create_task(
-            asyncio.to_thread(read_replies, handler, token, MAX_CAPTURED_REPLIES)
-        )
+        reader = asyncio.create_task(collector.wait())
         active = _ActiveCall(token=token, reader=reader)
         self._active_calls.append(active)
         try:
