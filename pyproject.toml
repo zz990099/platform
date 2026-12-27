@@ -25,7 +25,7 @@ members = ["contracts", "sdk", "utils"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
-src = ["contracts/src", "sdk/src", "utils/src", "scripts", "tests"]
+src = ["contracts/src", "examples", "sdk/src", "utils/src", "scripts", "tests"]
 extend-exclude = [
   ".artifacts",
   ".venv",
@@ -54,6 +54,7 @@ typeCheckingMode = "strict"
 include = [
   "contracts/src",
   "contracts/tests",
+  "examples",
   "sdk/src",
   "sdk/tests",
   "utils/src",

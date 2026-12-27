@@ -32,14 +32,15 @@ uv sync --all-packages --locked
 set -euo pipefail
 uv sync --all-packages --locked
 uv sync --all-packages --locked
-uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels
+uv build --all-packages --out-dir .artifacts/phase1/dist
 git diff --exit-code -- uv.lock
 uv run --locked pre-commit validate-config
 uv run --locked pre-commit run --all-files --show-diff-on-failure
 uv run --locked python scripts/check_negative_gates.py
 uv run --locked python scripts/check_protos.py origin/main
 uv run --locked python scripts/check_contract_type_gates.py
-uv run --locked python scripts/check_contract_install.py --wheel-dir .artifacts/phase1/wheels
+uv run --locked python scripts/check_contract_install.py \
+  --dist-dir .artifacts/phase1/dist
 bash scripts/run_coverage_checks.sh origin/main
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
@@ -59,6 +60,12 @@ docker compose -f infra/router/compose.yaml config --quiet
 Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求/回复消息保持生成类型，契约全名通过 Query/Reply `attachment` 双向核对；客户端收集全部原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
 
 LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscription(uid, MessageType, callback)`；需要按 Goal ID 分发时使用 `LiveRouter(node, uid, MessageType, key)`，通过 `register(key, callback)` / `unregister(key)` 管理临时同步路由，未登记键直接丢弃并计数，不保留历史或最新值。订阅回调入口为单一有界队列，容量和单条大小属于 Node 内部保护；满时逐出最旧项并计数，`Publisher.close()` / `Subscription.close()` 可重复调用，关闭后不再派发迟到回调。反馈和状态应分别使用独立共享通道，不按 Goal 创建端点。
+
+## 独立交付与示例
+
+`uv build --all-packages` 默认同时生成 `sdk`、`contracts`、`utils` 的 wheel 与 sdist。`scripts/check_contract_install.py` 会校验全部六个归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 contracts 并运行标准示例，再安装 utils 并保持 ActionClient/契约不变运行抢占示例，最后从三包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
+
+[Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
 
 ## 变更流程
 
