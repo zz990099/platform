@@ -37,7 +37,17 @@ REQUIRED = (
 )
 
 LINK_PATTERN = re.compile(r"!?\[[^\]\n]*\]\(([^)\n]+)\)")
-IGNORED_PARTS = frozenset({".artifacts", ".git", ".venv", "node_modules"})
+IGNORED_PARTS = frozenset(
+    {
+        ".artifacts",
+        ".git",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".venv",
+        "node_modules",
+    }
+)
 
 
 def markdown_links(markdown_path: Path) -> Iterator[str]:
