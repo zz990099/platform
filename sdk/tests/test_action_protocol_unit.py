@@ -892,6 +892,18 @@ async def test_action_client_feedback_status_routes_and_stale_route_guards() -> 
     )
     assert handle.status == action_pb2.GOAL_STATUS_EXECUTING
     assert handle.revision == 2
+    handle._apply_terminal_status(  # pyright: ignore[reportPrivateUsage]
+        action_pb2.GOAL_STATUS_SUCCEEDED
+    )
+    status_router.emit(
+        key,
+        action_pb2.StatusEvent(
+            goal_id=key,
+            status=action_pb2.GOAL_STATUS_CANCELING,
+            revision=3,
+        ),
+    )
+    assert handle.status == action_pb2.GOAL_STATUS_SUCCEEDED
 
     session.queriers[0].replies = [_ok_reply(_accepted_submit_reply())]
     no_feedback_handle = await client.send_goal(ComputeGoal(steps=1), timeout=1.0)

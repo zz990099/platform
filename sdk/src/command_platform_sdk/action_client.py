@@ -305,7 +305,12 @@ class GoalHandle[
             self._revision = 1
 
     def _apply_status(self, event: action_pb2.StatusEvent) -> None:
-        if not self._accepted or event.revision <= self._revision:
+        if (
+            not self._accepted
+            or self._status is None
+            or is_terminal_status(self._status)
+            or event.revision <= self._revision
+        ):
             return
         self._status = event.status
         self._revision = event.revision
