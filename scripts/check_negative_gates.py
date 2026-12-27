@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Prove that format, static-type, and import-boundary gates reject bad inputs."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+IMPORT_CHECKER = ROOT / "scripts" / "check_import_boundaries.py"
+
+
+def run(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
+    """Run a check and capture its output without using a shell."""
+    return subprocess.run(
+        command,
+        cwd=cwd,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def verify_format_gate(temp_root: Path) -> None:
+    """Confirm Ruff format rejects an unformatted Python file."""
+    ruff_bin = Path(sys.executable).with_name("ruff")
+    sample = temp_root / "format_negative.py"
+    sample.write_text("value=1+2\n", encoding="utf-8")
+    result = run([str(ruff_bin), "format", "--isolated", "--check", str(sample)], temp_root)
+    if result.returncode == 0 or "would be reformatted" not in result.stdout + result.stderr:
+        raise RuntimeError(
+            f"E03 format negative was not rejected as expected:\n{result.stdout}\n{result.stderr}"
+        )
+    print("E03 format negative rejected as expected.")
+
+
+def verify_type_gate(temp_root: Path) -> None:
+    """Confirm Pyright strict rejects a return-type mismatch."""
+    pyright_bin = Path(sys.executable).with_name("pyright")
+    project_root = temp_root / "type_project"
+    project_root.mkdir()
+    source = project_root / "type_negative.py"
+    source.write_text(
+        "def wrong_return(value: int) -> str:\n    return value\n",
+        encoding="utf-8",
+    )
+    config = project_root / "pyrightconfig.json"
+    config.write_text(
+        json.dumps(
+            {
+                "pythonVersion": "3.12",
+                "typeCheckingMode": "strict",
+                "include": ["type_negative.py"],
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = run(
+        [str(pyright_bin), "--project", str(config)],
+        project_root,
+    )
+    output = result.stdout + result.stderr
+    if result.returncode == 0 or "type_negative.py" not in output:
+        raise RuntimeError(f"E03 static-type negative was not rejected as expected:\n{output}")
+    print("E03 static-type negative rejected as expected.")
+
+
+def verify_import_gate(temp_root: Path) -> None:
+    """Confirm the boundary checker rejects an SDK import of utils."""
+    import_root = temp_root / "import_project"
+    source = import_root / "sdk" / "src" / "command_platform_sdk" / "bad_import.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("import command_platform_utils\n", encoding="utf-8")
+    result = run(
+        [
+            sys.executable,
+            str(IMPORT_CHECKER),
+            "--root",
+            str(import_root),
+        ],
+        temp_root,
+    )
+    output = result.stdout + result.stderr
+    if result.returncode == 0 or "forbidden import root 'command_platform_utils'" not in output:
+        raise RuntimeError(f"E03 import-boundary negative was not rejected as expected:\n{output}")
+    print("E03 import-boundary negative rejected as expected.")
+
+
+def main() -> int:
+    """Run all E03 negative samples and return the process exit status."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="cp-negative-gates-") as temp_dir:
+            temp_root = Path(temp_dir)
+            verify_format_gate(temp_root)
+            verify_type_gate(temp_root)
+            verify_import_gate(temp_root)
+    except RuntimeError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print("All negative quality gates were caught by their expected tools.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

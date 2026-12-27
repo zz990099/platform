@@ -24,7 +24,11 @@
 
 - 工具版本记录在 `toolchain.lock.json`，Python 固定在 `.python-version`，全部 Python 依赖由根 `pyproject.toml` 与 `uv.lock` 锁定。
 - 当前公共包为 `sdk/`、`contracts/`、`utils/`。SDK 只依赖 Zenoh 与 Protobuf，不依赖 utils 或业务内部包；contracts 只承载公开协议；utils 只依赖公开 SDK。边界由 `scripts/check_import_boundaries.py` 检查，负例不得删减。
-- 基础同步、构建和检查入口：`uv sync --all-packages --locked`、`uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels`、`uv run --locked ruff format --check .`、`uv run --locked ruff check .`、`uv run --locked pyright`、`uv run --locked pytest -q`、`python3 scripts/check_docs.py`、`docker compose -f infra/router/compose.yaml config --quiet`。
+- 基础同步、构建和检查入口：`uv sync --all-packages --locked`、`uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels`、`uv run --locked pre-commit run --all-files --show-diff-on-failure`、`uv run --locked pytest -q`、`uv run --locked python scripts/check_negative_gates.py`、`bash scripts/run_coverage_checks.sh [BASE_REF]`、`python3 scripts/check_docs.py`、`docker compose -f infra/router/compose.yaml config --quiet`。包内单元测试放在各包 `tests/` 下；跨进程测试放 `tests/integration/`，故障注入放 `tests/fault/`，并标明对应 pytest marker。
+- 本地 Git 为 2.25.1，`pre-commit` 固定在兼容的 4.2.0；不得直接升级到会调用 `git ls-files --deduplicate` 的版本，除非同步升级项目 Git 环境并复验。
+- `coverage-policy.json` 与 `scripts/check_coverage.py` 强制 SDK、utils 行 ≥90%/分支 ≥85%，状态机和抢占协调模块各 ≥95%/≥95%，变更可执行行 ≥90%。缺报告、零语句或零测试不得通过；分支覆盖率必须由 JSON 中的分支出口单独判定，不能用行覆盖率替代。状态机或抢占模块落地时，必须把对应 scope 的 `required` 改为 `true`。
+- pytest 夹具 `isolated_router` 每轮使用临时回环端口、独立 Compose 项目或本地 `zenohd` 进程，并通过 TCP 就绪探测和上下文收尾清理；`isolated_client` 与 `isolated_server` 启动独立 worker 进程，通过显式就绪文件连接该 Router，并在退出时要求正常终止；`manual_clock` 与 `execution_barrier` 用于可控时钟和确定性时序，禁止用 sleep 猜测竞争次序。CI 无本地二进制的环境默认走 `ROUTER_BACKEND=compose`。
+- `tests/support` 会进入子进程覆盖率的 `PYTHONPATH`，其中不得放置名为 `coverage.py`（或会遮蔽第三方包顶级的同名模块）；覆盖率辅助模块使用 `coverage_gate.py` 等不冲突名称。
 - 隔离 Router 使用 `infra/router/compose.yaml` 与同目录的 `router.json5`，仅绑定宿主机回环地址。测试只能使用隔离端口、临时配置和测试身份，不接触用户现有服务。
 - 后续切片落地后，把真实命令、依赖变化、覆盖门槛和独立安装入口同步到本节；不得让文档示例脱离可执行配置。
 

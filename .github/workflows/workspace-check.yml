@@ -19,12 +19,12 @@ jobs:
   workspace-check:
     name: workspace-check
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Set up uv and Python
@@ -44,16 +44,46 @@ jobs:
           uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels
           git diff --exit-code -- uv.lock
 
-      - name: Run static boundaries and tests
+      - name: Run pre-commit static gates
         shell: bash
         run: |
           set -euo pipefail
-          uv run --locked ruff format --check .
-          uv run --locked ruff check .
-          uv run --locked pyright
-          uv run --locked python scripts/check_import_boundaries.py
-          uv run --locked pytest -q
+          uv run --locked pre-commit validate-config
+          uv run --locked pre-commit run --all-files --show-diff-on-failure
+
+      - name: Run tests with subprocess coverage
+        shell: bash
+        run: |
+          set -euo pipefail
+          base_ref="${{ github.event.pull_request.base.sha || github.event.before }}"
+          if [[ -z "$base_ref" || "$base_ref" =~ ^0+$ ]]; then
+            if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+              base_ref="$(git rev-parse HEAD^)"
+            fi
+          fi
+          if [[ -n "$base_ref" ]] && ! git cat-file -e "${base_ref}^{commit}"; then
+            echo "Base commit is unavailable in checkout: $base_ref" >&2
+            exit 1
+          fi
+          bash scripts/run_coverage_checks.sh "$base_ref"
+
+      - name: Run negative quality gates
+        shell: bash
+        run: uv run --locked python scripts/check_negative_gates.py
 
       - name: Validate Router Compose configuration
         shell: bash
         run: docker compose -f infra/router/compose.yaml config --quiet
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: phase1-test-reports
+          path: |
+            .artifacts/phase1/coverage/coverage.json
+            .artifacts/phase1/coverage/coverage.xml
+            .artifacts/phase1/coverage/coverage-summary.json
+            .artifacts/phase1/coverage/tests.xml
+          if-no-files-found: error
+          retention-days: 7

@@ -34,16 +34,20 @@ uv sync --all-packages --locked
 uv sync --all-packages --locked
 uv build --all-packages --wheel --out-dir .artifacts/phase1/wheels
 git diff --exit-code -- uv.lock
-uv run --locked ruff format --check .
-uv run --locked ruff check .
-uv run --locked pyright
-uv run --locked python scripts/check_import_boundaries.py
-uv run --locked pytest -q
+uv run --locked pre-commit validate-config
+uv run --locked pre-commit run --all-files --show-diff-on-failure
+uv run --locked python scripts/check_negative_gates.py
+bash scripts/run_coverage_checks.sh origin/main
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
 ```
 
 隔离 Router 配置位于 [infra/router/compose.yaml](infra/router/compose.yaml)，默认仅绑定宿主机回环地址。
+`tests/conftest.py` 的 `isolated_router` 优先使用 `ZENOHD_BIN` 或本地 `.artifacts/toolchain/zenohd/bin/zenohd`，否则启动独立 Compose 项目；可用 `ROUTER_BACKEND=compose` 强制验证容器后端。`isolated_client` 与 `isolated_server` 分别启动独立 worker 进程，使用显式就绪文件确认已连接 Router，并在夹具退出时回收进程与临时目录。
+
+包内单元测试放在 `sdk/tests/`、`contracts/tests/`、`utils/tests/`；跨进程用例放在 `tests/integration/`，故障注入放在 `tests/fault/`，并设置对应的 pytest marker。`tests/support` 会被加入子进程覆盖率的 `PYTHONPATH`，其中不得创建名为 `coverage.py` 的模块，否则会遮蔽 `coverage` 包。
+
+覆盖率策略定义在 [coverage-policy.json](coverage-policy.json)，检查器为 `scripts/check_coverage.py`。`scripts/run_coverage_checks.sh` 收集并合并 pytest 及其 Python 子进程的覆盖率，生成 JUnit、JSON、XML 与门禁摘要。
 
 ## 变更流程
 

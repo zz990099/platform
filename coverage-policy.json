@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "scopes": [
+    {
+      "name": "sdk",
+      "include": ["sdk/src/command_platform_sdk/*"],
+      "line_min": 90.0,
+      "branch_min": 85.0,
+      "required": true
+    },
+    {
+      "name": "utils",
+      "include": ["utils/src/command_platform_utils/*"],
+      "line_min": 90.0,
+      "branch_min": 85.0,
+      "required": true
+    },
+    {
+      "name": "state_machine",
+      "include": ["sdk/src/command_platform_sdk/*state_machine*.py"],
+      "line_min": 95.0,
+      "branch_min": 95.0,
+      "required": false
+    },
+    {
+      "name": "preemption",
+      "include": ["utils/src/command_platform_utils/*preemption*.py"],
+      "line_min": 95.0,
+      "branch_min": 95.0,
+      "required": false
+    }
+  ],
+  "changed_lines_min": 90.0
+}

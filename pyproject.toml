@@ -7,6 +7,7 @@ requires-python = ">=3.12,<3.13"
 [dependency-groups]
 dev = [
   "coverage[toml]==7.18.0",
+  "pre-commit==4.2.0",
   "pyright==1.1.414",
   "pytest==8.4.2",
   "pytest-asyncio==1.5.0",
@@ -40,26 +41,32 @@ known-first-party = [
   "command_platform_contracts",
   "command_platform_sdk",
   "command_platform_utils",
+  "tests",
 ]
 
 [tool.pyright]
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
-include = ["contracts/src", "sdk/src", "utils/src", "scripts"]
+include = [
+  "contracts/src",
+  "contracts/tests",
+  "sdk/src",
+  "sdk/tests",
+  "utils/src",
+  "utils/tests",
+  "scripts",
+  "tests",
+]
 exclude = [".artifacts", ".venv", "**/__pycache__"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = ["-ra"]
-
-[tool.coverage.run]
-branch = true
-source = [
-  "command_platform_contracts",
-  "command_platform_sdk",
-  "command_platform_utils",
+testpaths = ["tests", "sdk", "contracts", "utils"]
+norecursedirs = [".artifacts", ".venv", "build", "dist", "node_modules", "web"]
+addopts = ["-ra", "--strict-markers"]
+markers = [
+  "unit: isolated unit and quality checks",
+  "contract: generated contract and binding checks",
+  "integration: cross-process Router and service checks",
+  "fault: deterministic fault-injection checks",
+  "phase7_soak: real-time Phase 7 candidate soak test",
 ]
-
-[tool.coverage.report]
-show_missing = true
-skip_covered = true
