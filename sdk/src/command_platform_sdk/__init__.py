@@ -1,7 +1,17 @@
 """Public communication SDK package for command_platform."""
 
+from command_platform_sdk.action import (
+    AcceptedGoal,
+    ActionServer,
+    GoalContext,
+    GoalScheduler,
+    GoalTerminalError,
+    Outcome,
+)
+from command_platform_sdk.action_state_machine import InvalidGoalTransition
 from command_platform_sdk.live import LiveRouter
 from command_platform_sdk.node import (
+    ActiveGoalsError,
     Node,
     NodeClosedError,
     Publisher,
@@ -37,13 +47,21 @@ from command_platform_sdk.uid import (
 __version__ = "0.1.0"
 
 __all__ = [
+    "AcceptedGoal",
     "ActionEndpoints",
+    "ActionServer",
     "ActionSpec",
+    "ActiveGoalsError",
     "ContractValidationError",
+    "GoalContext",
+    "GoalScheduler",
+    "GoalTerminalError",
+    "InvalidGoalTransition",
     "InvalidUidError",
     "LiveRouter",
     "Node",
     "NodeClosedError",
+    "Outcome",
     "Publisher",
     "Service",
     "ServiceCallError",

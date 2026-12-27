@@ -12,13 +12,21 @@ pytestmark = pytest.mark.unit
 def test_sdk_package_exports_its_version() -> None:
     """The package exposes the locked public version through its exported name."""
     assert set(command_platform_sdk.__all__) == {
+        "AcceptedGoal",
         "ActionSpec",
         "ActionEndpoints",
+        "ActionServer",
+        "ActiveGoalsError",
         "ContractValidationError",
+        "GoalContext",
+        "GoalScheduler",
+        "GoalTerminalError",
+        "InvalidGoalTransition",
         "InvalidUidError",
         "LiveRouter",
         "Node",
         "NodeClosedError",
+        "Outcome",
         "Publisher",
         "Service",
         "ServiceCallError",

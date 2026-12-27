@@ -5,19 +5,25 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
 from types import TracebackType
-from typing import TYPE_CHECKING, Self, cast
+from typing import TYPE_CHECKING, Protocol, Self, cast
 
 import zenoh
 from google.protobuf import message
 
 from command_platform_sdk.callbacks import require_sync_callback
-from command_platform_sdk.spec import ServiceHandler, ServiceSpec
+from command_platform_sdk.spec import ActionSpec, ServiceHandler, ServiceSpec
 from command_platform_sdk.uid import validate_uid
 
 if TYPE_CHECKING:
+    from command_platform_sdk.action import (
+        ActionServer,
+        GoalContext,
+        GoalScheduler,
+        Outcome,
+    )
     from command_platform_sdk.service import Service, ServiceClient
 
 _DEFAULT_CALLBACK_CAPACITY = 256
@@ -36,7 +42,29 @@ class UidConflictError(ValueError):
     """Raised when one Node already provides another binding on the same UID."""
 
 
+class ActiveGoalsError(RuntimeError):
+    """Raised when Node close is blocked by unfinished Action Goals."""
+
+    def __init__(self, active_goals: dict[str, int]) -> None:
+        self.active_goals = dict(active_goals)
+        details = ", ".join(f"{uid} ({count})" for uid, count in sorted(active_goals.items()))
+        super().__init__(f"cannot close Node with unfinished Action Goals: {details}")
+
+
 type SubscriptionCallback[MessageT: message.Message] = Callable[[MessageT], None]
+
+
+class _ActionServerControl(Protocol):
+    """Lifecycle view required by Node close checks."""
+
+    @property
+    def unfinished_goal_count(self) -> int:
+        """Return the number of non-terminal Goals."""
+        ...
+
+    async def close(self) -> None:
+        """Release server resources without terminating active Goals."""
+        ...
 
 
 def _require_message_type(message_type: object) -> type[message.Message]:
@@ -336,6 +364,7 @@ class Node:
         self._max_message_bytes = max_message_bytes
         self._resources = AsyncExitStack()
         self._providers: dict[str, str] = {}
+        self._action_servers: dict[str, _ActionServerControl] = {}
         self._closed = False
 
     @property
@@ -466,8 +495,70 @@ class Node:
         self._resources.push_async_callback(client.close)
         return client
 
+    def create_action_server[
+        GoalT: message.Message,
+        FeedbackT: message.Message,
+        ResultT: message.Message,
+    ](
+        self,
+        uid: str,
+        spec: ActionSpec[GoalT, FeedbackT, ResultT],
+        *,
+        on_submit: Callable[[GoalT], bool],
+        on_cancel: Callable[[GoalContext[GoalT, FeedbackT]], bool],
+        on_execute: Callable[
+            [GoalContext[GoalT, FeedbackT]],
+            Awaitable[Outcome[ResultT]],
+        ],
+        max_goals: int | None = None,
+        result_timeout: float | None = None,
+        scheduler: GoalScheduler[GoalT, FeedbackT, ResultT] | None = None,
+    ) -> ActionServer[GoalT, FeedbackT, ResultT]:
+        """Create and register one concurrent ActionServer on this Node."""
+        from command_platform_sdk.action import (
+            DEFAULT_ACTION_MAX_GOALS,
+            DEFAULT_ACTION_RESULT_TIMEOUT,
+            ActionServer,
+        )
+
+        self._require_open()
+        validated_uid = validate_uid(uid)
+        resolved_max_goals = DEFAULT_ACTION_MAX_GOALS if max_goals is None else max_goals
+        resolved_result_timeout = (
+            DEFAULT_ACTION_RESULT_TIMEOUT if result_timeout is None else result_timeout
+        )
+        self._claim_provider(validated_uid, "action server")
+        try:
+            server = ActionServer(
+                uid=validated_uid,
+                spec=spec,
+                on_submit=on_submit,
+                on_cancel=on_cancel,
+                on_execute=on_execute,
+                loop=self._loop,
+                max_goals=resolved_max_goals,
+                result_timeout=resolved_result_timeout,
+                on_close=lambda: self._release_action_server(validated_uid),
+                scheduler=scheduler,
+            )
+        except BaseException:
+            self._release_provider(validated_uid)
+            raise
+        self._action_servers[validated_uid] = server
+        self._resources.push_async_callback(server.close)
+        return server
+
     async def close(self) -> None:
         """Close Node-owned entities in reverse creation order; the Session stays open."""
+        if self._closed:
+            return
+        active_goals: dict[str, int] = {}
+        for uid, server in self._action_servers.items():
+            unfinished = server.unfinished_goal_count
+            if unfinished:
+                active_goals[uid] = unfinished
+        if active_goals:
+            raise ActiveGoalsError(active_goals)
         await self._close_resources()
 
     async def __aenter__(self) -> Self:
@@ -499,11 +590,14 @@ class Node:
     def _release_provider(self, uid: str) -> None:
         self._providers.pop(uid, None)
 
+    def _release_action_server(self, uid: str) -> None:
+        self._action_servers.pop(uid, None)
+        self._release_provider(uid)
+
     async def _close_resources(self) -> None:
-        if self._closed:
-            return
         self._closed = True
         try:
             await self._resources.aclose()
         finally:
             self._providers.clear()
+            self._action_servers.clear()
