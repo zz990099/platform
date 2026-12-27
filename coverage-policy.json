@@ -31,7 +31,7 @@
       "include": ["utils/src/command_platform_utils/*preemption*.py"],
       "line_min": 95.0,
       "branch_min": 95.0,
-      "required": false
+      "required": true
     }
   ],
   "changed_lines_min": 90.0

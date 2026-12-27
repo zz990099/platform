@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
@@ -558,6 +559,7 @@ class Node:
         max_goals: int | None = None,
         result_timeout: float | None = None,
         scheduler: GoalScheduler[GoalT, FeedbackT, ResultT] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> ActionServer[GoalT, FeedbackT, ResultT]:
         """Create and register one concurrent ActionServer on this Node."""
         from command_platform_sdk.action import (
@@ -613,6 +615,7 @@ class Node:
                 result_timeout=resolved_result_timeout,
                 on_close=close_resources,
                 scheduler=scheduler,
+                clock=clock,
                 feedback_sink=feedback_publisher.publish,
                 status_sink=status_publisher.publish,
                 session=self._session,
