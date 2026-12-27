@@ -7,22 +7,32 @@ from typing import Any
 
 from google.protobuf import message
 
+from command_platform.devices.v1 import device_pb2
 from device_devkit import DeviceAdapter, DeviceInstance
 from device_manager.errors import (
     DeviceIndexError,
     DeviceOwnershipError,
     DeviceSourceError,
+    DeviceStateError,
 )
 
 type EventPublisher = Callable[[DeviceInstance, str, message.Message], None]
+type StatePublisher = Callable[[DeviceInstance, device_pb2.DeviceState], None]
 
 
 class DeviceIndex:
     """Maintain the single site index keyed by stable device_id."""
 
-    def __init__(self, *, event_publisher: EventPublisher) -> None:
+    def __init__(
+        self,
+        *,
+        event_publisher: EventPublisher,
+        state_publisher: StatePublisher,
+    ) -> None:
         self._devices: dict[str, DeviceInstance] = {}
+        self._states: dict[str, device_pb2.DeviceState] = {}
         self._event_publisher = event_publisher
+        self._state_publisher = state_publisher
 
     @property
     def devices(self) -> tuple[DeviceInstance, ...]:
@@ -32,6 +42,15 @@ class DeviceIndex:
     def get(self, device_id: str) -> DeviceInstance | None:
         """Return the registered device for one stable device_id, if known."""
         return self._devices.get(device_id)
+
+    def get_state(self, device_id: str) -> device_pb2.DeviceState | None:
+        """Return a defensive copy of the latest state snapshot, if any."""
+        state = self._states.get(device_id)
+        if state is None:
+            return None
+        copied = device_pb2.DeviceState()
+        copied.CopyFrom(state)
+        return copied
 
     def get_or_create_instance(
         self,
@@ -78,5 +97,32 @@ class DeviceIndex:
             raise DeviceSourceError(device_id=instance.device_id, uid=uid)
         self._event_publisher(instance, uid, payload)
 
+    def update_state(
+        self,
+        *,
+        instance: DeviceInstance,
+        state: device_pb2.DeviceState,
+    ) -> None:
+        """Retain one defensive snapshot copy, then publish devices/state LIVE."""
+        if not isinstance(state, device_pb2.DeviceState):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("state must be a DeviceState message")
+        registered = self._devices.get(instance.device_id)
+        if registered is not instance:
+            raise DeviceStateError(
+                device_id=instance.device_id,
+                detail="instance is not the registered device source",
+            )
+        if state.device_id != instance.device_id:
+            raise DeviceStateError(
+                device_id=instance.device_id,
+                detail=f"state device_id {state.device_id!r} does not match source",
+            )
+        snapshot = device_pb2.DeviceState()
+        snapshot.CopyFrom(state)
+        self._states[instance.device_id] = snapshot
+        published = device_pb2.DeviceState()
+        published.CopyFrom(snapshot)
+        self._state_publisher(instance, published)
 
-__all__ = ["DeviceIndex", "EventPublisher"]
+
+__all__ = ["DeviceIndex", "EventPublisher", "StatePublisher"]

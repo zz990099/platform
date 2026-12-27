@@ -13,6 +13,7 @@ from google.protobuf import descriptor as protobuf_descriptor
 from google.protobuf import message
 
 from command_platform.common.v1 import task_pb2
+from command_platform.devices.v1 import device_pb2
 from command_platform_sdk import (
     ActionSpec,
     GoalContext,
@@ -310,6 +311,32 @@ class DeviceInstance:
                 f"source device {self._device_id!r}"
             )
         services.host.publish_event(instance=self, uid=uid, payload=payload)
+
+    def to_device_info(self) -> device_pb2.DeviceInfo:
+        """Build a catalog view; implementations may override name and type fields."""
+        return device_pb2.DeviceInfo(
+            device_id=self.device_id,
+            adapter_name=self.adapter.config_name,
+            supported_actions=list(self.supported_actions),
+            supported_services=list(self.supported_services),
+            supported_events=list(self.supported_events),
+        )
+
+    def update_state(self, state: device_pb2.DeviceState) -> None:
+        """Update this device's Core snapshot and publish devices/state LIVE."""
+        if not isinstance(state, device_pb2.DeviceState):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("state must be a DeviceState message")
+        if state.device_id == "":
+            state.device_id = self.device_id
+        elif state.device_id != self.device_id:
+            raise ValueError(
+                f"state device_id {state.device_id!r} does not match "
+                f"source device {self.device_id!r}"
+            )
+        _services_for(self._adapter.context).host.update_state(
+            instance=self,
+            state=state,
+        )
 
 
 def _require_device_instance(value: object, *, label: str) -> DeviceInstance:
@@ -858,6 +885,15 @@ class DeviceHost(Protocol):
         payload: message.Message,
     ) -> None:
         """Verify host registration/source and publish one typed event."""
+        ...
+
+    def update_state(
+        self,
+        *,
+        instance: DeviceInstance,
+        state: device_pb2.DeviceState,
+    ) -> None:
+        """Verify source, retain the latest snapshot, and publish one LIVE update."""
         ...
 
 

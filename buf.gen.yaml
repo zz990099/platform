@@ -25,3 +25,15 @@ plugins:
     out: contracts/src
     types:
       - command_platform.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: adapters/mock/src
+    types:
+      - mock_adapter.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: adapters/mock/src
+    types:
+      - mock_adapter.**

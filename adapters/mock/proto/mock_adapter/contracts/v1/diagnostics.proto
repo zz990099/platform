@@ -1,0 +1,8 @@
+syntax = "proto3";
+
+package mock_adapter.contracts.v1;
+
+message MockDiagnostics {
+  string device_id = 1;
+  string message = 2;
+}

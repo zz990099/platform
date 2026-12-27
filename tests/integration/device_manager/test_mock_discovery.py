@@ -13,6 +13,7 @@ from google.protobuf import message
 import mock_adapter.adapter as adapter_module
 import mock_adapter.resources as resources_module
 from command_platform.common.v1 import geometry_pb2
+from command_platform.devices.v1 import device_pb2
 from device_devkit import DeviceAdapter, DeviceInstance
 from device_manager import (
     ADAPTER_PLUGIN_GROUP,
@@ -135,8 +136,10 @@ async def test_d07_duplicate_discovery_reconnect_and_cross_config_conflict(
 
     monkeypatch.setattr(adapter_module, "MockInstance", CountingInstance)
     published: list[tuple[DeviceInstance, str, message.Message]] = []
+    published_states: list[tuple[DeviceInstance, device_pb2.DeviceState]] = []
     index = DeviceIndex(
-        event_publisher=lambda instance, uid, payload: published.append((instance, uid, payload))
+        event_publisher=lambda instance, uid, payload: published.append((instance, uid, payload)),
+        state_publisher=lambda instance, state: published_states.append((instance, state)),
     )
     manager = await DeviceManager.start(
         load_device_manager_config(CONFIG_PATH),
@@ -148,7 +151,11 @@ async def test_d07_duplicate_discovery_reconnect_and_cross_config_conflict(
     adapter_b = cast(MockAdapter, manager.adapters[1])
     assert discovery.subscription_count == 2
     assert transport.subscription_count(resources_module.DISCOVERY_CHANNEL) == 1
-    assert manager.declarations.entries == ()
+    assert {entry.uid for entry in manager.declarations.entries} == {
+        "mock/diagnostics",
+        "navigation/get_limits",
+        "navigation/navigate",
+    }
 
     initial_a = _announcement(
         group="a",
@@ -180,11 +187,18 @@ async def test_d07_duplicate_discovery_reconnect_and_cross_config_conflict(
     assert uav1.adapter is adapter_a
     assert uav2.adapter is adapter_b
     assert published == []
+    assert [state.device_id for _instance, state in published_states] == [
+        "UAV-001",
+        "UAV-002",
+    ]
+    assert all(state.connected for _instance, state in published_states)
 
     info1 = uav1.to_device_info()
     assert info1.name == "模拟设备一"
     assert info1.adapter_name == "fleet_a"
-    assert list(info1.supported_actions) == []
+    assert list(info1.supported_actions) == ["navigation/navigate"]
+    assert list(info1.supported_services) == ["navigation/get_limits"]
+    assert list(info1.supported_events) == ["mock/diagnostics"]
     state1 = uav1.to_device_state()
     assert state1.connected
     assert state1.observed_at.seconds == 100
@@ -206,6 +220,7 @@ async def test_d07_duplicate_discovery_reconnect_and_cross_config_conflict(
     assert discovery.subscription_count == 2
     assert transport.subscription_count(resources_module.DISCOVERY_CHANNEL) == 1
     assert transport.active_session_count == 2
+    assert len(published_states) == 102
 
     offline = _announcement(
         group="a",
@@ -229,6 +244,10 @@ async def test_d07_duplicate_discovery_reconnect_and_cross_config_conflict(
     assert original_session.closed
     assert transport.active_session_count == 1
     assert len(decode_calls) == 103
+    assert len(published_states) == 103
+    assert not published_states[-1][1].connected
+    assert published_states[-1][1].observed_at.seconds == 100
+    assert published_states[-1][1].battery_percent == 88.0
 
     conflict = _announcement(
         group="b",
@@ -249,6 +268,7 @@ async def test_d07_duplicate_discovery_reconnect_and_cross_config_conflict(
     assert "DeviceOwnershipError" in adapter_b.discovery_errors[0]
     assert "UAV-001" in adapter_b.discovery_errors[0]
     assert len(decode_calls) == 104
+    assert len(published_states) == 103
 
     reconnect = _announcement(
         group="a",
@@ -276,6 +296,10 @@ async def test_d07_duplicate_discovery_reconnect_and_cross_config_conflict(
     assert transport.active_session_count == 2
     assert len(adapter_b.discovery_errors) == 1
     assert len(decode_calls) == 105
+    assert len(published_states) == 104
+    assert published_states[-1][1].connected
+    assert published_states[-1][1].observed_at.seconds == 300
+    assert published_states[-1][1].pose.position.local.x == 20.0
 
     await manager.close()
     assert transport.is_closed
@@ -305,7 +329,10 @@ async def test_d08_first_construction_failure_leaves_no_index_or_session_leak(
             super().__init__(adapter, announcement, session)
 
     monkeypatch.setattr(adapter_module, "MockInstance", FlakyInstance)
-    index = DeviceIndex(event_publisher=lambda _instance, _uid, _payload: None)
+    index = DeviceIndex(
+        event_publisher=lambda _instance, _uid, _payload: None,
+        state_publisher=lambda _instance, _state: None,
+    )
     manager = await DeviceManager.start(
         load_device_manager_config(CONFIG_PATH),
         host=index,

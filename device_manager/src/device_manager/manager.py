@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import inspect
-from collections.abc import Awaitable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from types import SimpleNamespace, TracebackType
 from typing import Any, Self, cast
 
@@ -25,6 +25,11 @@ from device_manager.plugins import (
     resolve_plugin,
 )
 from device_manager.resources import SharedResources
+
+type StartupHook = Callable[
+    [DeclarationTable, tuple[DeviceAdapter[Any], ...]],
+    Awaitable[None],
+]
 
 
 def _plugin_config(settings: Mapping[str, object]) -> SimpleNamespace:
@@ -72,6 +77,8 @@ class DeviceManager:
         self._declarations = declarations
         self._adapters = tuple(adapters)
         self._host = host
+        self._adapters_stopped = False
+        self._resources_closed = False
         self._closed = False
 
     @classmethod
@@ -80,6 +87,7 @@ class DeviceManager:
         config: DeviceManagerConfig,
         *,
         host: DeviceHost,
+        startup_hook: StartupHook | None = None,
     ) -> Self:
         """Resolve plugins, create resources and Adapters, and roll back on failure."""
         resources = SharedResources()
@@ -142,6 +150,9 @@ class DeviceManager:
                         f"{adapter_config.plugin!r} failed: {exc}",
                         config_name=adapter_config.name,
                     ) from exc
+
+            if startup_hook is not None:
+                await startup_hook(declarations, tuple(adapters))
 
             for adapter in adapters:
                 start = getattr(adapter, "start", None)
@@ -211,16 +222,40 @@ class DeviceManager:
 
     async def close(self) -> None:
         """Close Adapters, then shared resources, exactly once."""
-        if self._closed:
+        if self._adapters_stopped and self._resources_closed:
             return
-        self._closed = True
-        errors = await _close_adapters(self._adapters)
+        errors: list[tuple[str, Exception]] = []
         try:
-            await self._resources.close()
-        except ResourceCloseError as close_error:
+            await self.stop_adapters()
+        except DeviceManagerCloseError as close_error:
+            errors.extend(close_error.errors)
+        try:
+            await self.close_resources()
+        except DeviceManagerCloseError as close_error:
             errors.extend(close_error.errors)
         if errors:
             raise DeviceManagerCloseError(tuple(errors))
+
+    async def stop_adapters(self) -> None:
+        """Stop configured Adapters once without releasing shared resources."""
+        if self._adapters_stopped:
+            return
+        self._adapters_stopped = True
+        self._closed = True
+        errors = await _close_adapters(self._adapters)
+        if errors:
+            raise DeviceManagerCloseError(tuple(errors))
+
+    async def close_resources(self) -> None:
+        """Release shared resources once without closing their owner Session."""
+        if self._resources_closed:
+            return
+        self._resources_closed = True
+        self._closed = True
+        try:
+            await self._resources.close()
+        except ResourceCloseError as close_error:
+            raise DeviceManagerCloseError(close_error.errors) from None
 
     async def __aenter__(self) -> Self:
         return self
@@ -234,4 +269,4 @@ class DeviceManager:
         await self.close()
 
 
-__all__ = ["DeviceManager"]
+__all__ = ["DeviceManager", "StartupHook"]

@@ -200,12 +200,17 @@ def _new_events() -> list[tuple[DeviceInstance, str, message.Message]]:
     return []
 
 
+def _new_states() -> list[tuple[DeviceInstance, device_pb2.DeviceState]]:
+    return []
+
+
 @dataclass(slots=True)
 class RecordingHost:
     """Fake Core boundary recording only instances and events, with no Node."""
 
     instances: dict[tuple[str, str], DeviceInstance] = field(default_factory=_new_instances)
     events: list[tuple[DeviceInstance, str, message.Message]] = field(default_factory=_new_events)
+    states: list[tuple[DeviceInstance, device_pb2.DeviceState]] = field(default_factory=_new_states)
     get_calls: int = 0
     publish_calls: int = 0
 
@@ -233,6 +238,14 @@ class RecordingHost:
     ) -> None:
         self.publish_calls += 1
         self.events.append((instance, uid, payload))
+
+    def update_state(
+        self,
+        *,
+        instance: DeviceInstance,
+        state: device_pb2.DeviceState,
+    ) -> None:
+        self.states.append((instance, state))
 
 
 @dataclass(frozen=True, slots=True)
@@ -927,3 +940,26 @@ def test_d04_declaration_lookup_errors_are_explicit() -> None:
         table.service_handler(SERVICE_UID, "fleet_missing")
     assert table.declaration("mock/missing") is None
     assert adapter_a.config_name == "fleet_a"
+
+
+def test_device_instance_updates_state_and_exposes_default_catalog_view() -> None:
+    """DeviceInstance fills owned state IDs and delegates snapshot publication to Core."""
+    _table, host, adapter, _adapter_b = _load_two_adapters()
+    instance = MockInstance(adapter, "UAV-001", 1.0, 2.0)
+    info = instance.to_device_info()
+    assert info.device_id == "UAV-001"
+    assert info.adapter_name == "fleet_a"
+    assert list(info.supported_actions) == [ACTION_UID]
+    assert list(info.supported_services) == [SERVICE_UID]
+    assert list(info.supported_events) == [EVENT_UID]
+
+    state = device_pb2.DeviceState(connected=True, battery_percent=50.0)
+    instance.update_state(state)
+    assert state.device_id == "UAV-001"
+    assert host.states == [(instance, state)]
+
+    with pytest.raises(TypeError, match="DeviceState"):
+        instance.update_state(cast(Any, object()))
+    with pytest.raises(ValueError, match="does not match source"):
+        instance.update_state(device_pb2.DeviceState(device_id="UAV-002"))
+    assert len(host.states) == 1

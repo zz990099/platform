@@ -16,8 +16,11 @@ ROOT = Path(__file__).resolve().parents[1]
 GENERATED_ROOTS = (
     Path("sdk/src/command_platform_sdk/platform"),
     Path("contracts/src/command_platform"),
+    Path("adapters/mock/src/mock_adapter/contracts"),
 )
-BASELINE_PATHS = ("buf.yaml", "sdk/proto", "contracts/proto")
+CORE_BASELINE_PATHS = ("buf.yaml", "sdk/proto", "contracts/proto")
+OPTIONAL_MODULE_PATHS = ("adapters/mock/proto",)
+PROTO_MODULE_PATHS = ("sdk/proto", "contracts/proto", "adapters/mock/proto")
 FIXED_BASELINE = ROOT / "tests" / "fixtures" / "proto" / "phase1-initial"
 ACTION_OPTION_CHECK = ROOT / "scripts" / "check_action_options.py"
 
@@ -59,12 +62,12 @@ def require_success(result: subprocess.CompletedProcess[str], label: str) -> Non
 
 def is_proto_workspace(path: Path) -> bool:
     """Return whether a directory contains the repository proto workspace."""
-    return all((path / relative).exists() for relative in BASELINE_PATHS)
+    return all((path / relative).exists() for relative in CORE_BASELINE_PATHS)
 
 
 def git_has_proto_workspace(ref: str) -> bool:
     """Return whether a Git revision contains the proto workspace paths."""
-    for relative in BASELINE_PATHS:
+    for relative in CORE_BASELINE_PATHS:
         result = run(
             ["git", "cat-file", "-e", f"{ref}:{relative}"],
             check=False,
@@ -78,8 +81,16 @@ def export_git_baseline(ref: str, destination: Path) -> Path:
     """Export only the baseline proto workspace from one Git revision."""
     destination.mkdir(parents=True, exist_ok=True)
     archive = destination / "baseline.tar"
+    archive_paths: list[str] = list(CORE_BASELINE_PATHS)
+    for optional_path in OPTIONAL_MODULE_PATHS:
+        result = run(
+            ["git", "cat-file", "-e", f"{ref}:{optional_path}"],
+            check=False,
+        )
+        if result.returncode == 0:
+            archive_paths.append(optional_path)
     result = subprocess.run(
-        ["git", "archive", "--format=tar", ref, "--", *BASELINE_PATHS],
+        ["git", "archive", "--format=tar", ref, "--", *archive_paths],
         cwd=ROOT,
         check=False,
         capture_output=True,
@@ -198,12 +209,28 @@ def main() -> int:
             print("Generated Python and pyi files match Buf output.")
 
             baseline_dir = resolve_baseline(args.base, temporary_root)
-            breaking = run(
-                ["buf", "breaking", ".", "--against", str(baseline_dir)],
-                check=False,
-            )
-            require_success(breaking, "buf breaking")
-            print(f"Buf breaking passed against {baseline_dir}.")
+            compared: list[str] = []
+            skipped: list[str] = []
+            for module_path in PROTO_MODULE_PATHS:
+                if not (Path(".") / module_path).is_dir():
+                    continue
+                baseline_module = baseline_dir / module_path
+                if not baseline_module.is_dir():
+                    skipped.append(module_path)
+                    continue
+                breaking = run(
+                    ["buf", "breaking", module_path, "--against", str(baseline_module)],
+                    check=False,
+                )
+                require_success(breaking, f"buf breaking for {module_path}")
+                compared.append(module_path)
+            print("Buf breaking passed for " + ", ".join(compared) + f" against {baseline_dir}.")
+            if skipped:
+                print(
+                    "Buf breaking skipped new module(s) absent from baseline: "
+                    + ", ".join(skipped)
+                    + "."
+                )
 
             baseline_image = temporary_root / "baseline.binpb"
             current_image = temporary_root / "current.binpb"

@@ -14,6 +14,7 @@ from device_manager.errors import (
     DeviceManagerError,
     DeviceOwnershipError,
     DeviceSourceError,
+    DeviceStateError,
     PluginError,
     ResourceCloseError,
     ResourceConflictError,
@@ -21,19 +22,26 @@ from device_manager.errors import (
     ResourceNotFoundError,
     StartupError,
 )
-from device_manager.index import DeviceIndex, EventPublisher
-from device_manager.manager import DeviceManager
+from device_manager.index import DeviceIndex, EventPublisher, StatePublisher
+from device_manager.manager import DeviceManager, StartupHook
 from device_manager.plugins import (
     ADAPTER_PLUGIN_GROUP,
     RESOURCE_PLUGIN_GROUP,
     resolve_plugin,
 )
 from device_manager.resources import SharedResources
+from device_manager.runtime import (
+    GET_DEVICE_SPEC,
+    LIST_DEVICES_SPEC,
+    DeviceManagerRuntime,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
     "ADAPTER_PLUGIN_GROUP",
+    "GET_DEVICE_SPEC",
+    "LIST_DEVICES_SPEC",
     "RESOURCE_PLUGIN_GROUP",
     "AdapterConfig",
     "ConfigurationError",
@@ -43,8 +51,10 @@ __all__ = [
     "DeviceManagerCloseError",
     "DeviceManagerConfig",
     "DeviceManagerError",
+    "DeviceManagerRuntime",
     "DeviceOwnershipError",
     "DeviceSourceError",
+    "DeviceStateError",
     "EventPublisher",
     "PluginError",
     "ResourceCloseError",
@@ -54,6 +64,8 @@ __all__ = [
     "ResourceNotFoundError",
     "SharedResources",
     "StartupError",
+    "StartupHook",
+    "StatePublisher",
     "__version__",
     "load_device_manager_config",
     "parse_device_manager_config",

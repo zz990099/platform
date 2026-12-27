@@ -12,7 +12,7 @@ from typing import Any, Protocol, cast
 import pytest
 from google.protobuf import message
 
-from command_platform.devices.v1 import navigation_pb2
+from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform_sdk import ActionSpec, GoalContext, Outcome
 from device_devkit import (
     AdapterContext,
@@ -89,6 +89,10 @@ def _new_events() -> list[tuple[DeviceInstance, str, message.Message]]:
     return []
 
 
+def _new_states() -> list[tuple[DeviceInstance, device_pb2.DeviceState]]:
+    return []
+
+
 def _new_callbacks() -> dict[int, Callable[[str], None]]:
     return {}
 
@@ -103,6 +107,7 @@ class _RecordingHost:
 
     created: list[tuple[str, str]] = field(default_factory=_new_created)
     events: list[tuple[DeviceInstance, str, message.Message]] = field(default_factory=_new_events)
+    states: list[tuple[DeviceInstance, device_pb2.DeviceState]] = field(default_factory=_new_states)
 
     def get_or_create_instance(
         self,
@@ -122,6 +127,14 @@ class _RecordingHost:
         payload: message.Message,
     ) -> None:
         self.events.append((instance, uid, payload))
+
+    def update_state(
+        self,
+        *,
+        instance: DeviceInstance,
+        state: device_pb2.DeviceState,
+    ) -> None:
+        self.states.append((instance, state))
 
 
 @dataclass
@@ -1157,6 +1170,13 @@ async def test_adapter_start_hooks_support_sync_and_async(
             (ADAPTER_PLUGIN_GROUP, "async"): [async_factory],
         },
     )
+
+    async def startup_hook(
+        declarations: Any,
+        adapters: tuple[DeviceAdapter[Any], ...],
+    ) -> None:
+        events.append(f"hook:{len(declarations.entries)}:{len(adapters)}")
+
     manager = await DeviceManager.start(
         DeviceManagerConfig(
             resources=(),
@@ -1166,15 +1186,67 @@ async def test_adapter_start_hooks_support_sync_and_async(
             ),
         ),
         host=_RecordingHost(),
+        startup_hook=startup_hook,
     )
     assert events == [
         "sync-constructed",
         "async-constructed",
+        "hook:0:2",
         "sync-start",
         "async-start",
     ]
     assert len(created) == 2
     await manager.close()
+
+
+@pytest.mark.asyncio
+async def test_partial_cleanup_methods_are_ordered_and_idempotent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Runtime can stop Adapters, close Node, then release resources exactly once."""
+    log: list[str] = []
+
+    def resource_factory(
+        _config: SimpleNamespace,
+        _resources: ResourceProvider,
+    ) -> _CloseRecorder:
+        return _CloseRecorder("resource", log)
+
+    class CleanAdapter(DeviceAdapter[SimpleNamespace]):
+        def close(self) -> None:
+            log.append("adapter")
+
+    def adapter_factory(
+        context: AdapterContext,
+        config: SimpleNamespace,
+    ) -> DeviceAdapter[SimpleNamespace]:
+        return CleanAdapter(context, config)
+
+    _install_entry_points(
+        monkeypatch,
+        {
+            (RESOURCE_PLUGIN_GROUP, "resource"): [resource_factory],
+            (ADAPTER_PLUGIN_GROUP, "adapter"): [adapter_factory],
+        },
+    )
+    manager = await DeviceManager.start(
+        DeviceManagerConfig(
+            resources=(ResourceConfig("resource", "resource", {}),),
+            adapters=(AdapterConfig("fleet_a", "adapter", {}),),
+        ),
+        host=_RecordingHost(),
+    )
+    await manager.stop_adapters()
+    await manager.stop_adapters()
+    assert log == ["adapter"]
+    assert manager.is_closed
+    assert manager.resources.get("resource") is not None
+
+    log.append("node")
+    await manager.close_resources()
+    await manager.close_resources()
+    await manager.close()
+    assert log == ["adapter", "node", "resource"]
 
 
 @pytest.mark.asyncio
