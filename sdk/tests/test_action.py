@@ -127,6 +127,8 @@ def _make_server(
     clock: ManualClock,
     *,
     events: _EventRecorder | None = None,
+    feedback_sink: Callable[[action_pb2.FeedbackEvent], None] | None = None,
+    status_sink: Callable[[action_pb2.StatusEvent], None] | None = None,
     max_goals: int = 4,
     result_timeout: float = 2.0,
     on_submit: Callable[[ComputeGoal], bool] = _allow_submit,
@@ -147,8 +149,16 @@ def _make_server(
         on_close=on_close,
         scheduler=scheduler,
         clock=clock.now,
-        feedback_sink=None if events is None else events.capture_feedback,
-        status_sink=None if events is None else events.capture_status,
+        feedback_sink=(
+            feedback_sink
+            if feedback_sink is not None
+            else (None if events is None else events.capture_feedback)
+        ),
+        status_sink=(
+            status_sink
+            if status_sink is not None
+            else (None if events is None else events.capture_status)
+        ),
     )
 
 
@@ -1078,6 +1088,53 @@ async def test_feedback_without_protocol_sink_still_runs_validation() -> None:
     assert result is not None
     assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
     await server.close()
+
+
+@pytest.mark.asyncio
+async def test_protocol_sink_failures_do_not_corrupt_goal_state() -> None:
+    """LIVE sink errors are reported to the loop and never block terminal commit."""
+    clock = ManualClock()
+    loop_errors: list[dict[str, object]] = []
+
+    def failing_feedback_sink(_event: action_pb2.FeedbackEvent) -> None:
+        raise RuntimeError("feedback publisher unavailable")
+
+    def failing_status_sink(_event: action_pb2.StatusEvent) -> None:
+        raise RuntimeError("status publisher unavailable")
+
+    async def execute(context: ComputeContext) -> ComputeOutcome:
+        await context.publish_feedback(ComputeFeedback(done=1))
+        return Outcome.succeeded(ComputeResult(done=1))
+
+    server = _make_server(
+        clock,
+        feedback_sink=failing_feedback_sink,
+        status_sink=failing_status_sink,
+        on_execute=execute,
+    )
+    goal_id = uuid4()
+    loop = asyncio.get_running_loop()
+    previous_handler = loop.get_exception_handler()
+    loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+    try:
+        reply = server.submit_goal(goal_id, ComputeGoal(steps=1))
+        assert reply.decision == action_pb2.SUBMIT_DECISION_ACCEPTED
+        result = await server.wait_for_result(goal_id)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        await server.close()
+    finally:
+        loop.set_exception_handler(previous_handler)
+
+    exceptions = [
+        context.get("exception")
+        for context in loop_errors
+        if isinstance(context.get("exception"), RuntimeError)
+    ]
+    assert len(exceptions) == 4
+    messages = [str(context.get("message")) for context in loop_errors]
+    assert sum("status sink failed" in message for message in messages) == 3
+    assert sum("feedback sink failed" in message for message in messages) == 1
 
 
 @pytest.mark.asyncio

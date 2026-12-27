@@ -845,13 +845,20 @@ class ActionServer[
     ) -> None:
         if self._status_sink is None:
             return
-        self._status_sink(
-            action_pb2.StatusEvent(
-                goal_id=str(record.goal_id),
-                status=record.status,
-                revision=record.revision,
-            )
+        event = action_pb2.StatusEvent(
+            goal_id=str(record.goal_id),
+            status=record.status,
+            revision=record.revision,
         )
+        try:
+            self._status_sink(event)
+        except Exception as exc:
+            self._loop.call_exception_handler(
+                {
+                    "message": f"action status sink failed for {self._uid!r}",
+                    "exception": exc,
+                }
+            )
 
     def _goal_stop_reason(self, goal_id: UUID) -> str | None:
         self._ensure_loop()
@@ -902,10 +909,17 @@ class ActionServer[
             raise GoalTerminalError(f"Goal {validated_goal_id} has reached a terminal status")
         record.feedback_sequence += 1
         if self._feedback_sink is not None:
-            self._feedback_sink(
-                action_pb2.FeedbackEvent(
-                    goal_id=str(record.goal_id),
-                    sequence=record.feedback_sequence,
-                    payload=feedback.SerializeToString(),
-                )
+            event = action_pb2.FeedbackEvent(
+                goal_id=str(record.goal_id),
+                sequence=record.feedback_sequence,
+                payload=feedback.SerializeToString(),
             )
+            try:
+                self._feedback_sink(event)
+            except Exception as exc:
+                self._loop.call_exception_handler(
+                    {
+                        "message": f"action feedback sink failed for {self._uid!r}",
+                        "exception": exc,
+                    }
+                )
