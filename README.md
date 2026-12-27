@@ -31,6 +31,6 @@ docker compose -f infra/router/compose.yaml config --quiet
 ## 当前状态
 
 - Phase 0：Z1–Z3 通过；Z4 原共用查询入口未通过，摘要与详情双入口方案已冻结，正式服务复验待实施。
-- Phase 1：PR01 建立 workspace、公开包边界、隔离 Router 与基础 CI；PR02 增加统一质量门禁、覆盖率门槛、负例验证、确定性夹具与 CI 报告归档；PR03 引入标准生成契约、Action 元数据与通用类型绑定校验。
+- Phase 1：PR01 建立 workspace、公开包边界、隔离 Router 与基础 CI；PR02 增加统一质量门禁、覆盖率门槛、负例验证、确定性夹具与 CI 报告归档；PR03 引入标准生成契约、Action 元数据与通用类型绑定校验；PR04 加入共享 Session 的 Node、UID 校验与有界回调入口。
 - Phase 2–8：设计与实施方案已冻结，全部工程验收用例仍为 `NOT_STARTED`。
 - 仓库预检：已完成，后续工程改动均通过短分支与 PR 合并。

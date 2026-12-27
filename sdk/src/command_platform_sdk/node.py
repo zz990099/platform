@@ -1,0 +1,463 @@
+"""Node ownership, shared Session use, and bounded LIVE callback dispatch."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import threading
+from collections import deque
+from collections.abc import Callable
+from contextlib import ExitStack
+from types import TracebackType
+from typing import Self, cast
+
+import zenoh
+from google.protobuf import message
+
+from command_platform_sdk.uid import validate_uid
+
+_DEFAULT_CALLBACK_CAPACITY = 256
+_DEFAULT_MAX_MESSAGE_BYTES = 1024 * 1024
+
+
+class NodeClosedError(RuntimeError):
+    """Raised when an operation targets a Node that has already closed."""
+
+
+class SessionClosedError(RuntimeError):
+    """Raised when a Node or Node operation uses a closed Zenoh Session."""
+
+
+class UidConflictError(ValueError):
+    """Raised when one Node already provides another binding on the same UID."""
+
+
+type SubscriptionCallback[MessageT: message.Message] = Callable[[MessageT], None]
+
+
+def _require_message_type(message_type: object) -> type[message.Message]:
+    """Require one generated Protobuf message class."""
+    if (
+        not isinstance(message_type, type)
+        or not issubclass(message_type, message.Message)
+        or getattr(message_type, "DESCRIPTOR", None) is None
+    ):
+        raise TypeError("message_type must be a generated Protobuf message class")
+    return message_type
+
+
+def _require_sync_callback(callback: object) -> None:
+    """Require a synchronous subscription callback safe for async dispatch."""
+    if not callable(callback) or inspect.iscoroutinefunction(callback):
+        raise TypeError("subscription callback must be a synchronous callable")
+    call_method = type(callback).__call__
+    if inspect.iscoroutinefunction(call_method):
+        raise TypeError("subscription callback must be a synchronous callable")
+
+
+class _CallbackDispatcher[MessageT: message.Message]:
+    """Thread-safe bounded queue with coalesced asyncio wakeups."""
+
+    def __init__(
+        self,
+        *,
+        loop: asyncio.AbstractEventLoop,
+        callback: SubscriptionCallback[MessageT],
+        message_type: type[MessageT],
+        capacity: int,
+        max_message_bytes: int,
+    ) -> None:
+        self._loop = loop
+        self._callback = callback
+        self._message_type = message_type
+        self._capacity = capacity
+        self._max_message_bytes = max_message_bytes
+        self._lock = threading.Lock()
+        self._queue: deque[bytes] = deque()
+        self._closed = False
+        self._wake_scheduled = False
+        self._dropped_count = 0
+        self._rejected_count = 0
+
+    def submit(self, sample: zenoh.Sample) -> None:
+        """Accept one native-thread sample into the bounded local queue."""
+        payload = sample.payload
+        if len(payload) > self._max_message_bytes:
+            with self._lock:
+                if not self._closed:
+                    self._rejected_count += 1
+            return
+
+        raw_payload = bytes(payload)
+        with self._lock:
+            if self._closed:
+                return
+            if len(self._queue) >= self._capacity:
+                self._queue.popleft()
+                self._dropped_count += 1
+            self._queue.append(raw_payload)
+        self._schedule_wake()
+
+    def _schedule_wake(self) -> None:
+        """Schedule one drain if no wakeup is already pending."""
+        with self._lock:
+            if self._closed or self._wake_scheduled:
+                return
+            self._wake_scheduled = True
+        self._call_soon_drain()
+
+    def _call_soon_drain(self) -> None:
+        """Ask the owning event loop to run a drain callback."""
+        try:
+            self._loop.call_soon_threadsafe(self._drain)
+        except RuntimeError:
+            with self._lock:
+                self._wake_scheduled = False
+
+    def _drain(self) -> None:
+        """Decode and invoke callbacks on the owning event loop."""
+        try:
+            while True:
+                with self._lock:
+                    if self._closed:
+                        self._queue.clear()
+                        return
+                    if not self._queue:
+                        return
+                    raw_payload = self._queue.popleft()
+
+                try:
+                    decoded = self._message_type.FromString(raw_payload)
+                except message.DecodeError:
+                    with self._lock:
+                        if not self._closed:
+                            self._rejected_count += 1
+                    continue
+
+                try:
+                    self._callback(decoded)
+                except Exception as exc:
+                    self._loop.call_exception_handler(
+                        {
+                            "message": "subscription callback failed for "
+                            f"{self._message_type.__name__}",
+                            "exception": exc,
+                        }
+                    )
+        finally:
+            with self._lock:
+                if self._closed:
+                    self._queue.clear()
+                reschedule = bool(self._queue) and not self._closed
+                self._wake_scheduled = reschedule
+            if reschedule:
+                self._call_soon_drain()
+
+    def close(self) -> None:
+        """Discard queued messages and reject any later native callback."""
+        with self._lock:
+            self._closed = True
+            self._queue.clear()
+            self._wake_scheduled = False
+
+    @property
+    def pending_count(self) -> int:
+        """Return the current queue depth."""
+        with self._lock:
+            return len(self._queue)
+
+    @property
+    def dropped_count(self) -> int:
+        """Return how many oldest queued messages were evicted."""
+        with self._lock:
+            return self._dropped_count
+
+    @property
+    def rejected_count(self) -> int:
+        """Return oversized or undecodable messages that were rejected."""
+        with self._lock:
+            return self._rejected_count
+
+
+class Publisher[MessageT: message.Message]:
+    """One Node-owned native publisher with a typed Protobuf message class."""
+
+    def __init__(
+        self,
+        *,
+        uid: str,
+        message_type: type[MessageT],
+        native: zenoh.Publisher,
+        on_close: Callable[[], None],
+    ) -> None:
+        self._uid = uid
+        self._message_type = message_type
+        self._native = native
+        self._on_close = on_close
+        self._closed = False
+
+    @property
+    def uid(self) -> str:
+        """Return the concrete Zenoh UID."""
+        return self._uid
+
+    @property
+    def message_type(self) -> type[MessageT]:
+        """Return the bound Protobuf message class."""
+        return self._message_type
+
+    @property
+    def is_closed(self) -> bool:
+        """Return whether this publisher has been undeclared."""
+        return self._closed
+
+    def publish(self, message_value: MessageT) -> None:
+        """Serialize and publish one message to this UID."""
+        if self._closed:
+            raise NodeClosedError(f"publisher {self._uid!r} is closed")
+        if not isinstance(message_value, self._message_type):
+            raise TypeError(
+                f"publisher {self._uid!r} expects {self._message_type.__name__}, "
+                f"got {type(message_value).__name__}"
+            )
+        payload = message_value.SerializeToString()
+        self._native.put(payload)  # pyright: ignore[reportUnknownMemberType]
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self._close()
+
+    def _close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._native.undeclare()  # pyright: ignore[reportUnknownMemberType]
+        finally:
+            self._on_close()
+
+
+class Subscription[MessageT: message.Message]:
+    """One Node-owned subscription with bounded asyncio callback dispatch."""
+
+    def __init__(
+        self,
+        *,
+        uid: str,
+        message_type: type[MessageT],
+        native: zenoh.Subscriber[object],
+        dispatcher: _CallbackDispatcher[MessageT],
+    ) -> None:
+        self._uid = uid
+        self._message_type = message_type
+        self._native = native
+        self._dispatcher = dispatcher
+        self._closed = False
+
+    @property
+    def uid(self) -> str:
+        """Return the concrete Zenoh UID."""
+        return self._uid
+
+    @property
+    def message_type(self) -> type[MessageT]:
+        """Return the bound Protobuf message class."""
+        return self._message_type
+
+    @property
+    def is_closed(self) -> bool:
+        """Return whether this subscription has been undeclared."""
+        return self._closed
+
+    @property
+    def pending_count(self) -> int:
+        """Return how many received samples are waiting for the event loop."""
+        return self._dispatcher.pending_count
+
+    @property
+    def dropped_count(self) -> int:
+        """Return how many oldest queued samples were evicted under backpressure."""
+        return self._dispatcher.dropped_count
+
+    @property
+    def rejected_count(self) -> int:
+        """Return how many oversized or undecodable samples were rejected."""
+        return self._dispatcher.rejected_count
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        self._close()
+
+    def _close(self) -> None:
+        if self._closed:
+            return
+        self._dispatcher.close()
+        self._closed = True
+        self._native.undeclare()  # pyright: ignore[reportUnknownMemberType]
+
+
+class Node:
+    """Own native SDK entities attached to one shared Zenoh Session."""
+
+    def __init__(
+        self,
+        name: str,
+        session: zenoh.Session,
+        *,
+        callback_capacity: int = _DEFAULT_CALLBACK_CAPACITY,
+        max_message_bytes: int = _DEFAULT_MAX_MESSAGE_BYTES,
+    ) -> None:
+        if callback_capacity <= 0:
+            raise ValueError("callback_capacity must be positive")
+        if max_message_bytes <= 0:
+            raise ValueError("max_message_bytes must be positive")
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError as exc:
+            raise RuntimeError("Node must be constructed in a running asyncio event loop") from exc
+        if session.is_closed():  # pyright: ignore[reportUnknownMemberType]
+            raise SessionClosedError("cannot construct Node with a closed Zenoh Session")
+
+        self._name = name
+        self._session = session
+        self._loop = loop
+        self._callback_capacity = callback_capacity
+        self._max_message_bytes = max_message_bytes
+        self._resources = ExitStack()
+        self._providers: dict[str, str] = {}
+        self._closed = False
+
+    @property
+    def name(self) -> str:
+        """Return the diagnostic Node name."""
+        return self._name
+
+    @property
+    def session(self) -> zenoh.Session:
+        """Return the borrowed shared Zenoh Session."""
+        return self._session
+
+    @property
+    def is_closed(self) -> bool:
+        """Return whether all Node-owned entities have been released."""
+        return self._closed
+
+    def create_publisher[MessageT: message.Message](
+        self,
+        uid: str,
+        message_type: type[MessageT],
+    ) -> Publisher[MessageT]:
+        """Create and register one typed publisher on this Node."""
+        self._require_open()
+        validated_uid = validate_uid(uid)
+        validated_type = cast(type[MessageT], _require_message_type(message_type))
+        self._claim_provider(validated_uid, "publisher")
+        try:
+            native = self._session.declare_publisher(
+                validated_uid  # pyright: ignore[reportUnknownMemberType]
+            )
+        except BaseException:
+            self._release_provider(validated_uid)
+            raise
+
+        publisher = Publisher(
+            uid=validated_uid,
+            message_type=validated_type,
+            native=native,
+            on_close=lambda: self._release_provider(validated_uid),
+        )
+        self._resources.enter_context(publisher)
+        return publisher
+
+    def create_subscription[MessageT: message.Message](
+        self,
+        uid: str,
+        message_type: type[MessageT],
+        callback: SubscriptionCallback[MessageT],
+    ) -> Subscription[MessageT]:
+        """Create and register one typed subscription with bounded dispatch."""
+        self._require_open()
+        validated_uid = validate_uid(uid)
+        validated_type = cast(type[MessageT], _require_message_type(message_type))
+        _require_sync_callback(callback)
+        dispatcher = _CallbackDispatcher(
+            loop=self._loop,
+            callback=callback,
+            message_type=validated_type,
+            capacity=self._callback_capacity,
+            max_message_bytes=self._max_message_bytes,
+        )
+        native_handler = zenoh.handlers.Callback(dispatcher.submit, indirect=False)
+        try:
+            native = self._session.declare_subscriber(
+                validated_uid,
+                native_handler,  # pyright: ignore[reportArgumentType]
+            )
+        except BaseException:
+            dispatcher.close()
+            raise
+
+        subscription = Subscription(
+            uid=validated_uid,
+            message_type=validated_type,
+            native=cast(zenoh.Subscriber[object], native),
+            dispatcher=dispatcher,
+        )
+        self._resources.enter_context(subscription)
+        return subscription
+
+    async def close(self) -> None:
+        """Close Node-owned entities in reverse creation order; the Session stays open."""
+        self._close_resources()
+
+    async def __aenter__(self) -> Self:
+        self._require_open()
+        return self
+
+    async def __aexit__(
+        self,
+        _exc_type: type[BaseException] | None,
+        _exc: BaseException | None,
+        _traceback: TracebackType | None,
+    ) -> None:
+        await self.close()
+
+    def _require_open(self) -> None:
+        if self._closed:
+            raise NodeClosedError(f"Node {self._name!r} is closed")
+        if self._session.is_closed():  # pyright: ignore[reportUnknownMemberType]
+            raise SessionClosedError(f"Node {self._name!r} uses a closed Zenoh Session")
+
+    def _claim_provider(self, uid: str, kind: str) -> None:
+        existing = self._providers.get(uid)
+        if existing is not None:
+            raise UidConflictError(
+                f"UID {uid!r} already has provider {existing!r} on Node {self._name!r}"
+            )
+        self._providers[uid] = kind
+
+    def _release_provider(self, uid: str) -> None:
+        self._providers.pop(uid, None)
+
+    def _close_resources(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._resources.close()
+        finally:
+            self._providers.clear()
