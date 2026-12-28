@@ -19,6 +19,13 @@ export default defineConfig({
   preview: {
     host: '127.0.0.1',
     port: 4173,
+    proxy: {
+      '/api/v1': {
+        target: gatewayOrigin,
+        changeOrigin: true,
+        ws: true,
+      },
+    },
   },
   build: {
     outDir: 'dist',

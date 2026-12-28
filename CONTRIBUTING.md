@@ -26,7 +26,7 @@ uv sync --all-packages --locked
 - `device_manager/`：Device Manager Core，可依赖 SDK、公共 contracts 与 DevKit，不依赖具体 Mock 实现。
 - `resource_manager/`：Resource Manager 内存仲裁与独立服务包，依赖 SDK、公共 contracts 与静态 PyYAML 配置解析，不依赖 utils、DevKit、Device Manager Core 或具体 Mock。
 - `adapters/mock/`：Mock 插件包，依赖 SDK、公共 contracts 与 DevKit，不导入 Device Manager Core。
-- `web_gateway/`：Web Gateway 应用包，依赖公开 SDK、contracts、utils 与 FastAPI/Pydantic/Uvicorn/PyYAML；禁止导入服务内部实现、Task 插件执行层和 `ActionClient`。
+- `web_gateway/`：Web Gateway 应用包，依赖公开 SDK、contracts、utils 与 FastAPI/Pydantic/Uvicorn/`websockets`/PyYAML；禁止导入服务内部实现、Task 插件执行层和 `ActionClient`。
 - `web/`：React/TypeScript 工作台静态工程，只经 Gateway HTTP/WS 访问平台数据，不连接 Zenoh；开发与生产构建使用同源 `/api/v1`。
 - `contracts/src/command_platform_contracts/devices/v1/bindings.py` 是 DeviceCatalog 查询与 `devices/state` 的唯一公共绑定来源；Device Manager 与 Gateway 共用 `devices/list`、`devices/get`。
 - 后续 `task_devkit/` 仍是公开插件边界；业务服务不得把内部模块暴露成插件 API。
@@ -79,15 +79,17 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 ## Web Gateway
 
-`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。
+`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。真实 Uvicorn 进程依赖锁定的 `websockets==17.4` 提供 WebSocket 协议实现。
 
 ## Web 工作台
 
-`web/` 固定 Node 18.20.8 与 pnpm 12.26.0，使用 React 18、TypeScript strict、Vite 6、Ant Design、TanStack Query、Zustand、Konva/react-konva 与 Vitest/React Testing Library。`pnpm run dev` 同时代理 HTTP 与 WebSocket 到 `GATEWAY_ORIGIN`（默认 `http://127.0.0.1:8080`）；生产构建写入 `web/dist/` 并从同源 `/api/v1` 取数。
+`web/` 固定 Node 18.20.8 与 pnpm 12.26.0，使用 React 18、TypeScript strict、Vite 6、Ant Design、TanStack Query、Zustand、Konva/react-konva 与 Vitest/React Testing Library。`pnpm run dev` 与 `vite preview` 都通过 `server.proxy`/`preview.proxy` 同时代理 `/api/v1` 的 HTTP 与 WebSocket 到 `GATEWAY_ORIGIN`（默认 `http://127.0.0.1:8080`）；生产构建写入 `web/dist/` 并从同源 `/api/v1` 取数。
 
 服务端业务缓存由 TanStack Query 持有，HTTP 结果和 WS 事件统一经 `src/state/` 纯函数合并；Zustand 保存连接、选择与右栏详情模式、各 Frame 视口、选点草稿、任务表单速度和提交状态。根节点维护唯一 WebSocket，每次尝试换代使旧事件与旧查询回包失效；`ready` 后并行刷新四类快照，断线时保留旧数据并显示未同步。任务 revision 使用 BigInt 比较，设备连接与位姿独立合并，迟到 HTTP 快照不能覆盖更新实时连接状态，轨迹按设备保留最近 100 点并在离线、失去定位、切系或断线时开启新段。`src/geometry/` 消费 Gateway 规范化 xyzw，完成 Frame 变换、CSS 像素视口、设备/任务/轨迹投影与原始 Frame 选点校验；`src/map/` 用 Konva 分层绘制并由 `requestAnimationFrame` 合并场景更新。`src/tasks/` 用静态 `TASK_UI_REGISTRY` 约束后端类型、前端契约和设备支持操作的交集，提供 Move-To 表单、反馈/结果展示、一次性 UUID 提交、未知回执原请求保留、独立取消与显式恢复结果操作；无专用组件或载荷无法解码时保留通用 JSON 摘要。当前 UI 覆盖多视图、选点预览、草稿失效、任务提交与跟踪、取消/刷新、终态/UNKNOWN、空态、错误、过期、定位冲突和未同步。
 
 前端门禁命令为 `cd web && pnpm install --frozen-lockfile && pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:coverage && pnpm run build && pnpm run e2e`。Vitest 强制行/语句/函数 ≥90%、分支 ≥85%，并输出覆盖率 JSON 与 JUnit。Playwright 默认通过 `PLAYWRIGHT_CHANNEL` 使用系统 Chrome（缺省 `chrome`），未设置 `GATEWAY_URL` 时启动 Vite 开发服务；浏览器测试只注入网络层样本，不在产品代码增加测试开关。
+
+P6-08 的三设备真实站点由 `tests/integration/phase6/` 驱动：测试夹具建立隔离 Router 与真实 Resource Manager、Device Manager、Task Control、Uvicorn Gateway，并以 `vite preview` 托管 `web/dist` 后通过同源代理运行 `web/e2e-real/`。入口为 `uv run --locked pytest -q tests/integration/phase6`（需先完成 Web 依赖安装；夹具会在会话内构建静态产物）。真实浏览器配置独立于 `playwright.config.ts`，测试通过显式文件屏障和虚拟时钟推进，不修改生产代码以暴露测试入口。
 
 ## 独立交付与示例
 

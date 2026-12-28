@@ -21,9 +21,9 @@ pnpm run e2e
 GATEWAY_ORIGIN=http://127.0.0.1:8080 pnpm run dev
 ```
 
-生产构建输出到 `web/dist/`，运行时从同源 `/api/v1` 读取 HTTP 与 WebSocket 数据。页面不直接连接 Zenoh，也不创建 ActionClient。
+生产构建输出到 `web/dist/`，运行时从同源 `/api/v1` 读取 HTTP 与 WebSocket 数据。`vite preview` 使用相同的 `GATEWAY_ORIGIN` 代理 HTTP 与 WebSocket，供真实站点联调托管构建产物。页面不直接连接 Zenoh，也不创建 ActionClient。
 
-`pnpm run e2e` 默认启动 Vite 开发服务并使用系统 Chrome（可通过 `PLAYWRIGHT_CHANNEL` 覆盖）；如已提供 `GATEWAY_URL`，则直接访问该站点。P6-06/P6-07 用例只在浏览器的网络层拦截 `/api/v1` HTTP/WS 并捕获实际请求载荷，不改生产代码。
+`pnpm run e2e` 默认启动 Vite 开发服务并使用系统 Chrome（可通过 `PLAYWRIGHT_CHANNEL` 覆盖）；如已提供 `GATEWAY_URL`，则直接访问该站点。P6-06/P6-07 用例只在浏览器的网络层拦截 `/api/v1` HTTP/WS 并捕获实际请求载荷，不改生产代码。P6-08 的真实进程与真实浏览器用例由仓库根目录的 `uv run --locked pytest -q tests/integration/phase6` 启动，使用独立的 `playwright.real.config.ts`、真实 Gateway 与同源 `vite preview` 站点。
 
 ## 数据归属
 
@@ -36,4 +36,4 @@ GATEWAY_ORIGIN=http://127.0.0.1:8080 pnpm run dev
 - `src/tasks/` 是静态 TaskUIRegistry、契约/设备能力交集、Move-To 表单与任务详情组件；提交只发一次 UUID 请求，未知回执保留原请求，人工确认后按原 ID/参数核实，取消与恢复结果使用独立在途状态。
 - TanStack Query 持有服务和事件合并后的业务缓存；Zustand 保存连接状态、选择和详情模式、视口、轨迹、表单与提交交互。
 
-P6-05–P6-07 已交付工程、数据层、页面骨架、空间变换、分层画布、选点预览、任务提交/跟踪、取消/恢复结果与真实浏览器验证；三设备真实进程联调与故障回归按 P6-08、P6-09 推进。
+P6-05–P6-07 已交付；P6-08 已接入三设备真实进程联调与真实浏览器验证，P6-09 补齐精确故障注入与全量回归报告。

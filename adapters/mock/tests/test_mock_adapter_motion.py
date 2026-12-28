@@ -294,13 +294,54 @@ async def test_mock_navigation_moves_in_original_frame_with_feedback_and_orienta
         assert _close(pose.orientation.z, math.sin(yaw / 2.0))
         assert _close(pose.orientation.w, math.cos(yaw / 2.0))
         assert _close(pose.orientation.z**2 + pose.orientation.w**2, 1.0)
+        assert _close(harness.instance.observed_at, 15.0)
 
         assert harness.host.states
+        observed_times = [
+            state.observed_at.seconds + state.observed_at.nanos / 1_000_000_000
+            for _instance, state in harness.host.states
+        ]
+        assert observed_times == sorted(set(observed_times))
         for _instance, state in harness.host.states:
             assert state.pose.position.local.frame_id == "map1"
             assert state.pose.position.local.z == 0.0
         assert harness.session is not None
         assert harness.session.active_operation_count == 0
+    finally:
+        harness.close()
+
+
+@pytest.mark.asyncio
+async def test_mock_navigation_advances_observation_time_and_resets_on_discovery() -> None:
+    """Movement timestamps advance with the injected clock and restart from new observations."""
+    harness = _make_instance(pose=_local_pose("map1", 0.0, 0.0))
+    try:
+        harness.clock.advance(2.0)
+        first = await harness.instance.navigate(
+            cast(GoalContext[Any, Any], _context(_goal(x=0.0, y=0.0, speed_mps=1.0)))
+        )
+        assert first.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert _close(harness.instance.observed_at, 12.0)
+
+        harness.instance.update_discovery(
+            DiscoveryAnnouncement(
+                group="a",
+                device_id="UAV-001",
+                name="mock-uav",
+                device_type="uav",
+                connected=True,
+                observed_at=50.0,
+                pose=_local_pose("map1", 0.0, 0.0),
+                battery_percent=75.0,
+            )
+        )
+        harness.clock.advance(3.0)
+        second = await harness.instance.navigate(
+            cast(GoalContext[Any, Any], _context(_goal(x=0.0, y=0.0, speed_mps=1.0)))
+        )
+        assert second.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert _close(harness.instance.observed_at, 53.0)
+        assert harness.host.states[-1][1].observed_at.seconds == 53
     finally:
         harness.close()
 

@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Literal, cast
@@ -41,16 +41,20 @@ def start_worker(
     name: str,
     command: Sequence[str],
     control_dir: Path,
+    env_overrides: Mapping[str, str] | None = None,
+    cwd: Path | None = None,
 ) -> ManagedWorker:
     """Start one isolated worker with a dedicated log file."""
     log_path = control_dir / f"{name}.log"
     log_handle = log_path.open("wb")
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
+    if env_overrides is not None:
+        env.update(env_overrides)
     try:
         process = subprocess.Popen(
             list(command),
-            cwd=ROOT,
+            cwd=ROOT if cwd is None else cwd,
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=log_handle,
