@@ -25,7 +25,11 @@ def phase7_site(
     def start(
         *,
         task_control_worker: bool = False,
+        task_control_max_tasks: int = 64,
+        task_control_result_timeout_s: float = 60.0,
         device_faults: bool = False,
+        action_clock: bool = False,
+        action_result_timeout_s: float = 60.0,
         gateway_metrics: bool = False,
         queue_capacity: int = 128,
     ) -> AbstractContextManager[Phase6Site]:
@@ -36,7 +40,11 @@ def phase7_site(
                 profile="three_device_browser",
                 parameters={
                     "task_control_worker": task_control_worker,
+                    "task_control_max_tasks": task_control_max_tasks,
+                    "task_control_result_timeout_s": task_control_result_timeout_s,
                     "device_faults": device_faults,
+                    "action_clock": action_clock,
+                    "action_result_timeout_s": action_result_timeout_s,
                     "gateway_metrics": gateway_metrics,
                     "queue_capacity": queue_capacity,
                 },
@@ -46,7 +54,11 @@ def phase7_site(
             endpoint=isolated_router.endpoint,
             tmp_path=directory,
             task_control_worker=task_control_worker,
+            task_control_max_tasks=task_control_max_tasks,
+            task_control_result_timeout_s=task_control_result_timeout_s,
             device_faults=device_faults,
+            action_clock=action_clock,
+            action_result_timeout_s=action_result_timeout_s,
             gateway_metrics=gateway_metrics,
             queue_capacity=queue_capacity,
         )

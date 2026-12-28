@@ -27,7 +27,7 @@ import mock_adapter.adapter as mock_adapter_module
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform_sdk import GoalContext, Outcome, open_session
+from command_platform_sdk import GoalContext, Node, Outcome, open_session
 from device_devkit import DeviceAdapter
 from device_manager import DeviceManagerRuntime, load_device_manager_config
 from device_manager.execution import ClaimedActionExecutor
@@ -596,6 +596,8 @@ async def _run_device_manager(
     ready_file: Path,
     report_path: Path,
     faults: bool,
+    action_clock: bool,
+    action_result_timeout_s: float,
 ) -> None:
     device_specs = {spec.device_id: spec for spec in _load_device_specs(devices_path)}
     scheduler = _VirtualScheduler()
@@ -796,6 +798,20 @@ async def _run_device_manager(
     MockNavigationOperation.wait_result = gated_wait_result
     cast(Any, ClaimedActionExecutor).__init__ = capture_executor_init
     ClaimedActionExecutor.cancel = cancel_and_wake
+
+    if action_clock:
+        original_create_action_server = cast(Any, Node).create_action_server
+
+        def create_action_server_with_scheduler(
+            self: Node,
+            *args: Any,
+            **kwargs: Any,
+        ) -> Any:
+            kwargs["clock"] = scheduler.now
+            kwargs["result_timeout"] = action_result_timeout_s
+            return original_create_action_server(self, *args, **kwargs)
+
+        cast(Any, Node).create_action_server = create_action_server_with_scheduler
 
     session = await open_session(_client_config(endpoint))
     runtime: DeviceManagerRuntime | None = None
@@ -1100,6 +1116,8 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--devices", type=Path, default=None)
     parser.add_argument("--site-id", default="phase6-site")
     parser.add_argument("--faults", action="store_true")
+    parser.add_argument("--action-clock", action="store_true")
+    parser.add_argument("--action-result-timeout", type=float, default=60.0)
     return parser.parse_args(argv)
 
 
@@ -1135,6 +1153,8 @@ def main(argv: list[str] | None = None) -> int:
             ready_file=ready_file,
             report_path=report_path,
             faults=bool(args.faults),
+            action_clock=bool(args.action_clock),
+            action_result_timeout_s=float(args.action_result_timeout),
         )
     )
     return 0
