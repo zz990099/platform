@@ -255,10 +255,28 @@ function applyDeviceResponse(
           ? true
           : existing.needsStateRequery;
     } else {
-      const merged = mergeLiveState(baseState, responseState);
-      state = merged.state;
-      frameConflict = merged.frameConflict;
-      needsStateRequery = false;
+      const responseObserved = observedAtMs(responseState);
+      const existingObserved = observedAtMs(baseState);
+      const staleConnectionConflict =
+        baseState !== null &&
+        responseState.connected !== baseState.connected &&
+        responseObserved <= existingObserved;
+      if (staleConnectionConflict) {
+        state = baseState;
+        const incomingPose = responseState.pose;
+        frameConflict =
+          incomingPose !== undefined &&
+          poseConflicts(baseState, incomingPose) &&
+          responseObserved === existingObserved
+            ? true
+            : existing.frameConflict;
+        needsStateRequery = true;
+      } else {
+        const merged = mergeLiveState(baseState, responseState);
+        state = merged.state;
+        frameConflict = merged.frameConflict;
+        needsStateRequery = false;
+      }
     }
   }
 

@@ -9,7 +9,7 @@ export interface TrajectoryPoint {
   segment: number;
 }
 
-interface DeviceTrajectory {
+export interface DeviceTrajectory {
   points: TrajectoryPoint[];
   last: {
     observedAtMs: number;

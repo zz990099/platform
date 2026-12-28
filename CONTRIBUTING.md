@@ -85,9 +85,9 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 `web/` 固定 Node 18.20.8 与 pnpm 12.26.0，使用 React 18、TypeScript strict、Vite 6、Ant Design、TanStack Query、Zustand、Konva/react-konva 与 Vitest/React Testing Library。`pnpm run dev` 同时代理 HTTP 与 WebSocket 到 `GATEWAY_ORIGIN`（默认 `http://127.0.0.1:8080`）；生产构建写入 `web/dist/` 并从同源 `/api/v1` 取数。
 
-服务端业务缓存由 TanStack Query 持有，HTTP 结果和 WS 事件统一经 `src/state/` 纯函数合并；Zustand 只保存选择、连接状态、不可用提示与轨迹。根节点维护唯一 WebSocket，每次尝试换代使旧事件与旧查询回包失效；`ready` 后并行刷新四类快照，断线时保留旧数据并显示未同步。任务 revision 使用 BigInt 比较，设备连接与位姿独立合并，轨迹按设备保留最近 100 点。当前 UI 状态覆盖空态、错误、未知、过期、定位冲突和未同步；完整空间交互与任务提交按 P6-06、P6-07 推进。
+服务端业务缓存由 TanStack Query 持有，HTTP 结果和 WS 事件统一经 `src/state/` 纯函数合并；Zustand 只保存选择、连接状态、各 Frame 视口、选点草稿与轨迹。根节点维护唯一 WebSocket，每次尝试换代使旧事件与旧查询回包失效；`ready` 后并行刷新四类快照，断线时保留旧数据并显示未同步。任务 revision 使用 BigInt 比较，设备连接与位姿独立合并，迟到 HTTP 快照不能覆盖更新实时连接状态，轨迹按设备保留最近 100 点并在离线、失去定位、切系或断线时开启新段。`src/geometry/` 消费 Gateway 规范化 xyzw，完成 Frame 变换、CSS 像素视口、设备/任务/轨迹投影与原始 Frame 选点校验；`src/map/` 用 Konva 分层绘制并由 `requestAnimationFrame` 合并场景更新。当前 UI 覆盖多视图、选点预览、草稿失效、空态、错误、未知、过期、定位冲突和未同步；任务提交、反馈、取消和详情交互按 P6-07 推进。
 
-前端门禁命令为 `cd web && pnpm install --frozen-lockfile && pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:coverage && pnpm run build`。Vitest 强制行/语句/函数 ≥90%、分支 ≥85%，并输出覆盖率 JSON 与 JUnit。
+前端门禁命令为 `cd web && pnpm install --frozen-lockfile && pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:coverage && pnpm run build && pnpm run e2e`。Vitest 强制行/语句/函数 ≥90%、分支 ≥85%，并输出覆盖率 JSON 与 JUnit。Playwright 默认通过 `PLAYWRIGHT_CHANNEL` 使用系统 Chrome（缺省 `chrome`），未设置 `GATEWAY_URL` 时启动 Vite 开发服务；浏览器测试只注入网络层样本，不在产品代码增加测试开关。
 
 ## 独立交付与示例
 
