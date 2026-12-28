@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError } from '../api/client';
 import { useWorkbenchStore } from '../state/store';
 import { FakeGatewayApi, FakeSocketFactory } from '../test/fakes';
-import { makeDeviceState } from '../test/fixtures';
+import { makeDeviceState, runningTaskFixture } from '../test/fixtures';
 import { Workbench } from './Workbench';
 
 function renderWorkbench(
@@ -46,6 +46,12 @@ async function emitSocketEvent(
   });
 }
 
+async function flushMicrotasks(turns = 10): Promise<void> {
+  for (let index = 0; index < turns; index += 1) {
+    await Promise.resolve();
+  }
+}
+
 async function readyWorkbench(api: FakeGatewayApi) {
   const rendered = renderWorkbench(api);
   const socket = rendered.sockets.sockets[0];
@@ -62,7 +68,7 @@ async function readyWorkbench(api: FakeGatewayApi) {
 
 async function beginUavPicking(): Promise<void> {
   fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
-  fireEvent.click(screen.getByRole('button', { name: '在原始 Frame 选点' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始导航' }));
   await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map2'));
   expect(useWorkbenchStore.getState().pickingDeviceId).toBe('UAV-001');
 }
@@ -356,6 +362,339 @@ describe('Workbench page states', () => {
       expect(useWorkbenchStore.getState().draftInvalidation).toBe('CONNECTION_UNSYNCED'),
     );
     expect(screen.getByText('连接未同步，选点草稿已失效')).toBeInTheDocument();
+    unmount();
+  });
+
+  it('submits one immutable move_to request on rapid double click and selects the returned task', async () => {
+    const api = new FakeGatewayApi();
+    const { unmount } = await readyWorkbench(api);
+    await beginUavPicking();
+    act(() => {
+      useWorkbenchStore.getState().setDraftPoint(20, 35);
+    });
+    const xInput = screen.getByLabelText('目标 X (m)');
+    fireEvent.change(xInput, { target: { value: '21' } });
+    fireEvent.blur(xInput);
+    expect(useWorkbenchStore.getState().draftTarget?.x).toBe(21);
+    fireEvent.change(xInput, { target: { value: '20' } });
+    fireEvent.blur(xInput);
+    fireEvent.change(screen.getByLabelText('速度 (m/s)'), { target: { value: '1' } });
+    const pendingSubmission = api.deferNext('submitTask');
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    const submittedTask = {
+      ...runningTaskFixture,
+      summary: {
+        ...runningTaskFixture.summary,
+        task_id: taskId,
+        revision: '1',
+      },
+    };
+    api.taskDetails.set(taskId, submittedTask);
+
+    const submit = screen.getByRole('button', { name: '确认发送' });
+    act(() => {
+      submit.click();
+      submit.click();
+    });
+    expect(api.calls.submitTask).toBe(1);
+    expect(api.submittedRequests).toHaveLength(1);
+    const request = api.submittedRequests[0];
+    expect(request).toBeDefined();
+    if (request === undefined) {
+      throw new Error('submitted request missing');
+    }
+    expect(request.request_id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(request).toMatchObject({
+      task_type: 'move_to',
+      params: {
+        device_id: 'UAV-001',
+        target: {
+          local: { frame_id: 'map2', x: 20, y: 35, z: 0 },
+        },
+        speed_mps: 1,
+      },
+    });
+
+    await act(async () => {
+      pendingSubmission.resolve(submittedTask);
+      await flushMicrotasks();
+    });
+    expect(await screen.findByText('任务详情')).toBeInTheDocument();
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      selectedTaskId: taskId,
+      detailKind: 'task',
+      draftTarget: null,
+      submissionInFlight: false,
+      pendingSubmission: null,
+    });
+    expect(screen.getAllByText('RUNNING').length).toBeGreaterThan(0);
+    unmount();
+  });
+
+  it('preserves an unknown submission and only reuses the exact request after manual confirmation', async () => {
+    const api = new FakeGatewayApi();
+    const { unmount } = await readyWorkbench(api);
+    await beginUavPicking();
+    act(() => {
+      useWorkbenchStore.getState().setDraftPoint(20, 35);
+    });
+    const firstSubmit = api.deferNext('submitTask');
+    fireEvent.click(screen.getByRole('button', { name: '确认发送' }));
+    expect(api.calls.submitTask).toBe(1);
+    await act(async () => {
+      firstSubmit.reject(new ApiError(504, 'GATEWAY_TIMEOUT', 'submission timed out'));
+      await flushMicrotasks();
+    });
+
+    expect(await screen.findByText('任务提交结果未知，请人工核实')).toBeInTheDocument();
+    expect(screen.getByText('submission timed out')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '确认发送' })).toBeDisabled();
+    expect(api.calls.submitTask).toBe(1);
+    const originalRequest = api.submittedRequests[0];
+    if (originalRequest === undefined) {
+      throw new Error('original request missing');
+    }
+    expect(useWorkbenchStore.getState().pendingSubmission).toBe(originalRequest);
+
+    const secondSubmit = api.deferNext('submitTask');
+    const taskId = '22222222-2222-4222-8222-222222222222';
+    const submittedTask = {
+      ...runningTaskFixture,
+      summary: {
+        ...runningTaskFixture.summary,
+        task_id: taskId,
+        revision: '1',
+      },
+    };
+    api.taskDetails.set(taskId, submittedTask);
+    fireEvent.click(screen.getByRole('button', { name: '确认同次运行并按原请求核实' }));
+    expect(api.calls.submitTask).toBe(2);
+    expect(api.submittedRequests[1]).toBe(originalRequest);
+
+    await act(async () => {
+      secondSubmit.resolve(submittedTask);
+      await flushMicrotasks();
+    });
+    expect(await screen.findByText('任务详情')).toBeInTheDocument();
+    expect(useWorkbenchStore.getState().pendingSubmission).toBeNull();
+    unmount();
+  });
+
+  it('keeps cancel and explicit result refresh independent and preserves server status', async () => {
+    const api = new FakeGatewayApi();
+    const taskId = '7b2e8a55-3bbd-4f0e-9c7e-2b8f64a1d111';
+    const initialTask = {
+      ...runningTaskFixture,
+      summary: {
+        ...runningTaskFixture.summary,
+        task_id: taskId,
+        status: 'RUNNING' as const,
+        revision: '9',
+      },
+    };
+    api.taskDetails.set(taskId, initialTask);
+    const { unmount } = await readyWorkbench(api);
+    const taskCell = await screen.findByText(taskId);
+    const taskButton = taskCell.closest('button');
+    if (taskButton === null) {
+      throw new Error('running task button missing');
+    }
+    fireEvent.click(taskButton);
+    expect(await screen.findByText('任务详情')).toBeInTheDocument();
+
+    const cancelDeferred = api.deferNext('cancelTask');
+    const refreshDeferred = api.deferNext('refreshTaskResult');
+    const cancelButton = screen.getByRole('button', { name: '取消任务' });
+    act(() => {
+      cancelButton.click();
+      cancelButton.click();
+    });
+    expect(api.calls.cancelTask).toBe(1);
+    await waitFor(() => expect(screen.getByRole('button', { name: /取消任务/ })).toBeDisabled());
+    const refreshButton = screen.getByRole('button', { name: '重新获取结果' });
+    act(() => {
+      refreshButton.click();
+      refreshButton.click();
+    });
+    expect(api.calls.refreshTaskResult).toBe(1);
+
+    await act(async () => {
+      refreshDeferred.resolve({
+        ...initialTask,
+        summary: {
+          ...initialTask.summary,
+          revision: '10',
+          reason: 'RESULT_TIMEOUT',
+        },
+      });
+      await flushMicrotasks();
+    });
+    expect(await screen.findByText('结果等待超时，可显式重新获取结果')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /取消任务/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '重新获取结果' })).toBeEnabled();
+
+    await act(async () => {
+      cancelDeferred.resolve({
+        ...initialTask,
+        summary: {
+          ...initialTask.summary,
+          status: 'CANCELING',
+          revision: '11',
+        },
+      });
+      await flushMicrotasks();
+    });
+    expect((await screen.findAllByText('CANCELING')).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('button', { name: /取消任务/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新获取结果' })).toBeEnabled();
+    expect(api.calls.cancelTask).toBe(1);
+    expect(api.calls.refreshTaskResult).toBe(1);
+    unmount();
+  });
+
+  it('hides navigation when the backend task type registry is empty', async () => {
+    const api = new FakeGatewayApi();
+    api.taskTypes = { types: [] };
+    const { unmount } = await readyWorkbench(api);
+    fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
+    expect(screen.queryByRole('button', { name: '开始导航' })).not.toBeInTheDocument();
+    expect(screen.getByText('任务入口不可用：后端未登记该任务类型')).toBeInTheDocument();
+    unmount();
+  });
+
+  it('keeps the draft after a confirmed submission rejection', async () => {
+    const api = new FakeGatewayApi();
+    const { unmount } = await readyWorkbench(api);
+    await beginUavPicking();
+    act(() => {
+      useWorkbenchStore.getState().setDraftPoint(20, 35);
+    });
+    const submission = api.deferNext('submitTask');
+    fireEvent.click(screen.getByRole('button', { name: '确认发送' }));
+    await act(async () => {
+      submission.reject(new ApiError(422, 'INVALID_TASK_PARAMS', 'speed rejected'));
+      await flushMicrotasks();
+    });
+    expect(await screen.findByText('speed rejected')).toBeInTheDocument();
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      submissionInFlight: false,
+      pendingSubmission: null,
+      submissionError: 'speed rejected',
+      draftTarget: { x: 20, y: 35 },
+    });
+    expect(screen.getByRole('button', { name: '确认发送' })).toBeEnabled();
+    expect(api.calls.submitTask).toBe(1);
+    unmount();
+  });
+
+  it('surfaces cancel/refresh failures without changing status and removes a 404 task', async () => {
+    const api = new FakeGatewayApi();
+    const taskId = '7b2e8a55-3bbd-4f0e-9c7e-2b8f64a1d111';
+    const initialTask = {
+      ...runningTaskFixture,
+      summary: {
+        ...runningTaskFixture.summary,
+        task_id: taskId,
+        status: 'RUNNING' as const,
+        revision: '9',
+      },
+    };
+    api.taskDetails.set(taskId, initialTask);
+    const { unmount } = await readyWorkbench(api);
+    const taskButton = (await screen.findByText(taskId)).closest('button');
+    if (taskButton === null) {
+      throw new Error('running task button missing');
+    }
+    fireEvent.click(taskButton);
+    expect(await screen.findByText('任务详情')).toBeInTheDocument();
+
+    const cancelDeferred = api.deferNext('cancelTask');
+    fireEvent.click(screen.getByRole('button', { name: '取消任务' }));
+    await act(async () => {
+      cancelDeferred.reject(new ApiError(503, 'BUSY', 'cancel unavailable'));
+      await flushMicrotasks();
+    });
+    expect(await screen.findByText('cancel unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '取消任务' })).toBeEnabled();
+    expect(useWorkbenchStore.getState().selectedTaskId).toBe(taskId);
+
+    const refreshDeferred = api.deferNext('refreshTaskResult');
+    fireEvent.click(screen.getByRole('button', { name: '重新获取结果' }));
+    await act(async () => {
+      refreshDeferred.reject(new ApiError(404, 'TASK_NOT_FOUND', 'task gone'));
+      await flushMicrotasks();
+    });
+    await waitFor(() => expect(useWorkbenchStore.getState().unavailableTaskId).toBe(taskId));
+    expect(screen.getByText(`任务 ${taskId} 已不可用或已过期`)).toBeInTheDocument();
+    expect(api.calls.cancelTask).toBe(1);
+    expect(api.calls.refreshTaskResult).toBe(1);
+    unmount();
+  });
+
+  it('keeps independent cancel in-flight markers when two task actions overlap', async () => {
+    const api = new FakeGatewayApi();
+    const firstId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const secondId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const firstTask = {
+      ...runningTaskFixture,
+      summary: {
+        ...runningTaskFixture.summary,
+        task_id: firstId,
+        status: 'RUNNING' as const,
+        revision: '1',
+      },
+    };
+    const secondTask = {
+      ...runningTaskFixture,
+      summary: {
+        ...runningTaskFixture.summary,
+        task_id: secondId,
+        status: 'RUNNING' as const,
+        revision: '1',
+      },
+    };
+    api.tasks = { tasks: [firstTask.summary, secondTask.summary] };
+    api.taskDetails.set(firstId, firstTask);
+    api.taskDetails.set(secondId, secondTask);
+    const { unmount } = await readyWorkbench(api);
+
+    const selectTask = async (taskId: string): Promise<void> => {
+      const cell = await screen.findByText(taskId);
+      const button = cell.closest('button');
+      if (button === null) {
+        throw new Error('task button missing');
+      }
+      fireEvent.click(button);
+      await waitFor(() => expect(useWorkbenchStore.getState().selectedTaskId).toBe(taskId));
+      expect(await screen.findByText('任务详情')).toBeInTheDocument();
+    };
+
+    await selectTask(firstId);
+    const firstCancel = api.deferNext('cancelTask');
+    fireEvent.click(screen.getByRole('button', { name: '取消任务' }));
+    await selectTask(secondId);
+    const secondCancel = api.deferNext('cancelTask');
+    fireEvent.click(screen.getByRole('button', { name: '取消任务' }));
+    await selectTask(firstId);
+    const details = screen.getByRole('region', { name: '任务详情' });
+    await waitFor(() => expect(within(details).getByText(firstId)).toBeInTheDocument());
+    expect(within(details).getByRole('button', { name: '取消任务' })).toBeDisabled();
+    expect(api.calls.cancelTask).toBe(2);
+
+    await act(async () => {
+      firstCancel.resolve({
+        ...firstTask,
+        summary: { ...firstTask.summary, status: 'CANCELING', revision: '2' },
+      });
+      secondCancel.resolve({
+        ...secondTask,
+        summary: { ...secondTask.summary, status: 'CANCELING', revision: '2' },
+      });
+      await flushMicrotasks();
+    });
+    expect(screen.queryByRole('button', { name: '取消任务' })).not.toBeInTheDocument();
     unmount();
   });
 });

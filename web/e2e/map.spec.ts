@@ -1,148 +1,8 @@
-import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { expect, test, type Page } from '@playwright/test';
 
-import { expect, test, type Page, type Route, type WebSocketRoute } from '@playwright/test';
+import { MockGateway } from './support/mockGateway';
 
-import type {
-  DeviceState,
-  DevicesResponse,
-  FramesResponse,
-  TaskInfo,
-  TaskListResponse,
-  TaskTypesResponse,
-} from '../src/api/types';
-
-interface TaskFixtureDocument {
-  list_types_response: TaskTypesResponse;
-  list_response: TaskListResponse;
-  finished_task_response: TaskInfo;
-}
-
-interface DeviceFixtureDocument {
-  list_response: DevicesResponse;
-  detail_responses: Record<string, DevicesResponse['devices'][number]>;
-}
-
-const fixtureRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../tests/fixtures/web');
 const GREEN = [52, 211, 153] as const;
-
-function readFixture<T>(filename: string): T {
-  return JSON.parse(readFileSync(resolve(fixtureRoot, filename), 'utf8')) as T;
-}
-
-function jsonResponse(route: Route, status: number, body: unknown): Promise<void> {
-  return route.fulfill({
-    status,
-    contentType: 'application/json',
-    body: JSON.stringify(body),
-  });
-}
-
-class MockGateway {
-  public readonly frames = readFixture<FramesResponse>('frames.json');
-  public readonly devices = readFixture<DeviceFixtureDocument>('devices.json').list_response;
-  public readonly deviceDetails =
-    readFixture<DeviceFixtureDocument>('devices.json').detail_responses;
-  public readonly taskTypes = readFixture<TaskFixtureDocument>('tasks.json').list_types_response;
-  public readonly taskList = readFixture<TaskFixtureDocument>('tasks.json').list_response;
-  public readonly finishedTask =
-    readFixture<TaskFixtureDocument>('tasks.json').finished_task_response;
-  public readonly taskPostCount = { value: 0 };
-  private activeSocket: WebSocketRoute | null = null;
-  private sendReadyOnConnect = true;
-
-  public async install(page: Page): Promise<void> {
-    await page.route(
-      (url) => url.pathname.startsWith('/api/v1/'),
-      async (route) => this.handleHttp(route),
-    );
-    await page.routeWebSocket(
-      (url) => url.pathname === '/api/v1/events',
-      (socket) => {
-        this.activeSocket = socket;
-        if (this.sendReadyOnConnect) {
-          socket.send(JSON.stringify({ type: 'ready', data: {} }));
-        }
-      },
-    );
-  }
-
-  public emitDeviceState(state: DeviceState): void {
-    if (this.activeSocket === null) {
-      throw new Error('websocket route is not connected');
-    }
-    this.activeSocket.send(JSON.stringify({ type: 'device.state', data: state }));
-  }
-
-  public async disconnect(): Promise<void> {
-    this.sendReadyOnConnect = false;
-    const socket = this.activeSocket;
-    if (socket === null) {
-      throw new Error('websocket route is not connected');
-    }
-    await socket.close({ code: 1011, reason: 'e2e disconnect' });
-  }
-
-  private async handleHttp(route: Route): Promise<void> {
-    const request = route.request();
-    const url = new URL(request.url());
-    const method = request.method();
-
-    if (url.pathname === '/api/v1/tasks' && method === 'POST') {
-      this.taskPostCount.value += 1;
-      await jsonResponse(route, 202, this.finishedTask);
-      return;
-    }
-
-    if (method !== 'GET') {
-      await jsonResponse(route, 405, { code: 'METHOD_NOT_ALLOWED', message: 'unsupported' });
-      return;
-    }
-
-    if (url.pathname === '/api/v1/frames') {
-      await jsonResponse(route, 200, this.frames);
-      return;
-    }
-    if (url.pathname === '/api/v1/devices') {
-      await jsonResponse(route, 200, this.devices);
-      return;
-    }
-    if (url.pathname.startsWith('/api/v1/devices/')) {
-      const deviceId = decodeURIComponent(url.pathname.slice('/api/v1/devices/'.length));
-      const device =
-        this.devices.devices.find((entry) => entry.device_id === deviceId) ??
-        this.deviceDetails[deviceId];
-      if (device === undefined) {
-        await jsonResponse(route, 404, { code: 'DEVICE_NOT_FOUND', message: 'device not found' });
-        return;
-      }
-      await jsonResponse(route, 200, device);
-      return;
-    }
-    if (url.pathname === '/api/v1/task-types') {
-      await jsonResponse(route, 200, this.taskTypes);
-      return;
-    }
-    if (url.pathname === '/api/v1/tasks') {
-      await jsonResponse(route, 200, this.taskList);
-      return;
-    }
-    if (url.pathname.startsWith('/api/v1/tasks/')) {
-      const taskId = decodeURIComponent(url.pathname.slice('/api/v1/tasks/'.length));
-      await jsonResponse(route, 200, {
-        ...this.finishedTask,
-        summary: { ...this.finishedTask.summary, task_id: taskId },
-      });
-      return;
-    }
-
-    await jsonResponse(route, 404, {
-      code: 'NOT_FOUND',
-      message: `unexpected request ${url.pathname}`,
-    });
-  }
-}
 
 function deviceList(page: Page) {
   return page.locator('section[aria-label="设备列表"]');
@@ -371,7 +231,7 @@ test('G07/W03 anchors zoom at cursor, ignores drags for picking, and invalidates
   await deviceList(page)
     .getByRole('button', { name: /模拟无人机/ })
     .click();
-  await page.getByRole('button', { name: '在原始 Frame 选点' }).click();
+  await page.getByRole('button', { name: '开始导航' }).click();
 
   const canvasBox = await canvas(page).boundingBox();
   if (canvasBox === null) {
@@ -401,7 +261,7 @@ test('G07/W03 anchors zoom at cursor, ignores drags for picking, and invalidates
   expect(afterZoom.z).toBe(0);
 
   await page.getByRole('button', { name: '取消选点' }).click();
-  await page.getByRole('button', { name: '在原始 Frame 选点' }).click();
+  await page.getByRole('button', { name: '开始导航' }).click();
   await page.mouse.move(anchor.x, anchor.y);
   await page.mouse.down();
   await page.mouse.move(anchor.x + 80, anchor.y + 40, { steps: 8 });
@@ -427,7 +287,7 @@ test('G07/W03 anchors zoom at cursor, ignores drags for picking, and invalidates
   await switchFrame(page, 'map1');
   await expect(page.getByText('视图已切换，选点草稿已失效')).toBeVisible();
   await switchFrame(page, 'map2');
-  await page.getByRole('button', { name: '在原始 Frame 选点' }).click();
+  await page.getByRole('button', { name: '开始导航' }).click();
   await page.mouse.click(center.x, center.y);
   await expect(page.locator('.canvas-draft-chip')).toBeVisible();
 
@@ -451,13 +311,13 @@ test('G07/W03 anchors zoom at cursor, ignores drags for picking, and invalidates
       orientation: { x: 0, y: 0, z: 0, w: 1 },
     },
   });
-  await expect(page.getByRole('button', { name: '在原始 Frame 选点' })).toBeEnabled();
-  await page.getByRole('button', { name: '在原始 Frame 选点' }).click();
+  await expect(page.getByRole('button', { name: '开始导航' })).toBeEnabled();
+  await page.getByRole('button', { name: '开始导航' }).click();
   await page.mouse.click(center.x, center.y);
   await expect(page.locator('.canvas-draft-chip')).toBeVisible();
 
   await gateway.disconnect();
   await expect(page.getByTestId('connection-status')).toHaveText('未同步（只读）');
   await expect(page.getByText('连接未同步，选点草稿已失效')).toBeVisible();
-  expect(gateway.taskPostCount.value).toBe(0);
+  expect(gateway.submittedRequests).toHaveLength(0);
 });

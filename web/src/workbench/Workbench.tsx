@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { createGatewayApi, type GatewayApi } from '../api/client';
 import { createBrowserWebSocket, type GatewayWebSocketFactory } from '../api/socket';
+import type { SubmitTaskRequest } from '../api/types';
 import { FrameGraph } from '../geometry/frameGraph';
 import { candidateFrames, evaluateTargetBinding, resolveDeviceClick } from '../geometry/scene';
 import { MapCanvas } from '../map/MapCanvas';
-import { canPickDevice } from '../state/deviceMerge';
 import { useWorkbenchStore } from '../state/store';
+import {
+  deviceNavigationDisabledReason,
+  resolveTaskAvailability,
+  type TaskFormProps,
+} from '../tasks/registry';
+import { buildMoveToRequest } from '../tasks/requests';
+import type { TaskDetailsActions } from '../tasks/TaskDetailsPanel';
+import { classifyTaskWriteFailure } from '../tasks/writeOutcome';
 import { DetailsPanel } from './DetailsPanel';
 import { DeviceList } from './DeviceList';
 import { TaskBar } from './TaskBar';
@@ -48,11 +56,29 @@ export function Workbench({
   const focusView = useWorkbenchStore((state) => state.focusView);
   const selectStoreDevice = useWorkbenchStore((state) => state.selectDevice);
   const beginPicking = useWorkbenchStore((state) => state.beginPicking);
+  const detailKind = useWorkbenchStore((state) => state.detailKind);
   const pickingDeviceId = useWorkbenchStore((state) => state.pickingDeviceId);
   const draftTarget = useWorkbenchStore((state) => state.draftTarget);
   const draftInvalidation = useWorkbenchStore((state) => state.draftInvalidation);
+  const moveToSpeedInput = useWorkbenchStore((state) => state.moveToSpeedInput);
+  const submissionInFlight = useWorkbenchStore((state) => state.submissionInFlight);
+  const submissionError = useWorkbenchStore((state) => state.submissionError);
+  const pendingSubmission = useWorkbenchStore((state) => state.pendingSubmission);
   const clearDraft = useWorkbenchStore((state) => state.clearDraft);
   const invalidateDraft = useWorkbenchStore((state) => state.invalidateDraft);
+  const setMoveToSpeedInput = useWorkbenchStore((state) => state.setMoveToSpeedInput);
+  const dismissPendingSubmission = useWorkbenchStore((state) => state.dismissPendingSubmission);
+
+  const cancelGuardsRef = useRef(new Set<string>());
+  const refreshGuardsRef = useRef(new Set<string>());
+  const [cancelInFlightTaskIds, setCancelInFlightTaskIds] = useState<Set<string>>(() => new Set());
+  const [refreshInFlightTaskIds, setRefreshInFlightTaskIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [cancelError, setCancelError] = useState<{ taskId: string; message: string } | null>(null);
+  const [refreshError, setRefreshError] = useState<{ taskId: string; message: string } | null>(
+    null,
+  );
 
   const frameGraphResult = useMemo(() => {
     if (model.frames === undefined) {
@@ -110,8 +136,13 @@ export function Workbench({
       if (
         record === undefined ||
         frameGraph === null ||
-        !canPickDevice(record, model.connectionStatus)
+        resolveTaskAvailability('move_to', model.taskTypes, record).reason !== null ||
+        deviceNavigationDisabledReason(record, frameGraph, model.connectionStatus) !== null
       ) {
+        return;
+      }
+      const interaction = useWorkbenchStore.getState();
+      if (interaction.submissionInFlight || interaction.pendingSubmission !== null) {
         return;
       }
       const frameId = record.state?.pose?.position.local?.frame_id;
@@ -119,8 +150,153 @@ export function Workbench({
         beginPicking(deviceId, frameId);
       }
     },
-    [beginPicking, frameGraph, model.connectionStatus, model.devices],
+    [beginPicking, frameGraph, model.connectionStatus, model.devices, model.taskTypes],
   );
+
+  const runSubmission = useCallback(
+    async (request: SubmitTaskRequest): Promise<void> => {
+      useWorkbenchStore.getState().beginSubmission();
+      try {
+        const info = await model.submitTask(request);
+        const state = useWorkbenchStore.getState();
+        state.selectTask(info.summary.task_id);
+        const deviceId = request.params['device_id'];
+        if (typeof deviceId === 'string' && state.draftTarget?.deviceId === deviceId) {
+          state.clearDraft('ACCEPTED');
+        }
+        state.finishSubmission();
+      } catch (error) {
+        const failure = classifyTaskWriteFailure(error, 'submit');
+        const state = useWorkbenchStore.getState();
+        if (failure.unknown) {
+          state.setPendingSubmission(request, failure.message);
+        } else {
+          state.setSubmissionError(failure.message);
+        }
+      }
+    },
+    [model.submitTask],
+  );
+
+  const handleSubmitMoveTo = useCallback(
+    (values: { deviceId: string; frameId: string; x: number; y: number; speedMps: number }) => {
+      const state = useWorkbenchStore.getState();
+      if (state.submissionInFlight || state.pendingSubmission !== null) {
+        return;
+      }
+      const device = model.devices.find((entry) => entry.device_id === values.deviceId);
+      if (
+        device === undefined ||
+        resolveTaskAvailability('move_to', model.taskTypes, device).reason !== null ||
+        deviceNavigationDisabledReason(device, frameGraph, model.connectionStatus) !== null ||
+        model.selectedDeviceId !== values.deviceId ||
+        effectiveFrame !== values.frameId ||
+        state.draftTarget === null ||
+        state.draftTarget.deviceId !== values.deviceId ||
+        state.draftTarget.frameId !== values.frameId ||
+        !Number.isFinite(values.x) ||
+        !Number.isFinite(values.y) ||
+        !Number.isFinite(values.speedMps) ||
+        values.speedMps <= 0
+      ) {
+        return;
+      }
+      const binding = evaluateTargetBinding({
+        deviceId: values.deviceId,
+        frameId: values.frameId,
+        selectedDeviceId: model.selectedDeviceId,
+        currentFrame: effectiveFrame,
+        connectionStatus: model.connectionStatus,
+        record: device,
+      });
+      if (!binding.valid) {
+        state.invalidateDraft(binding.reason);
+        return;
+      }
+      void runSubmission(buildMoveToRequest(values));
+    },
+    [
+      effectiveFrame,
+      frameGraph,
+      model.connectionStatus,
+      model.devices,
+      model.selectedDeviceId,
+      model.taskTypes,
+      runSubmission,
+    ],
+  );
+
+  const handleVerifyPending = useCallback(() => {
+    const state = useWorkbenchStore.getState();
+    if (state.pendingSubmission === null || state.submissionInFlight) {
+      return;
+    }
+    void runSubmission(state.pendingSubmission);
+  }, [runSubmission]);
+
+  const handleCancelTask = useCallback(
+    (taskId: string) => {
+      if (cancelGuardsRef.current.has(taskId)) {
+        return;
+      }
+      cancelGuardsRef.current.add(taskId);
+      setCancelInFlightTaskIds((current) => new Set(current).add(taskId));
+      setCancelError(null);
+      void (async () => {
+        try {
+          await model.cancelTask(taskId);
+        } catch (error) {
+          const failure = classifyTaskWriteFailure(error, 'cancel');
+          if (failure.code === 'TASK_NOT_FOUND') {
+            useWorkbenchStore.getState().markTaskUnavailable(taskId);
+          }
+          setCancelError({ taskId, message: failure.message });
+        } finally {
+          cancelGuardsRef.current.delete(taskId);
+          setCancelInFlightTaskIds((current) => {
+            const next = new Set(current);
+            next.delete(taskId);
+            return next;
+          });
+        }
+      })();
+    },
+    [model.cancelTask],
+  );
+
+  const handleRefreshTaskResult = useCallback(
+    (taskId: string) => {
+      if (refreshGuardsRef.current.has(taskId)) {
+        return;
+      }
+      refreshGuardsRef.current.add(taskId);
+      setRefreshInFlightTaskIds((current) => new Set(current).add(taskId));
+      setRefreshError(null);
+      void (async () => {
+        try {
+          await model.refreshTaskResult(taskId);
+        } catch (error) {
+          const failure = classifyTaskWriteFailure(error, 'refresh');
+          if (failure.code === 'TASK_NOT_FOUND') {
+            useWorkbenchStore.getState().markTaskUnavailable(taskId);
+          }
+          setRefreshError({ taskId, message: failure.message });
+        } finally {
+          refreshGuardsRef.current.delete(taskId);
+          setRefreshInFlightTaskIds((current) => {
+            const next = new Set(current);
+            next.delete(taskId);
+            return next;
+          });
+        }
+      })();
+    },
+    [model.refreshTaskResult],
+  );
+
+  const handleSetDraftPoint = useCallback((x: number, y: number) => {
+    useWorkbenchStore.getState().setDraftPoint(x, y);
+  }, []);
 
   useEffect(() => {
     const activeDeviceId = draftTarget?.deviceId ?? pickingDeviceId;
@@ -164,6 +340,49 @@ export function Workbench({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [clearDraft, draftTarget, pickingDeviceId]);
 
+  const activeDevice = detailKind === 'device' ? model.selectedDevice : undefined;
+  const activeTask = detailKind === 'task' ? model.selectedTask : undefined;
+  const taskForm: TaskFormProps | null =
+    activeDevice === undefined
+      ? null
+      : {
+          device: activeDevice,
+          availability: resolveTaskAvailability('move_to', model.taskTypes, activeDevice),
+          frameGraph,
+          connectionStatus: model.connectionStatus,
+          draftTarget: draftTarget?.deviceId === activeDevice.device_id ? draftTarget : null,
+          speedInput: moveToSpeedInput,
+          picking: pickingDeviceId === activeDevice.device_id,
+          submissionInFlight,
+          submissionError,
+          pendingSubmission,
+          onStartPicking: () => handleStartPicking(activeDevice.device_id),
+          onSetDraftPoint: handleSetDraftPoint,
+          onSpeedInputChange: setMoveToSpeedInput,
+          onSubmit: handleSubmitMoveTo,
+          onVerifyPending: handleVerifyPending,
+          onDismissPending: dismissPendingSubmission,
+        };
+
+  const relatedDeviceIdValue = model.selectedTask?.params?.['device_id'];
+  const relatedDeviceId =
+    typeof relatedDeviceIdValue === 'string' ? relatedDeviceIdValue : model.selectedDeviceId;
+  const relatedDevice =
+    relatedDeviceId === null
+      ? undefined
+      : model.devices.find((device) => device.device_id === relatedDeviceId);
+  const activeTaskId = activeTask?.summary.task_id ?? null;
+  const taskActions: TaskDetailsActions = {
+    cancelInFlight: activeTaskId !== null && cancelInFlightTaskIds.has(activeTaskId),
+    refreshInFlight: activeTaskId !== null && refreshInFlightTaskIds.has(activeTaskId),
+    cancelError:
+      activeTaskId !== null && cancelError?.taskId === activeTaskId ? cancelError.message : null,
+    refreshError:
+      activeTaskId !== null && refreshError?.taskId === activeTaskId ? refreshError.message : null,
+    onCancelTask: handleCancelTask,
+    onRefreshTaskResult: handleRefreshTaskResult,
+  };
+
   return (
     <div className="workbench-shell">
       <TopBar
@@ -198,14 +417,14 @@ export function Workbench({
           connectionStatus={model.connectionStatus}
           frameGraph={frameGraph}
           currentFrame={effectiveFrame}
-          device={model.selectedDevice}
-          task={model.selectedTask}
+          device={activeDevice}
+          task={activeTask}
+          relatedDevice={relatedDevice}
           unavailableTaskId={model.unavailableTaskId}
           taskDetailError={model.taskDetailError}
-          pickingDeviceId={pickingDeviceId}
-          draftTarget={draftTarget}
           draftInvalidation={draftInvalidation}
-          onStartPicking={handleStartPicking}
+          taskForm={taskForm}
+          taskActions={taskActions}
         />
       </div>
       <TaskBar

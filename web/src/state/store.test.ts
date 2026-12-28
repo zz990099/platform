@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import type { SubmitTaskRequest } from '../api/types';
 import { createViewport } from '../geometry/viewport';
 import { makeDeviceState } from '../test/fixtures';
 import { useWorkbenchStore } from './store';
@@ -31,6 +32,35 @@ describe('workbench interaction store', () => {
 
     store.selectTask('task-2');
     expect(useWorkbenchStore.getState().unavailableTaskId).toBeNull();
+  });
+
+  it('keeps map task selection while switching right-panel detail mode', () => {
+    const store = useWorkbenchStore.getState();
+    store.selectDevice('UAV-001');
+    expect(useWorkbenchStore.getState().detailKind).toBe('device');
+    store.selectTask('task-1');
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      selectedDeviceId: 'UAV-001',
+      selectedTaskId: 'task-1',
+      detailKind: 'task',
+    });
+    store.selectDevice('ROBOT-001');
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      selectedDeviceId: 'ROBOT-001',
+      selectedTaskId: 'task-1',
+      detailKind: 'device',
+    });
+    store.markTaskUnavailable('task-1');
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      selectedTaskId: null,
+      detailKind: 'device',
+    });
+
+    store.selectTask('task-2');
+    store.selectDevice(null);
+    expect(useWorkbenchStore.getState().detailKind).toBe('task');
+    store.markTaskUnavailable('task-2');
+    expect(useWorkbenchStore.getState().detailKind).toBeNull();
   });
 
   it('records trajectory observations and resets all interaction state', () => {
@@ -199,5 +229,59 @@ describe('workbench interaction store', () => {
 
     store.clearDraft('CANCELLED');
     expect(useWorkbenchStore.getState().draftInvalidation).toBe('CANCELLED');
+  });
+
+  it('tracks move_to form input and immutable unknown-submission state', () => {
+    const request: SubmitTaskRequest = {
+      request_id: 'f4a82459-82ec-49ee-80ca-3ccf7fa98e2e',
+      task_type: 'move_to',
+      params: {
+        device_id: 'UAV-001',
+        target: { local: { frame_id: 'map2', x: 20, y: 35, z: 0 } },
+        speed_mps: 1,
+      },
+    };
+    const store = useWorkbenchStore.getState();
+    store.setMoveToSpeedInput('2.5');
+    expect(useWorkbenchStore.getState().moveToSpeedInput).toBe('2.5');
+
+    store.beginSubmission();
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      submissionInFlight: true,
+      submissionError: null,
+    });
+    store.setSubmissionError('task service busy');
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      submissionInFlight: false,
+      submissionError: 'task service busy',
+    });
+
+    store.setPendingSubmission(request, 'submission timeout');
+    expect(useWorkbenchStore.getState().pendingSubmission).toBe(request);
+    expect(useWorkbenchStore.getState().submissionError).toBe('submission timeout');
+    store.finishSubmission();
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      pendingSubmission: null,
+      submissionError: null,
+      submissionInFlight: false,
+    });
+
+    store.setPendingSubmission(request, 'still unknown');
+    store.dismissPendingSubmission();
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      pendingSubmission: null,
+      submissionError: null,
+    });
+
+    store.setMoveToSpeedInput('3');
+    store.beginSubmission();
+    store.resetInteraction();
+    expect(useWorkbenchStore.getState()).toMatchObject({
+      detailKind: null,
+      moveToSpeedInput: '1',
+      submissionInFlight: false,
+      submissionError: null,
+      pendingSubmission: null,
+    });
   });
 });

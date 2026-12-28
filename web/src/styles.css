@@ -286,6 +286,47 @@ button {
   margin: 12px 0;
 }
 
+.task-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid #26344b;
+}
+
+.task-form-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.task-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.task-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: #94a3b8;
+  font-size: 12px;
+}
+
+.submission-pending {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-form .json-block {
+  max-height: 140px;
+  margin: 0;
+}
+
 .details-panel .ant-descriptions {
   margin: 10px 0;
 }

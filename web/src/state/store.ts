@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 import type { ConnectionStatus } from '../api/socket';
-import type { DeviceState } from '../api/types';
+import type { DeviceState, SubmitTaskRequest } from '../api/types';
 import type { DraftInvalidationCode } from '../geometry/scene';
 import { createViewport, type Viewport } from '../geometry/viewport';
 import {
@@ -19,16 +19,23 @@ export interface TargetDraft {
   z: 0;
 }
 
+export type DetailKind = 'device' | 'task' | null;
+
 export interface WorkbenchStore {
   connectionStatus: ConnectionStatus;
   currentFrame: string | null;
   viewports: Record<string, Viewport>;
+  detailKind: DetailKind;
   selectedDeviceId: string | null;
   selectedTaskId: string | null;
   unavailableTaskId: string | null;
   pickingDeviceId: string | null;
   draftTarget: TargetDraft | null;
   draftInvalidation: DraftInvalidationCode | null;
+  moveToSpeedInput: string;
+  submissionInFlight: boolean;
+  submissionError: string | null;
+  pendingSubmission: SubmitTaskRequest | null;
   trajectory: TrajectoryState;
   setConnectionStatus: (status: ConnectionStatus) => void;
   setCurrentFrame: (frameId: string | null) => void;
@@ -41,6 +48,12 @@ export interface WorkbenchStore {
   setDraftPoint: (x: number, y: number) => void;
   clearDraft: (code?: DraftInvalidationCode) => void;
   invalidateDraft: (code: DraftInvalidationCode) => void;
+  setMoveToSpeedInput: (value: string) => void;
+  beginSubmission: () => void;
+  finishSubmission: () => void;
+  setSubmissionError: (message: string | null) => void;
+  setPendingSubmission: (request: SubmitTaskRequest, message: string) => void;
+  dismissPendingSubmission: () => void;
   recordTrajectory: (deviceId: string, state: DeviceState | null) => void;
   resetInteraction: () => void;
 }
@@ -63,12 +76,17 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
   connectionStatus: 'connecting',
   currentFrame: null,
   viewports: {},
+  detailKind: null,
   selectedDeviceId: null,
   selectedTaskId: null,
   unavailableTaskId: null,
   pickingDeviceId: null,
   draftTarget: null,
   draftInvalidation: null,
+  moveToSpeedInput: '1',
+  submissionInFlight: false,
+  submissionError: null,
+  pendingSubmission: null,
   trajectory: createTrajectoryState(),
   setConnectionStatus(status) {
     set((state) => {
@@ -131,22 +149,37 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
       const invalid = activeDevice !== null && activeDevice !== deviceId;
       return {
         selectedDeviceId: deviceId,
+        detailKind: deviceId === null ? (state.selectedTaskId === null ? null : 'task') : 'device',
         ...(invalid ? clearedDraft('DEVICE_CHANGED') : {}),
       };
     });
   },
   selectTask(taskId) {
-    set({ selectedTaskId: taskId, unavailableTaskId: null });
+    set((state) => ({
+      selectedTaskId: taskId,
+      unavailableTaskId: null,
+      detailKind: taskId === null ? (state.selectedDeviceId === null ? null : 'device') : 'task',
+    }));
   },
   markTaskUnavailable(taskId) {
-    set((state) => ({
-      unavailableTaskId: taskId,
-      selectedTaskId: state.selectedTaskId === taskId ? null : state.selectedTaskId,
-    }));
+    set((state) => {
+      const selected = state.selectedTaskId === taskId;
+      return {
+        unavailableTaskId: taskId,
+        selectedTaskId: selected ? null : state.selectedTaskId,
+        detailKind:
+          selected && state.detailKind === 'task'
+            ? state.selectedDeviceId === null
+              ? null
+              : 'device'
+            : state.detailKind,
+      };
+    });
   },
   beginPicking(deviceId, frameId) {
     set({
       currentFrame: frameId,
+      detailKind: 'device',
       selectedDeviceId: deviceId,
       pickingDeviceId: deviceId,
       draftTarget: null,
@@ -179,6 +212,32 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
   invalidateDraft(code) {
     set((state) => (hasActiveDraft(state) ? clearedDraft(code) : {}));
   },
+  setMoveToSpeedInput(value) {
+    set({ moveToSpeedInput: value });
+  },
+  beginSubmission() {
+    set({ submissionInFlight: true, submissionError: null });
+  },
+  finishSubmission() {
+    set({
+      submissionInFlight: false,
+      submissionError: null,
+      pendingSubmission: null,
+    });
+  },
+  setSubmissionError(message) {
+    set({ submissionInFlight: false, submissionError: message });
+  },
+  setPendingSubmission(request, message) {
+    set({
+      submissionInFlight: false,
+      submissionError: message,
+      pendingSubmission: request,
+    });
+  },
+  dismissPendingSubmission() {
+    set({ pendingSubmission: null, submissionError: null });
+  },
   recordTrajectory(deviceId, state) {
     set((current) => ({
       trajectory: appendTrajectoryObservation(current.trajectory, deviceId, state),
@@ -189,12 +248,17 @@ export const useWorkbenchStore = create<WorkbenchStore>((set) => ({
       connectionStatus: 'connecting',
       currentFrame: null,
       viewports: {},
+      detailKind: null,
       selectedDeviceId: null,
       selectedTaskId: null,
       unavailableTaskId: null,
       pickingDeviceId: null,
       draftTarget: null,
       draftInvalidation: null,
+      moveToSpeedInput: '1',
+      submissionInFlight: false,
+      submissionError: null,
+      pendingSubmission: null,
       trajectory: createTrajectoryState(),
     });
   },
