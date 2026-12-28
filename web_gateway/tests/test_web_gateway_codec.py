@@ -27,6 +27,7 @@ from web_gateway.codec import (
     UnsupportedTaskTypeError,
     parse_json_document,
     parse_json_object,
+    task_status_value,
 )
 from web_gateway.models import (
     ErrorDetail,
@@ -905,3 +906,17 @@ def test_task_codecs_match_shared_fixtures_and_isolate_bad_payloads() -> None:
     with pytest.raises(CodecError) as timestamp_exc:
         codec.encode_task_summary(bad_timestamp)
     assert timestamp_exc.value.code == "INVALID_TIMESTAMP"
+
+
+def test_task_status_value_maps_business_names_and_rejects_unknown_values() -> None:
+    """P6-03: list filters resolve canonical browser status names only."""
+    assert task_status_value("PENDING") == task_pb2.TASK_STATUS_PENDING
+    assert task_status_value("RUNNING") == task_pb2.TASK_STATUS_RUNNING
+    assert task_status_value("CANCELING") == task_pb2.TASK_STATUS_CANCELING
+    assert task_status_value("SUCCEEDED") == task_pb2.TASK_STATUS_SUCCEEDED
+    assert task_status_value("FAILED") == task_pb2.TASK_STATUS_FAILED
+    assert task_status_value("CANCELED") == task_pb2.TASK_STATUS_CANCELED
+    assert task_status_value("UNKNOWN") == task_pb2.TASK_STATUS_UNKNOWN
+    with pytest.raises(CodecError) as exc_info:
+        task_status_value(cast(Any, "TASK_STATUS_RUNNING"))
+    assert exc_info.value.code == "INVALID_TASK_STATUS"

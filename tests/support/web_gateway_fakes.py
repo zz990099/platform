@@ -7,12 +7,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from google.protobuf import message
+from google.protobuf import any_pb2, message
 
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import device_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import task_pb2
+from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
 from command_platform_sdk import ServiceSpec
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from web_gateway.values import rfc3339_to_timestamp
@@ -47,6 +47,47 @@ def _resource_requests() -> list[resource_pb2.GetRequest]:
 
 
 def _call_requests() -> list[tuple[message.Message, float]]:
+    return []
+
+
+def _task_type_infos() -> list[task_control_pb2.TaskTypeInfo]:
+    return [
+        task_control_pb2.TaskTypeInfo(
+            task_type="move_to",
+            display_name="前往目标位置",
+            description="控制指定设备前往给定坐标",
+            params_type="command_platform.tasks.v1.MoveToParams",
+            feedback_type="command_platform.devices.v1.NavigateFeedback",
+            result_type="command_platform.devices.v1.NavigateResult",
+        )
+    ]
+
+
+def _task_summaries() -> list[task_pb2.TaskSummary]:
+    return []
+
+
+def _task_info_map() -> dict[str, task_pb2.TaskInfo | BaseException]:
+    return {}
+
+
+def _submit_requests() -> list[task_control_pb2.SubmitTaskRequest]:
+    return []
+
+
+def _get_requests() -> list[task_control_pb2.GetTaskRequest]:
+    return []
+
+
+def _list_task_requests() -> list[task_control_pb2.ListTasksRequest]:
+    return []
+
+
+def _cancel_requests() -> list[task_control_pb2.CancelTaskRequest]:
+    return []
+
+
+def _task_timeouts() -> list[tuple[str, float]]:
     return []
 
 
@@ -373,13 +414,14 @@ def make_device_state(
 def make_task_summary(
     *,
     task_id: str = "008e305f-858a-40ff-97ca-367535e997e0",
+    task_type: str = "move_to",
     status: task_pb2.TaskStatus = task_pb2.TASK_STATUS_RUNNING,
     revision: int = 1,
 ) -> task_pb2.TaskSummary:
     """Build one deterministic TaskSummary for LIVE relay tests."""
     summary = task_pb2.TaskSummary(
         task_id=task_id,
-        task_type="move_to",
+        task_type=task_type,
         status=status,
         revision=revision,
     )
@@ -387,13 +429,200 @@ def make_task_summary(
     return summary
 
 
+def make_task_info(
+    *,
+    task_id: str = "008e305f-858a-40ff-97ca-367535e997e0",
+    task_type: str = "move_to",
+    status: task_pb2.TaskStatus = task_pb2.TASK_STATUS_RUNNING,
+    revision: int = 1,
+    with_params: bool = True,
+) -> task_pb2.TaskInfo:
+    """Build one deterministic TaskInfo with a packed move_to params payload."""
+    info = task_pb2.TaskInfo(
+        summary=make_task_summary(
+            task_id=task_id,
+            task_type=task_type,
+            status=status,
+            revision=revision,
+        )
+    )
+    if with_params:
+        params = any_pb2.Any()
+        params.Pack(
+            move_to_pb2.MoveToParams(
+                device_id="UAV-001",
+                target=geometry_pb2.Position(
+                    local=geometry_pb2.LocalPosition(
+                        frame_id="map2",
+                        x=20.0,
+                        y=35.0,
+                        z=0.0,
+                    )
+                ),
+                speed_mps=1.0,
+            )
+        )
+        info.params.CopyFrom(params)
+    return info
+
+
+@dataclass(slots=True)
+class FakeGatewayPlatform(FakeDevicePlatform):
+    """Device and Task Control fakes sharing one lifespan-scoped platform object."""
+
+    task_type_infos: list[task_control_pb2.TaskTypeInfo] = field(default_factory=_task_type_infos)
+    task_summaries: list[task_pb2.TaskSummary] = field(default_factory=_task_summaries)
+    get_task_infos: dict[str, task_pb2.TaskInfo | BaseException] = field(
+        default_factory=_task_info_map
+    )
+    cancel_task_infos: dict[str, task_pb2.TaskInfo | BaseException] = field(
+        default_factory=_task_info_map
+    )
+    list_types_error: BaseException | None = None
+    submit_error: BaseException | None = None
+    get_task_error: BaseException | None = None
+    list_task_error: BaseException | None = None
+    cancel_task_error: BaseException | None = None
+    submit_response: task_control_pb2.SubmitTaskResponse | None = None
+    list_task_response: task_control_pb2.ListTasksResponse | None = None
+    block_task_operation: str | None = None
+    task_release: asyncio.Event = field(default_factory=asyncio.Event)
+    task_started: asyncio.Event = field(default_factory=asyncio.Event)
+    active_task_calls: int = 0
+    cancelled_task_calls: int = 0
+    submit_requests: list[task_control_pb2.SubmitTaskRequest] = field(
+        default_factory=_submit_requests
+    )
+    get_requests: list[task_control_pb2.GetTaskRequest] = field(default_factory=_get_requests)
+    list_task_requests: list[task_control_pb2.ListTasksRequest] = field(
+        default_factory=_list_task_requests
+    )
+    cancel_requests: list[task_control_pb2.CancelTaskRequest] = field(
+        default_factory=_cancel_requests
+    )
+    task_timeouts: list[tuple[str, float]] = field(default_factory=_task_timeouts)
+
+    async def list_task_types(
+        self,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.ListTaskTypesResponse:
+        self.task_timeouts.append(("list_types", timeout))
+        await self._task_barrier("list_types")
+        if self.list_types_error is not None:
+            raise self.list_types_error
+        return task_control_pb2.ListTaskTypesResponse(types=self.task_type_infos)
+
+    async def submit_task(
+        self,
+        request: task_control_pb2.SubmitTaskRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.SubmitTaskResponse:
+        self.task_timeouts.append(("submit", timeout))
+        self.submit_requests.append(request)
+        await self._task_barrier("submit")
+        if self.submit_error is not None:
+            raise self.submit_error
+        if self.submit_response is not None:
+            return self.submit_response
+        summary = make_task_summary(
+            task_type=request.task_type,
+            status=task_pb2.TASK_STATUS_PENDING,
+        )
+        return task_control_pb2.SubmitTaskResponse(
+            task=task_pb2.TaskInfo(summary=summary, params=request.params)
+        )
+
+    async def get_task(
+        self,
+        request: task_control_pb2.GetTaskRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.GetTaskResponse:
+        self.task_timeouts.append(("get", timeout))
+        self.get_requests.append(request)
+        await self._task_barrier("get")
+        if self.get_task_error is not None:
+            raise self.get_task_error
+        configured = self.get_task_infos.get(request.task_id)
+        if isinstance(configured, BaseException):
+            raise configured
+        if configured is not None:
+            return task_control_pb2.GetTaskResponse(task=configured)
+        status = (
+            task_pb2.TASK_STATUS_CANCELING
+            if request.refresh_result
+            else task_pb2.TASK_STATUS_RUNNING
+        )
+        return task_control_pb2.GetTaskResponse(
+            task=make_task_info(task_id=request.task_id, status=status)
+        )
+
+    async def list_tasks(
+        self,
+        request: task_control_pb2.ListTasksRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.ListTasksResponse:
+        self.task_timeouts.append(("list", timeout))
+        self.list_task_requests.append(request)
+        await self._task_barrier("list")
+        if self.list_task_error is not None:
+            raise self.list_task_error
+        if self.list_task_response is not None:
+            return self.list_task_response
+        return task_control_pb2.ListTasksResponse(tasks=self.task_summaries)
+
+    async def cancel_task(
+        self,
+        request: task_control_pb2.CancelTaskRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.CancelTaskResponse:
+        self.task_timeouts.append(("cancel", timeout))
+        self.cancel_requests.append(request)
+        await self._task_barrier("cancel")
+        if self.cancel_task_error is not None:
+            raise self.cancel_task_error
+        configured = self.cancel_task_infos.get(request.task_id)
+        if isinstance(configured, BaseException):
+            raise configured
+        if configured is not None:
+            return task_control_pb2.CancelTaskResponse(task=configured)
+        return task_control_pb2.CancelTaskResponse(
+            task=make_task_info(
+                task_id=request.task_id,
+                status=task_pb2.TASK_STATUS_CANCELING,
+                revision=2,
+            )
+        )
+
+    async def _task_barrier(self, operation: str) -> None:
+        self.active_task_calls += 1
+        try:
+            if self.block_task_operation != operation:
+                return
+            self.task_started.set()
+            try:
+                await self.task_release.wait()
+            except asyncio.CancelledError:
+                self.cancelled_task_calls += 1
+                self.events.append(f"task.cancelled:{operation}")
+                raise
+        finally:
+            self.active_task_calls -= 1
+
+
 __all__ = [
     "FakeClient",
     "FakeDevicePlatform",
+    "FakeGatewayPlatform",
     "FakeNode",
     "FakeSession",
     "FakeSubscription",
     "make_device_info",
     "make_device_state",
+    "make_task_info",
     "make_task_summary",
 ]

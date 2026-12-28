@@ -11,7 +11,7 @@ import pytest
 import web_gateway.platform_client as platform_client_module
 from command_platform.devices.v1 import device_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import task_pb2
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
 from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
@@ -240,6 +240,54 @@ async def test_platform_client_builds_typed_read_requests_and_drops_unhandled_ev
 
     await platform.close()
     node.subscriptions[1].callback(make_task_summary())
+
+
+async def test_platform_client_builds_task_requests_and_timeouts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P6-03: all five task wrappers delegate exact requests with explicit timeouts."""
+    session = FakeSession()
+    node = FakeNode("unused", session)
+    monkeypatch.setattr(platform_client_module, "Node", _node_factory(node))
+
+    platform = await PlatformClient.start(_config(), session=cast(Any, session))
+    list_types_reply = task_control_pb2.ListTaskTypesResponse()
+    submit_reply = task_control_pb2.SubmitTaskResponse()
+    get_reply = task_control_pb2.GetTaskResponse()
+    list_reply = task_control_pb2.ListTasksResponse()
+    cancel_reply = task_control_pb2.CancelTaskResponse()
+    _client(node, "tasks/list_types").call_result = list_types_reply
+    _client(node, "tasks/submit").call_result = submit_reply
+    _client(node, "tasks/get").call_result = get_reply
+    _client(node, "tasks/list").call_result = list_reply
+    _client(node, "tasks/cancel").call_result = cancel_reply
+
+    submit_request = task_control_pb2.SubmitTaskRequest(
+        request_id="f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+        task_type="move_to",
+    )
+    get_request = task_control_pb2.GetTaskRequest(task_id="task-1", refresh_result=True)
+    list_request = task_control_pb2.ListTasksRequest(limit=3, task_type="move_to")
+    list_request.status = task_pb2.TASK_STATUS_RUNNING
+    cancel_request = task_control_pb2.CancelTaskRequest(task_id="task-1")
+
+    assert await platform.list_task_types(timeout=0.1) == list_types_reply
+    assert await platform.submit_task(submit_request, timeout=0.2) == submit_reply
+    assert await platform.get_task(get_request, timeout=0.3) == get_reply
+    assert await platform.list_tasks(list_request, timeout=0.4) == list_reply
+    assert await platform.cancel_task(cancel_request, timeout=0.5) == cancel_reply
+
+    assert _client(node, "tasks/list_types").call_requests == [
+        (task_control_pb2.ListTaskTypesRequest(), 0.1)
+    ]
+    assert _client(node, "tasks/submit").call_requests == [(submit_request, 0.2)]
+    assert _client(node, "tasks/get").call_requests == [(get_request, 0.3)]
+    assert _client(node, "tasks/list").call_requests == [(list_request, 0.4)]
+    assert _client(node, "tasks/cancel").call_requests == [(cancel_request, 0.5)]
+    assert len(node.clients) == 8
+    assert node.action_client_count == 0
+
+    await platform.close()
 
 
 async def test_platform_client_closes_owned_session_when_node_creation_fails(

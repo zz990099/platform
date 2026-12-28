@@ -138,6 +138,14 @@ class InvalidTaskParamsError(CodecError):
         super().__init__("INVALID_TASK_PARAMS", detail)
 
 
+def task_status_value(name: TaskStatusName) -> task_pb2.TaskStatus:
+    """Resolve one canonical browser task status name to its Protobuf enum value."""
+    for value, candidate in _TASK_STATUS_NAMES.items():
+        if candidate == name:
+            return cast(task_pb2.TaskStatus, value)
+    raise CodecError("INVALID_TASK_STATUS", f"task status {name!r} is not supported")
+
+
 _BUILTIN_MESSAGE_TYPES: tuple[type[message.Message], ...] = (
     cast(type[message.Message], move_to_pb2.MoveToParams),
     cast(type[message.Message], navigation_pb2.NavigateFeedback),
@@ -924,4 +932,5 @@ __all__ = [
     "UnsupportedTaskTypeError",
     "parse_json_document",
     "parse_json_object",
+    "task_status_value",
 ]

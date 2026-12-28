@@ -258,6 +258,53 @@ class PlatformClient:
             timeout=timeout,
         )
 
+    async def list_task_types(
+        self,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.ListTaskTypesResponse:
+        """Read the Task Control registry without caching it in the Gateway."""
+        return await self._clients.tasks_list_types.call(
+            task_control_pb2.ListTaskTypesRequest(),
+            timeout=timeout,
+        )
+
+    async def submit_task(
+        self,
+        request: task_control_pb2.SubmitTaskRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.SubmitTaskResponse:
+        """Submit one already-validated browser intent exactly once."""
+        return await self._clients.tasks_submit.call(request, timeout=timeout)
+
+    async def get_task(
+        self,
+        request: task_control_pb2.GetTaskRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.GetTaskResponse:
+        """Read one task snapshot or explicitly request one result-wait refresh."""
+        return await self._clients.tasks_get.call(request, timeout=timeout)
+
+    async def list_tasks(
+        self,
+        request: task_control_pb2.ListTasksRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.ListTasksResponse:
+        """Read filtered Task Control summaries in server order."""
+        return await self._clients.tasks_list.call(request, timeout=timeout)
+
+    async def cancel_task(
+        self,
+        request: task_control_pb2.CancelTaskRequest,
+        *,
+        timeout: float,
+    ) -> task_control_pb2.CancelTaskResponse:
+        """Request one task cancellation without waiting for device stop."""
+        return await self._clients.tasks_cancel.call(request, timeout=timeout)
+
     async def close(self) -> None:
         """Stop event relay, close the Node-owned entities, then an owned Session."""
         if self._closed:

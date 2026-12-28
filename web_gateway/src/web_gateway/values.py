@@ -18,6 +18,7 @@ from command_platform_utils import (
 )
 from command_platform_utils import validate_frame_id as command_validate_frame_id
 
+UINT32_MAX = 2**32 - 1
 UINT64_MAX = 2**64 - 1
 _MIN_TIMESTAMP_SECONDS = -62_135_596_800
 _MAX_TIMESTAMP_SECONDS = 253_402_300_799
@@ -140,6 +141,7 @@ def normalize_quaternion_message(
 
 
 __all__ = [
+    "UINT32_MAX",
     "UINT64_MAX",
     "canonical_utc_rfc3339",
     "canonical_uuid",
