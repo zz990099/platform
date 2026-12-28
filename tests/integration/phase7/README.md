@@ -29,6 +29,13 @@ uv run --locked pytest -q \
   tests/integration/phase7/test_tracking.py -s
 ```
 
+P7-03 的取消边界、同任务双 Claim 与精确释放入口为：
+
+```bash
+uv run --locked pytest -q \
+  tests/integration/phase7/test_ownership.py -s
+```
+
 常规覆盖率脚本显式排除 `phase7_soak`。正式 A7-10 长测使用独立选择命令，不进入普通 PR 作业：
 
 ```bash
@@ -43,6 +50,7 @@ uv run --locked pytest -q tests/integration/phase7/test_mixed_run.py \
 - 每次启动在临时目录写入脱敏 `run.json`，记录候选提交、工作树状态、Python 实际版本、锁定工具链和测试参数，不保存本机路径、令牌或私钥。
 - `observations.py` 只解析脱敏报告中的本轮入队、资源事件、活动引用、停止请求、待核实 Claim 和关闭状态，并转换为明确断言。
 - P7-02 的测试专用能力包括 Task Control 手动时钟、ActionServer 虚拟结果时钟与 `TAG_CANCEL_REPLY_UNKNOWN=19`；这些开关只在测试 worker 中启用，生产服务不接受测试参数。
+- `site_driver.py` 统一 P7 HTTP、控制文件和时钟助手；A7-05 复用 Phase 4 三进程夹具，新增 `a7_05_dual_claims` 客户端场景。
 
 ## P7-01 无故障对照
 
@@ -57,6 +65,11 @@ P7-01 复用既有真实浏览器脚本，先用无故障路径证明观察与�
 - A7-01：复用 `fault-normal.spec.ts` 覆盖 HTTP 回执截断，再以直接 HTTP 接纳丢失任务核对 `UNKNOWN/SUBMISSION_UNKNOWN`、原请求重放、换参 409、单次根提交和零结果/取消调用。
 - A7-02：通过测试手动时钟检查任务过期前/等于/超过截止，使用公开 SDK `resource_probe.py` 分别查询 `resources/get` 与 `resources/get_claim`，确认任务 404 后原 Claim 仍占用，竞争者零入队，设备完成后才释放并由新任务接管。
 - A7-03：覆盖普通读取零新增等待、并发显式刷新合并、取消回复延迟/拒绝/未知三种状态转换，以及 ActionServer 结果过期后 `UNKNOWN/RESULT_UNAVAILABLE` 且不重建句柄。
+
+## P7-03 取消边界、同任务并发与精确释放
+
+- A7-04：复用同候选 P4/P6 的发送前、Acquire 在途、授权后、入队后和自然完成竞争用例；新增真实三设备组合覆盖会话失联后的 `STOP_UNCONFIRMED` 在 Task Control 记录 404 后继续保留、竞争任务 `DEVICE_BUSY` 零入队、独立确认一次释放和替代会话任务成功。
+- A7-05：三进程真实 Resource Manager/Device Manager/SDK 客户端在同一 task_id 上跨 Action UID 提交 G1/G2，核对引用计数 `2→1→0`、冲突 BUSY、后继 Claim 获准及迟到旧 Release 的幂等隔离；同 UID 与 Release 请求/回复丢失路径复用既有真实测试。
 
 ## 失败定位与结果记录
 

@@ -17,7 +17,7 @@ RUNTIME_WORKER = Path(__file__).with_name("device_actions_runtime_worker.py")
 CLIENT_WORKER = Path(__file__).with_name("device_actions_client_worker.py")
 DEVICE_MANAGER_CONFIG = ROOT / "tests" / "fixtures" / "phase4" / "device-manager.yaml"
 
-type Scenario = Literal["a4_09_a4_10", "a4_03_fault"]
+type Scenario = Literal["a4_09_a4_10", "a4_03_fault", "a7_05_dual_claims"]
 
 
 @dataclass(slots=True)
