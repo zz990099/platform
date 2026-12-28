@@ -1,0 +1,70 @@
+[
+  {
+    "type": "ready",
+    "data": {}
+  },
+  {
+    "type": "device.state",
+    "data": {
+      "device_id": "UAV-001",
+      "connected": true,
+      "observed_at": "2026-12-26T10:00:00Z",
+      "pose": {
+        "position": {
+          "local": {
+            "frame_id": "map2",
+            "x": 10.0,
+            "y": 5.0,
+            "z": 0.0
+          }
+        },
+        "orientation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      }
+    }
+  },
+  {
+    "type": "task.state",
+    "data": {
+      "task_id": "008e305f-858a-40ff-97ca-367535e997e0",
+      "task_type": "move_to",
+      "status": "RUNNING",
+      "revision": "9",
+      "feedback": {
+        "remaining_distance_m": 12.5
+      },
+      "created_at": "2026-12-26T10:00:01Z",
+      "started_at": "2026-12-26T10:00:02Z"
+    }
+  },
+  {
+    "type": "task.state",
+    "data": {
+      "task_id": "008e305f-858a-40ff-97ca-367535e997e0",
+      "task_type": "move_to",
+      "status": "SUCCEEDED",
+      "revision": "10",
+      "feedback": {
+        "remaining_distance_m": 0.0
+      },
+      "created_at": "2026-12-26T10:00:01Z",
+      "started_at": "2026-12-26T10:00:02Z",
+      "finished_at": "2026-12-26T10:00:05Z"
+    }
+  },
+  {
+    "type": "task.state",
+    "data": {
+      "task_id": "d4e8c7b9-2a6f-4e18-8c1a-6d9f0b2e3333",
+      "task_type": "move_to",
+      "status": "UNKNOWN",
+      "revision": "9007199254740993",
+      "reason": "SUBMISSION_UNKNOWN",
+      "created_at": "2026-12-26T10:00:20Z"
+    }
+  }
+]

@@ -1,0 +1,270 @@
+{
+  "submit_request_cases": [
+    {
+      "name": "unknown_top_level_field",
+      "payload": {
+        "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+        "task_type": "move_to",
+        "type_url": "type.googleapis.com/command_platform.tasks.v1.MoveToParams",
+        "params": {
+          "device_id": "UAV-001",
+          "target": {
+            "local": {
+              "frame_id": "map2",
+              "x": 20.0,
+              "y": 35.0,
+              "z": 0.0
+            }
+          },
+          "speed_mps": 1.0
+        }
+      }
+    },
+    {
+      "name": "task_header_forbidden",
+      "payload": {
+        "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+        "task_type": "move_to",
+        "task_header": {
+          "task_id": "008e305f-858a-40ff-97ca-367535e997e0"
+        },
+        "params": {
+          "device_id": "UAV-001",
+          "target": {
+            "local": {
+              "frame_id": "map2",
+              "x": 20.0,
+              "y": 35.0,
+              "z": 0.0
+            }
+          },
+          "speed_mps": 1.0
+        }
+      }
+    },
+    {
+      "name": "action_uid_forbidden",
+      "payload": {
+        "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+        "task_type": "move_to",
+        "action_uid": "navigation/navigate",
+        "params": {
+          "device_id": "UAV-001",
+          "target": {
+            "local": {
+              "frame_id": "map2",
+              "x": 20.0,
+              "y": 35.0,
+              "z": 0.0
+            }
+          },
+          "speed_mps": 1.0
+        }
+      }
+    },
+    {
+      "name": "goal_id_forbidden",
+      "payload": {
+        "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+        "task_type": "move_to",
+        "goal_id": "8b4d0d7d-a060-4bbb-8b50-4f1a62964d3c",
+        "params": {
+          "device_id": "UAV-001",
+          "target": {
+            "local": {
+              "frame_id": "map2",
+              "x": 20.0,
+              "y": 35.0,
+              "z": 0.0
+            }
+          },
+          "speed_mps": 1.0
+        }
+      }
+    },
+    {
+      "name": "invalid_request_id",
+      "payload": {
+        "request_id": "f4a82459",
+        "task_type": "move_to",
+        "params": {
+          "device_id": "UAV-001",
+          "target": {
+            "local": {
+              "frame_id": "map2",
+              "x": 20.0,
+              "y": 35.0,
+              "z": 0.0
+            }
+          },
+          "speed_mps": 1.0
+        }
+      }
+    },
+    {
+      "name": "blank_task_type",
+      "payload": {
+        "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+        "task_type": " ",
+        "params": {
+          "device_id": "UAV-001",
+          "target": {
+            "local": {
+              "frame_id": "map2",
+              "x": 20.0,
+              "y": 35.0,
+              "z": 0.0
+            }
+          },
+          "speed_mps": 1.0
+        }
+      }
+    },
+    {
+      "name": "params_not_object",
+      "payload": {
+        "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+        "task_type": "move_to",
+        "params": []
+      }
+    }
+  ],
+  "message_cases": [
+    {
+      "name": "both_position_branches",
+      "task_type": "move_to",
+      "params": {
+        "device_id": "UAV-001",
+        "target": {
+          "local": {
+            "frame_id": "map2",
+            "x": 20.0,
+            "y": 35.0,
+            "z": 0.0
+          },
+          "geo": {
+            "latitude": 31.0,
+            "longitude": 121.0,
+            "altitude": 0.0
+          }
+        },
+        "speed_mps": 1.0
+      }
+    },
+    {
+      "name": "missing_position_branch",
+      "task_type": "move_to",
+      "params": {
+        "device_id": "UAV-001",
+        "target": {},
+        "speed_mps": 1.0
+      }
+    },
+    {
+      "name": "wrong_numeric_type",
+      "task_type": "move_to",
+      "params": {
+        "device_id": "UAV-001",
+        "target": {
+          "local": {
+            "frame_id": "map2",
+            "x": 20.0,
+            "y": 35.0,
+            "z": 0.0
+          }
+        },
+        "speed_mps": "1.0"
+      }
+    },
+    {
+      "name": "unknown_nested_field",
+      "task_type": "move_to",
+      "params": {
+        "device_id": "UAV-001",
+        "target": {
+          "local": {
+            "frame_id": "map2",
+            "x": 20.0,
+            "y": 35.0,
+            "z": 0.0
+          }
+        },
+        "speed_mps": 1.0,
+        "extra": true
+      }
+    },
+    {
+      "name": "null_position_branch",
+      "task_type": "move_to",
+      "params": {
+        "device_id": "UAV-001",
+        "target": {
+          "local": null
+        },
+        "speed_mps": 1.0
+      }
+    },
+    {
+      "name": "forged_payload_type_url",
+      "task_type": "move_to",
+      "params": {
+        "@type": "type.googleapis.com/command_platform.tasks.v1.MoveToParams",
+        "device_id": "UAV-001",
+        "target": {
+          "local": {
+            "frame_id": "map2",
+            "x": 20.0,
+            "y": 35.0,
+            "z": 0.0
+          }
+        },
+        "speed_mps": 1.0
+      }
+    },
+    {
+      "name": "forged_header_in_params",
+      "task_type": "move_to",
+      "params": {
+        "device_id": "UAV-001",
+        "header": {
+          "task_id": "008e305f-858a-40ff-97ca-367535e997e0"
+        },
+        "target": {
+          "local": {
+            "frame_id": "map2",
+            "x": 20.0,
+            "y": 35.0,
+            "z": 0.0
+          }
+        },
+        "speed_mps": 1.0
+      }
+    }
+  ],
+  "json_document_cases": [
+    {
+      "name": "non_finite_number",
+      "text": "{\"request_id\":\"f4a82459-82ec-49ee-80ca-3ccf7fa98e2e\",\"task_type\":\"move_to\",\"params\":{\"device_id\":\"UAV-001\",\"target\":{\"local\":{\"frame_id\":\"map2\",\"x\":20.0,\"y\":35.0,\"z\":0.0}},\"speed_mps\":NaN}}"
+    },
+    {
+      "name": "duplicate_key",
+      "text": "{\"request_id\":\"f4a82459-82ec-49ee-80ca-3ccf7fa98e2e\",\"task_type\":\"move_to\",\"task_type\":\"move_to\",\"params\":{}}"
+    },
+    {
+      "name": "top_level_array",
+      "text": "[]"
+    }
+  ],
+  "task_type_cases": [
+    {
+      "name": "registered_missing_params_type",
+      "task_type": "empty_params",
+      "params_type": ""
+    },
+    {
+      "name": "registered_uninstalled_params_type",
+      "task_type": "future_task",
+      "params_type": "command_platform.tasks.v1.FutureParams"
+    }
+  ]
+}

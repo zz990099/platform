@@ -26,6 +26,7 @@ uv sync --all-packages --locked
 - `device_manager/`：Device Manager Core，可依赖 SDK、公共 contracts 与 DevKit，不依赖具体 Mock 实现。
 - `resource_manager/`：Resource Manager 内存仲裁与独立服务包，依赖 SDK、公共 contracts 与静态 PyYAML 配置解析，不依赖 utils、DevKit、Device Manager Core 或具体 Mock。
 - `adapters/mock/`：Mock 插件包，依赖 SDK、公共 contracts 与 DevKit，不导入 Device Manager Core。
+- `web_gateway/`：Web Gateway 应用包，依赖公开 SDK、contracts、utils 与 FastAPI/Pydantic/Uvicorn/PyYAML；禁止导入服务内部实现、Task 插件执行层和 `ActionClient`。
 - 后续 `task_devkit/` 仍是公开插件边界；业务服务不得把内部模块暴露成插件 API。
 
 依赖方向由 `scripts/check_import_boundaries.py` 检查，并配有负例测试。
@@ -47,6 +48,7 @@ uv run --locked python scripts/check_contract_install.py \
   --dist-dir .artifacts/phase1/dist
 uv run --locked python scripts/check_phase2_delivery.py \
   --dist-dir .artifacts/phase1/dist
+uv run --locked pytest -q web_gateway/tests
 bash scripts/run_coverage_checks.sh origin/main
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet

@@ -257,3 +257,77 @@ def test_resource_manager_importing_contracts_and_sdk_is_allowed(tmp_path: Path)
         text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_web_gateway_importing_service_core_is_rejected(tmp_path: Path) -> None:
+    """Gateway depends only on public contracts, SDK, utils, and generic Web libraries."""
+    source_file = tmp_path / "web_gateway" / "src" / "web_gateway" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import task_control\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'task_control'" in result.stderr
+
+
+def test_web_gateway_importing_public_packages_is_allowed(tmp_path: Path) -> None:
+    """Gateway may use the public SDK, contracts, and static utilities."""
+    source_file = tmp_path / "web_gateway" / "src" / "web_gateway" / "good.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.resources.v1 import resource_pb2\n"
+        "from command_platform_utils import FrameGraph\n"
+        "from command_platform_sdk import Node, ServiceClient\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_web_gateway_action_client_import_is_rejected(tmp_path: Path) -> None:
+    """Gateway must never acquire an ActionClient or bypass Task Control."""
+    source_file = tmp_path / "web_gateway" / "src" / "web_gateway" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform_sdk import ActionClient\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import symbol 'command_platform_sdk.ActionClient'" in result.stderr
+
+
+def test_web_gateway_action_client_attribute_is_rejected(tmp_path: Path) -> None:
+    """Gateway cannot access ActionClient through a module alias either."""
+    source_file = tmp_path / "web_gateway" / "src" / "web_gateway" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "import command_platform_sdk as sdk\nclient_type = sdk.ActionClient\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import symbol 'command_platform_sdk.ActionClient'" in result.stderr

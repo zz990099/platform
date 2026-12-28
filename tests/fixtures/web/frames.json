@@ -1,0 +1,20 @@
+{
+  "default_frame": "map1",
+  "transforms": [
+    {
+      "parent": "map1",
+      "child": "map2",
+      "translation": {
+        "x": 100.0,
+        "y": 20.0,
+        "z": 5.0
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.7071067811865475,
+        "w": 0.7071067811865476
+      }
+    }
+  ]
+}
