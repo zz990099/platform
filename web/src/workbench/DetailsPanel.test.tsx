@@ -5,10 +5,26 @@ import type { DeviceBase, Pose } from '../api/types';
 import { FrameGraph } from '../geometry/frameGraph';
 import type { DeviceRecord } from '../state/deviceMerge';
 import type { TaskRecord } from '../state/taskMerge';
-import { finishedTaskFixture, framesFixture, makeDeviceState } from '../test/fixtures';
+import {
+  finishedTaskFixture,
+  framesFixture,
+  makeDeviceState,
+  taskTypesFixture,
+} from '../test/fixtures';
+import type { TaskDetailsActions } from '../tasks/TaskDetailsPanel';
+import { resolveTaskAvailability, type TaskFormProps } from '../tasks/registry';
 import { DetailsPanel, type DetailsPanelProps } from './DetailsPanel';
 
 const frameGraph = FrameGraph.fromGateway(framesFixture);
+
+const defaultTaskActions: TaskDetailsActions = {
+  cancelInFlight: false,
+  refreshInFlight: false,
+  cancelError: null,
+  refreshError: null,
+  onCancelTask: vi.fn(),
+  onRefreshTaskResult: vi.fn(),
+};
 
 function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
@@ -56,12 +72,38 @@ function panelProps(overrides: Partial<DetailsPanelProps> = {}): DetailsPanelPro
     currentFrame: 'map1',
     device: undefined,
     task: undefined,
+    relatedDevice: undefined,
     unavailableTaskId: null,
     taskDetailError: null,
-    pickingDeviceId: null,
-    draftTarget: null,
     draftInvalidation: null,
+    taskForm: null,
+    taskActions: {
+      ...defaultTaskActions,
+      onCancelTask: vi.fn(),
+      onRefreshTaskResult: vi.fn(),
+    },
+    ...overrides,
+  };
+}
+
+function makeTaskForm(device: DeviceRecord, overrides: Partial<TaskFormProps> = {}): TaskFormProps {
+  return {
+    device,
+    availability: resolveTaskAvailability('move_to', taskTypesFixture, device),
+    frameGraph,
+    connectionStatus: 'synced',
+    draftTarget: null,
+    speedInput: '1',
+    picking: false,
+    submissionInFlight: false,
+    submissionError: null,
+    pendingSubmission: null,
     onStartPicking: vi.fn(),
+    onSetDraftPoint: vi.fn(),
+    onSpeedInputChange: vi.fn(),
+    onSubmit: vi.fn(),
+    onVerifyPending: vi.fn(),
+    onDismissPending: vi.fn(),
     ...overrides,
   };
 }
@@ -193,11 +235,12 @@ describe('DetailsPanel', () => {
 
   it('shows raw and displayed coordinates, units, and picking controls', () => {
     const onStartPicking = vi.fn();
+    const device = deviceRecord();
     const { rerender } = render(
       <DetailsPanel
         {...panelProps({
-          device: deviceRecord(),
-          onStartPicking,
+          device,
+          taskForm: makeTaskForm(device, { onStartPicking }),
         })}
       />,
     );
@@ -206,23 +249,25 @@ describe('DetailsPanel', () => {
     expect(screen.getByText('90.0°')).toBeInTheDocument();
     expect(screen.getByText('位置 m，朝向 deg，高度 z m')).toBeInTheDocument();
 
-    const pickButton = screen.getByRole('button', { name: '在原始 Frame 选点' });
+    const pickButton = screen.getByRole('button', { name: '开始导航' });
     expect(pickButton).toBeEnabled();
     fireEvent.click(pickButton);
-    expect(onStartPicking).toHaveBeenCalledWith('UAV-001');
+    expect(onStartPicking).toHaveBeenCalledTimes(1);
 
     rerender(
       <DetailsPanel
         {...panelProps({
-          device: deviceRecord(),
-          pickingDeviceId: 'UAV-001',
-          draftTarget: {
-            deviceId: 'UAV-001',
-            frameId: 'map2',
-            x: 20,
-            y: 35,
-            z: 0,
-          },
+          device,
+          taskForm: makeTaskForm(device, {
+            picking: true,
+            draftTarget: {
+              deviceId: 'UAV-001',
+              frameId: 'map2',
+              x: 20,
+              y: 35,
+              z: 0,
+            },
+          }),
           draftInvalidation: 'CANCELLED',
         })}
       />,
@@ -238,31 +283,36 @@ describe('DetailsPanel', () => {
       <DetailsPanel
         {...panelProps({
           connectionStatus: 'unsynced',
-          device: deviceRecord(),
+          device,
+          taskForm: makeTaskForm(device, { connectionStatus: 'unsynced' }),
         })}
       />,
     );
-    expect(screen.getByRole('button', { name: '在原始 Frame 选点' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '开始导航' })).toBeDisabled();
     expect(screen.getByText('连接未同步，不能开始选点')).toBeInTheDocument();
 
+    const requeryDevice = deviceRecord({ needsStateRequery: true });
     rerender(
       <DetailsPanel
         {...panelProps({
-          device: deviceRecord({ needsStateRequery: true }),
+          device: requeryDevice,
+          taskForm: makeTaskForm(requeryDevice),
         })}
       />,
     );
-    expect(screen.getByRole('button', { name: '在原始 Frame 选点' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '开始导航' })).toBeDisabled();
     expect(screen.getByText('设备状态待确认，不能开始选点')).toBeInTheDocument();
 
+    const staleCatalogDevice = deviceRecord({ needsCatalogRefresh: true });
     rerender(
       <DetailsPanel
         {...panelProps({
-          device: deviceRecord({ needsCatalogRefresh: true }),
+          device: staleCatalogDevice,
+          taskForm: makeTaskForm(staleCatalogDevice),
         })}
       />,
     );
-    expect(screen.getByRole('button', { name: '在原始 Frame 选点' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '开始导航' })).toBeDisabled();
     expect(screen.getByText('设备目录待确认，不能开始选点')).toBeInTheDocument();
   });
 });

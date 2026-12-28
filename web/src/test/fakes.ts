@@ -3,6 +3,7 @@ import type { GatewayWebSocket, GatewayWebSocketFactory } from '../api/socket';
 import type {
   DevicesResponse,
   FramesResponse,
+  SubmitTaskRequest,
   TaskFilters,
   TaskInfo,
   TaskListResponse,
@@ -50,6 +51,9 @@ export class FakeGatewayApi implements GatewayApi {
   public tasks: TaskListResponse = taskListFixture;
   public taskDetails = new Map<string, TaskInfo>();
   public deviceDetails = new Map<string, DevicesResponse['devices'][number]>();
+  public submittedRequests: SubmitTaskRequest[] = [];
+  public cancelledTaskIds: string[] = [];
+  public refreshedTaskIds: string[] = [];
   public calls: Record<ApiMethod, number> = {
     getFrames: 0,
     listDevices: 0,
@@ -148,32 +152,37 @@ export class FakeGatewayApi implements GatewayApi {
     });
   }
 
-  public submitTask(
-    request: Parameters<GatewayApi['submitTask']>[0],
-    signal?: AbortSignal,
-  ): Promise<TaskInfo> {
-    void request;
+  public submitTask(request: SubmitTaskRequest, signal?: AbortSignal): Promise<TaskInfo> {
     this.calls.submitTask += 1;
     this.recordSignal('submitTask', signal);
-    return Promise.resolve(finishedTaskFixture);
+    this.submittedRequests.push(request);
+    return this.consumeDeferred<TaskInfo>('submitTask') ?? Promise.resolve(finishedTaskFixture);
   }
 
   public cancelTask(taskId: string, signal?: AbortSignal): Promise<TaskInfo> {
     this.calls.cancelTask += 1;
     this.recordSignal('cancelTask', signal);
-    return Promise.resolve({
-      ...finishedTaskFixture,
-      summary: { ...finishedTaskFixture.summary, task_id: taskId },
-    });
+    this.cancelledTaskIds.push(taskId);
+    return (
+      this.consumeDeferred<TaskInfo>('cancelTask') ??
+      Promise.resolve({
+        ...finishedTaskFixture,
+        summary: { ...finishedTaskFixture.summary, task_id: taskId },
+      })
+    );
   }
 
   public refreshTaskResult(taskId: string, signal?: AbortSignal): Promise<TaskInfo> {
     this.calls.refreshTaskResult += 1;
     this.recordSignal('refreshTaskResult', signal);
-    return Promise.resolve({
-      ...finishedTaskFixture,
-      summary: { ...finishedTaskFixture.summary, task_id: taskId },
-    });
+    this.refreshedTaskIds.push(taskId);
+    return (
+      this.consumeDeferred<TaskInfo>('refreshTaskResult') ??
+      Promise.resolve({
+        ...finishedTaskFixture,
+        summary: { ...finishedTaskFixture.summary, task_id: taskId },
+      })
+    );
   }
 }
 

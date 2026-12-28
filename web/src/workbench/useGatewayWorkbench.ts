@@ -8,7 +8,14 @@ import {
   type ConnectionStatus,
   type GatewayWebSocketFactory,
 } from '../api/socket';
-import type { ErrorDetail, FramesResponse, TaskSummary, TaskTypesResponse } from '../api/types';
+import type {
+  ErrorDetail,
+  FramesResponse,
+  SubmitTaskRequest,
+  TaskInfo,
+  TaskSummary,
+  TaskTypesResponse,
+} from '../api/types';
 import {
   applyDeviceDetailResponse,
   applyDeviceListResponse,
@@ -79,6 +86,9 @@ export interface GatewayWorkbenchModel {
   refresh: () => void;
   selectDevice: (deviceId: string | null) => void;
   selectTask: (taskId: string | null) => void;
+  submitTask: (request: SubmitTaskRequest) => Promise<TaskInfo>;
+  cancelTask: (taskId: string) => Promise<TaskInfo>;
+  refreshTaskResult: (taskId: string) => Promise<TaskInfo>;
 }
 
 interface RefreshActions {
@@ -151,7 +161,15 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
   const taskDetailsInFlightRef = useRef(new Set<string>());
   const requestedDetailRevisionRef = useRef(new Map<string, string>());
   const manualControllersRef = useRef(new Set<AbortController>());
+  const mountedRef = useRef(true);
   const [taskDetailError, setTaskDetailError] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const ensureGeneration = useCallback(
     (generation: number) => {
@@ -321,6 +339,49 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
       }
     },
     [api, markTaskUnavailable, queryClient],
+  );
+
+  const applyTaskInfo = useCallback(
+    (info: TaskInfo) => {
+      if (!mountedRef.current) {
+        return;
+      }
+      const current =
+        queryClient.getQueryData<TaskCache>(gatewayQueryKeys.tasks) ??
+        createTaskCache(generationRef.current);
+      queryClient.setQueryData(
+        gatewayQueryKeys.tasks,
+        applyTaskDetail(current, info, taskRequestToken(current)),
+      );
+    },
+    [queryClient],
+  );
+
+  const submitTask = useCallback(
+    async (request: SubmitTaskRequest): Promise<TaskInfo> => {
+      const info = await api.submitTask(request);
+      applyTaskInfo(info);
+      return info;
+    },
+    [api, applyTaskInfo],
+  );
+
+  const cancelTask = useCallback(
+    async (taskId: string): Promise<TaskInfo> => {
+      const info = await api.cancelTask(taskId);
+      applyTaskInfo(info);
+      return info;
+    },
+    [api, applyTaskInfo],
+  );
+
+  const refreshTaskResult = useCallback(
+    async (taskId: string): Promise<TaskInfo> => {
+      const info = await api.refreshTaskResult(taskId);
+      applyTaskInfo(info);
+      return info;
+    },
+    [api, applyTaskInfo],
   );
 
   const refreshFrames = useCallback(async (): Promise<void> => {
@@ -561,5 +622,8 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
     refresh: refreshReadOnly,
     selectDevice,
     selectTask,
+    submitTask,
+    cancelTask,
+    refreshTaskResult,
   };
 }
