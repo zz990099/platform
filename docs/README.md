@@ -1,6 +1,6 @@
 # 指控调度平台文档
 
-**v1.2 · 2026-12-28 · Phase 1–8 设计已冻结 · Phase 1–5 已交付 · Phase 6 实施中 · Phase 7–8 待实施**
+**v1.2 · 2026-12-29 · Phase 1–8 设计已冻结 · Phase 1–6 已交付 · Phase 7 实施中 · Phase 8 待实施**
 
 首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。后续按 [Phase 1 计划](development/1.phase1-implementation.md) 分 PR 实施。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
 
@@ -18,7 +18,7 @@
 | Phase 4 设备执行 | [设备联合设计](design/1.3.device-manager.md) | [实施](development/4.phase4-implementation.md) | [P4-01–P4-04 实施记录](records/phase4/4.phase4-record.md) |
 | Phase 5 任务控制 | [设计](design/1.5.task-control.md) | [实施](development/5.phase5-implementation.md) | [P5-01–P5-06 实施记录](records/phase5/5.phase5-record.md) |
 | Phase 6 空间与 Web | [空间](design/1.6.spatial-model.md) · [Web](design/1.7.web-platform.md) | [实施](development/6.phase6-implementation.md) | [P6-01–P6-09 实施记录](records/phase6/6.phase6-record.md) |
-| Phase 7 运行期可靠性 | [设计](design/1.8.runtime-reliability.md) | [实施](development/7.phase7-implementation.md) | 未启动 |
+| Phase 7 运行期可靠性 | [设计](design/1.8.runtime-reliability.md) | [实施](development/7.phase7-implementation.md) | [P7-01–P7-06 实施记录](records/phase7/7.phase7-record.md) |
 | Phase 8 模拟集成与交付 | [设计和冻结记录](design/1.9.mock-delivery.md) | [实施](development/8.phase8-implementation.md) | 未启动 |
 
 ## 2. 后续过程文档怎么放
