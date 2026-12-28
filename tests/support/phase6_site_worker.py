@@ -12,6 +12,7 @@ import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
@@ -160,6 +161,51 @@ class _SiteDeviceSpec:
         )
 
 
+def _pose_from_fields(
+    *,
+    frame_id: str,
+    x: float,
+    y: float,
+    z: float,
+    yaw_deg: float,
+) -> geometry_pb2.Pose:
+    yaw = math.radians(yaw_deg) / 2.0
+    return geometry_pb2.Pose(
+        position=geometry_pb2.Position(
+            local=geometry_pb2.LocalPosition(
+                frame_id=frame_id,
+                x=x,
+                y=y,
+                z=z,
+            )
+        ),
+        orientation=geometry_pb2.Quaternion(
+            x=0.0,
+            y=0.0,
+            z=math.sin(yaw),
+            w=math.cos(yaw),
+        ),
+    )
+
+
+def _announcement_with_pose(
+    base: DiscoveryAnnouncement,
+    *,
+    pose: geometry_pb2.Pose,
+    observed_at: float,
+) -> DiscoveryAnnouncement:
+    return DiscoveryAnnouncement(
+        group=base.group,
+        device_id=base.device_id,
+        name=base.name,
+        device_type=base.device_type,
+        connected=True,
+        observed_at=observed_at,
+        pose=pose,
+        battery_percent=base.battery_percent,
+    )
+
+
 def _load_device_specs(path: Path) -> tuple[_SiteDeviceSpec, ...]:
     raw: object = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(raw, dict):
@@ -177,21 +223,12 @@ def _load_device_specs(path: Path) -> tuple[_SiteDeviceSpec, ...]:
             raise ValueError(f"device fixture entry {index} pose must be an object")
         pose = cast(dict[str, object], pose_raw)
         yaw_deg = float(cast(int | float, pose.get("yaw_deg", 0.0)))
-        yaw = math.radians(yaw_deg) / 2.0
-        local = geometry_pb2.LocalPosition(
+        pose_message = _pose_from_fields(
             frame_id=str(pose["frame_id"]),
             x=float(cast(int | float, pose["x"])),
             y=float(cast(int | float, pose["y"])),
             z=float(cast(int | float, pose["z"])),
-        )
-        pose_message = geometry_pb2.Pose(
-            position=geometry_pb2.Position(local=local),
-            orientation=geometry_pb2.Quaternion(
-                x=0.0,
-                y=0.0,
-                z=math.sin(yaw),
-                w=math.cos(yaw),
-            ),
+            yaw_deg=yaw_deg,
         )
         battery_raw = entry.get("battery_percent")
         battery = None if battery_raw is None else float(cast(int | float, battery_raw))
@@ -516,6 +553,39 @@ def _site_device_rows(runtime: DeviceManagerRuntime) -> list[dict[str, object]]:
     return rows
 
 
+def _state_pose_matches(
+    runtime: DeviceManagerRuntime,
+    device_id: str,
+    frame_id: str,
+    x: float,
+    y: float,
+    z: float,
+) -> bool:
+    state = runtime.index.get_state(device_id)
+    if state is None or not state.HasField("pose"):
+        return False
+    local = state.pose.position.local
+    return (
+        local.frame_id == frame_id
+        and math.isclose(local.x, x, abs_tol=1e-6)
+        and math.isclose(local.y, y, abs_tol=1e-6)
+        and math.isclose(local.z, z, abs_tol=1e-6)
+    )
+
+
+def _has_replacement_session(
+    instance: MockInstance,
+    old_session: MockDeviceSession | None,
+) -> bool:
+    session = instance.session
+    return (
+        session is not None
+        and session is not old_session
+        and not session.closed
+        and session.connected
+    )
+
+
 async def _run_device_manager(
     *,
     endpoint: str,
@@ -525,15 +595,27 @@ async def _run_device_manager(
     control_dir: Path,
     ready_file: Path,
     report_path: Path,
+    faults: bool,
 ) -> None:
     device_specs = {spec.device_id: spec for spec in _load_device_specs(devices_path)}
     scheduler = _VirtualScheduler()
     commands: list[dict[str, object]] = []
     pose_trace: list[dict[str, object]] = []
     stop_requests: list[dict[str, object]] = []
+    fault_state: dict[str, object] = {"hold_navigation": False}
+    executor_holder: list[ClaimedActionExecutor] = []
     base_navigate = MockInstance.navigate
     original_wait_result = MockNavigationOperation.wait_result
     original_cancel = ClaimedActionExecutor.cancel
+    original_executor_init = cast(Any, ClaimedActionExecutor).__init__
+
+    def capture_executor_init(
+        self: ClaimedActionExecutor,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
+        original_executor_init(self, *args, **kwargs)
+        executor_holder.append(self)
 
     class SiteMockInstance(MockInstance):
         __slots__ = ("_site_device",)
@@ -575,6 +657,19 @@ async def _run_device_manager(
                 navigation_pb2.NavigateFeedback,
             ],
         ) -> Outcome[navigation_pb2.NavigateResult]:
+            if faults and bool(fault_state["hold_navigation"]):
+                fault_state["hold_navigation"] = False
+                task_id = context.goal.header.task_id
+                _atomic_write_json(
+                    control_dir / "navigation-held.json",
+                    {
+                        "task_id": task_id,
+                        "device_id": context.goal.device_id,
+                        "goal_id": str(context.goal_id),
+                        "time": time.monotonic(),
+                    },
+                )
+                await _wait_for_file(control_dir / "release-navigation.json", timeout=60.0)
             gated = _CancelGateContext(
                 context,
                 control_dir=control_dir,
@@ -699,15 +794,18 @@ async def _run_device_manager(
 
     mock_adapter_module.MockInstance = SiteMockInstance
     MockNavigationOperation.wait_result = gated_wait_result
+    cast(Any, ClaimedActionExecutor).__init__ = capture_executor_init
     ClaimedActionExecutor.cancel = cancel_and_wake
 
     session = await open_session(_client_config(endpoint))
     runtime: DeviceManagerRuntime | None = None
+    discovery: MockDiscovery | None = None
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     installed: list[signal.Signals] = []
     command_task: asyncio.Task[None] | None = None
     processed: set[str] = set()
+    current_announcements: dict[str, DiscoveryAnnouncement] = {}
 
     async def command_loop() -> None:
         while not stop.is_set():
@@ -723,11 +821,149 @@ async def _run_device_manager(
                     raise ValueError("control command must be a JSON object")
                 payload = cast(dict[str, object], payload_raw)
                 operation = payload.get("op")
+                command_result: object = None
                 if operation == "advance":
                     seconds = float(cast(int | float, payload.get("seconds", 0.0)))
                     scheduler.tick(seconds)
                 elif operation == "wake":
                     scheduler.tick(0.0)
+                elif operation == "arm-navigation-hold":
+                    if not faults:
+                        raise ValueError("navigation hold requires the test --faults flag")
+                    fault_state["hold_navigation"] = True
+                elif operation == "set-pose":
+                    if not faults or discovery is None or runtime is None:
+                        raise ValueError("set-pose requires the test --faults flag and runtime")
+                    active_discovery = discovery
+                    active_runtime = runtime
+                    device_id = str(payload["device_id"])
+                    base = current_announcements.get(device_id)
+                    if base is None:
+                        raise ValueError(f"unknown device {device_id!r}")
+                    frame_id = str(payload["frame_id"])
+                    x = float(cast(int | float, payload["x"]))
+                    y = float(cast(int | float, payload["y"]))
+                    z = float(cast(int | float, payload["z"]))
+                    yaw_deg = float(cast(int | float, payload.get("yaw_deg", 0.0)))
+                    pose = _pose_from_fields(
+                        frame_id=frame_id,
+                        x=x,
+                        y=y,
+                        z=z,
+                        yaw_deg=yaw_deg,
+                    )
+                    current_instance = cast(
+                        MockInstance | None,
+                        active_runtime.index.get(device_id),
+                    )
+                    current_observed_at = max(
+                        base.observed_at,
+                        (
+                            current_instance.observed_at
+                            if current_instance is not None
+                            else base.observed_at
+                        ),
+                    )
+                    updated = _announcement_with_pose(
+                        base,
+                        pose=pose,
+                        observed_at=current_observed_at + 1.0,
+                    )
+                    current_announcements[device_id] = updated
+                    active_discovery.publish(updated)
+                    await _wait_until(
+                        partial(
+                            _state_pose_matches,
+                            active_runtime,
+                            device_id,
+                            frame_id,
+                            x,
+                            y,
+                            z,
+                        ),
+                        timeout=5.0,
+                    )
+                    command_result = {"device_id": device_id, "frame_id": frame_id}
+                elif operation == "inject-session-failure":
+                    if not faults or discovery is None or runtime is None:
+                        raise ValueError(
+                            "session failure requires the test --faults flag and runtime"
+                        )
+                    active_discovery = discovery
+                    active_runtime = runtime
+                    device_id = str(payload["device_id"])
+                    instance = cast(MockInstance | None, active_runtime.index.get(device_id))
+                    base = current_announcements.get(device_id)
+                    if instance is None or base is None:
+                        raise ValueError(f"unknown device {device_id!r}")
+                    old_session = instance.session
+                    if old_session is not None:
+                        old_session.close()
+                    current_pose = instance.pose
+                    if current_pose is None:
+                        current_pose = base.pose
+                    if current_pose is None:
+                        raise ValueError(f"device {device_id!r} has no pose")
+                    updated = _announcement_with_pose(
+                        base,
+                        pose=current_pose,
+                        observed_at=max(base.observed_at, instance.observed_at) + 1.0,
+                    )
+                    current_announcements[device_id] = updated
+                    active_discovery.publish(updated)
+                    await _wait_until(
+                        partial(_has_replacement_session, instance, old_session),
+                        timeout=5.0,
+                    )
+                    scheduler.tick(0.0)
+                    command_result = {"device_id": device_id}
+                elif operation == "confirm-stopped":
+                    if not faults or not executor_holder:
+                        raise ValueError(
+                            "confirm-stopped requires the test --faults flag and executor"
+                        )
+                    device_id = str(payload["device_id"])
+                    executor = executor_holder[-1]
+                    pending = [
+                        claim
+                        for claim in sorted(
+                            executor.pending_claims,
+                            key=lambda item: (
+                                item.resource_id,
+                                item.task_id,
+                                item.claim_id,
+                            ),
+                        )
+                        if claim.resource_id == device_id
+                    ]
+                    pending_reasons = executor.pending_claim_reasons
+                    pending_before_rows: list[dict[str, object]] = []
+                    for claim in pending:
+                        reason = pending_reasons.get(claim)
+                        pending_before_rows.append(
+                            {
+                                "resource_id": claim.resource_id,
+                                "task_id": claim.task_id,
+                                "claim_id": claim.claim_id,
+                                "reason": None if reason is None else reason.value,
+                            }
+                        )
+                    resolutions: list[dict[str, object]] = []
+                    for claim in pending:
+                        resolution = await executor.confirm_stopped(claim)
+                        resolutions.append(
+                            {
+                                "site_id": claim.site_id,
+                                "resource_id": claim.resource_id,
+                                "task_id": claim.task_id,
+                                "claim_id": claim.claim_id,
+                                "resolution": resolution.value,
+                            }
+                        )
+                    command_result = {
+                        "pending_before": pending_before_rows,
+                        "resolutions": resolutions,
+                    }
                 else:
                     raise ValueError(f"unknown control operation {operation!r}")
                 _atomic_write_json(
@@ -736,6 +972,7 @@ async def _run_device_manager(
                         "ok": True,
                         "clock": scheduler.now(),
                         "waiters": scheduler.waiting,
+                        "result": command_result,
                     },
                 )
                 processed.add(path.name)
@@ -747,12 +984,16 @@ async def _run_device_manager(
             session=session,
             site_id=site_id,
         )
-        discovery = cast(
+        active_discovery = cast(
             MockDiscovery,
             runtime.manager.resources.get("discovery"),
         )
+        discovery = active_discovery
+        current_announcements.update(
+            {spec.device_id: spec.announcement() for spec in device_specs.values()}
+        )
         for spec in device_specs.values():
-            discovery.publish(spec.announcement())
+            active_discovery.publish(current_announcements[spec.device_id])
         await _wait_until(
             lambda: (
                 len(runtime.index.devices) == len(device_specs)
@@ -793,10 +1034,27 @@ async def _run_device_manager(
         runtime_closed = runtime.is_closed
         node_closed = runtime.node.is_closed
         transport_closed = transport.is_closed
-        discovery_closed = discovery.is_closed
+        discovery_closed = active_discovery.is_closed
         active_sessions_after_close = transport.active_session_count
         session_open_after_runtime_close = not session.is_closed()  # pyright: ignore[reportUnknownMemberType]
         session.close()  # pyright: ignore[reportUnknownMemberType]
+        pending_claim_rows: list[dict[str, object]] = []
+        if executor_holder:
+            executor = executor_holder[-1]
+            reasons = executor.pending_claim_reasons
+            for claim in sorted(
+                executor.pending_claims,
+                key=lambda item: (item.resource_id, item.task_id, item.claim_id),
+            ):
+                reason = reasons.get(claim)
+                pending_claim_rows.append(
+                    {
+                        "resource_id": claim.resource_id,
+                        "task_id": claim.task_id,
+                        "claim_id": claim.claim_id,
+                        "reason": None if reason is None else reason.value,
+                    }
+                )
         _atomic_write_json(
             report_path,
             {
@@ -805,8 +1063,10 @@ async def _run_device_manager(
                 "site_id": site_id,
                 "commands": commands,
                 "stop_requests": stop_requests,
+                "faults_enabled": faults,
                 "ticks": scheduler.ticks,
                 "pose_trace": pose_trace,
+                "pending_claims_before_close": pending_claim_rows,
                 "final_states": final_states,
                 "active_operations_before_close": active_operations,
                 "runtime_closed": runtime_closed,
@@ -839,6 +1099,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--devices", type=Path, default=None)
     parser.add_argument("--site-id", default="phase6-site")
+    parser.add_argument("--faults", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -873,6 +1134,7 @@ def main(argv: list[str] | None = None) -> int:
             control_dir=control_dir,
             ready_file=ready_file,
             report_path=report_path,
+            faults=bool(args.faults),
         )
     )
     return 0

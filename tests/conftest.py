@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 
 from tests.support.processes import ManagedProcess, start_process_endpoint
 from tests.support.router import RouterEndpoint, start_isolated_router
 from tests.support.synchronization import AsyncGate, ManualClock
+
+ROOT = Path(__file__).resolve().parents[1]
+WEB_ROOT = ROOT / "web"
 
 
 @pytest.fixture
@@ -48,3 +53,24 @@ def manual_clock() -> ManualClock:
 def execution_barrier() -> AsyncGate:
     """Return a fresh explicit async execution barrier."""
     return AsyncGate()
+
+
+@pytest.fixture(scope="session")
+def built_web() -> Path:
+    """Build the locked Web workspace once and return the production index."""
+    result = subprocess.run(
+        ["pnpm", "run", "build"],
+        cwd=WEB_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        raise RuntimeError(
+            f"Web production build failed with status {result.returncode}:\n"
+            f"{result.stdout}\n{result.stderr}"
+        )
+    index = WEB_ROOT / "dist" / "index.html"
+    if not index.is_file():
+        raise RuntimeError(f"Web production build did not create {index}")
+    return index

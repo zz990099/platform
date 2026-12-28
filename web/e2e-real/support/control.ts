@@ -13,12 +13,43 @@ export interface WakeCommand {
   op: 'wake';
 }
 
-export type ControlCommand = AdvanceCommand | WakeCommand;
+export interface ArmNavigationHoldCommand {
+  op: 'arm-navigation-hold';
+}
+
+export interface SetPoseCommand {
+  op: 'set-pose';
+  device_id: string;
+  frame_id: string;
+  x: number;
+  y: number;
+  z: number;
+  yaw_deg: number;
+}
+
+export interface InjectSessionFailureCommand {
+  op: 'inject-session-failure';
+  device_id: string;
+}
+
+export interface ConfirmStoppedCommand {
+  op: 'confirm-stopped';
+  device_id: string;
+}
+
+export type ControlCommand =
+  | AdvanceCommand
+  | WakeCommand
+  | ArmNavigationHoldCommand
+  | SetPoseCommand
+  | InjectSessionFailureCommand
+  | ConfirmStoppedCommand;
 
 export interface ControlAck {
   ok: boolean;
   clock: number;
   waiters: number;
+  result?: unknown;
 }
 
 export function controlDir(): string {

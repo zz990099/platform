@@ -91,6 +91,8 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 P6-08 的三设备真实站点由 `tests/integration/phase6/` 驱动：测试夹具建立隔离 Router 与真实 Resource Manager、Device Manager、Task Control、Uvicorn Gateway，并以 `vite preview` 托管 `web/dist` 后通过同源代理运行 `web/e2e-real/`。入口为 `uv run --locked pytest -q tests/integration/phase6`（需先完成 Web 依赖安装；夹具会在会话内构建静态产物）。真实浏览器配置独立于 `playwright.config.ts`，测试通过显式文件屏障和虚拟时钟推进，不修改生产代码以暴露测试入口。
 
+P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 tests/integration/phase6/test_two_page_metrics.py`。故障 worker 的 `--faults` 行为、结果调用/取消拒绝标记和 Gateway 队列采样都只存在于测试目录；单/双页面查询、并发和响应时间由浏览器网络层测量，G01–G08 与 W01–W12 的证据索引位于 [Phase 6 实施记录](docs/records/phase6/6.phase6-record.md)，可复现启动/退出顺序见 [Phase 6 示例](examples/phase6/README.md)。
+
 ## 独立交付与示例
 
 `uv build --all-packages` 默认同时为当前 workspace 各包生成 wheel 与 sdist。Phase 1 独立交付脚本 `scripts/check_contract_install.py` 校验 SDK、contracts、utils 六个归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 contracts 并运行标准示例，再安装 utils 并保持 ActionClient/契约不变运行抢占示例，最后从三包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
