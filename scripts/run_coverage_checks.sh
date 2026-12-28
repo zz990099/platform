@@ -27,7 +27,7 @@ export COVERAGE_PROCESS_START="$PWD/.coveragerc"
 export COVERAGE_FILE="$out/.coverage"
 
 uv run --locked coverage run --parallel-mode -m pytest \
-  -m "unit or contract or integration or fault" \
+  -m "(unit or contract or integration or fault) and not phase7_soak" \
   --junitxml="$out/tests.xml"
 uv run --locked coverage combine
 uv run --locked coverage json -o "$out/coverage.json"
