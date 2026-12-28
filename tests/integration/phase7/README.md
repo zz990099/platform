@@ -22,6 +22,13 @@ uv run --locked pytest -q \
   tests/integration/phase7/test_p701_observations.py
 ```
 
+P7-02 的提交未知、记录过期与结果等待入口为：
+
+```bash
+uv run --locked pytest -q \
+  tests/integration/phase7/test_tracking.py -s
+```
+
 常规覆盖率脚本显式排除 `phase7_soak`。正式 A7-10 长测使用独立选择命令，不进入普通 PR 作业：
 
 ```bash
@@ -35,6 +42,7 @@ uv run --locked pytest -q tests/integration/phase7/test_mixed_run.py \
 - 站点样本来自 `tests/fixtures/web/site/`；初始保留期为 60 秒，正常站点容量为 `max_tasks=64`。P7-01 不修改这些生产默认值。
 - 每次启动在临时目录写入脱敏 `run.json`，记录候选提交、工作树状态、Python 实际版本、锁定工具链和测试参数，不保存本机路径、令牌或私钥。
 - `observations.py` 只解析脱敏报告中的本轮入队、资源事件、活动引用、停止请求、待核实 Claim 和关闭状态，并转换为明确断言。
+- P7-02 的测试专用能力包括 Task Control 手动时钟、ActionServer 虚拟结果时钟与 `TAG_CANCEL_REPLY_UNKNOWN=19`；这些开关只在测试 worker 中启用，生产服务不接受测试参数。
 
 ## P7-01 无故障对照
 
@@ -43,6 +51,12 @@ P7-01 复用既有真实浏览器脚本，先用无故障路径证明观察与�
 - `e2e-real/full-flow.spec.ts`：正常导航入队一次，接受与释放使用同一 `goal_id`/`claim_id`，错系任务零入队、零资源访问。
 - `e2e-real/cancel-conflict.spec.ts`：执行中取消只入队一次并确认停止，异任务冲突零入队且 `Acquire=BUSY`、无释放，后继任务可成功。
 - `test_p701_observations.py`：用合成报告确认观察器会拒绝重复入队、释放兄弟 Claim 和兄弟引用静默丢失，避免产生假通过。
+
+## P7-02 提交未知、记录过期与结果等待
+
+- A7-01：复用 `fault-normal.spec.ts` 覆盖 HTTP 回执截断，再以直接 HTTP 接纳丢失任务核对 `UNKNOWN/SUBMISSION_UNKNOWN`、原请求重放、换参 409、单次根提交和零结果/取消调用。
+- A7-02：通过测试手动时钟检查任务过期前/等于/超过截止，使用公开 SDK `resource_probe.py` 分别查询 `resources/get` 与 `resources/get_claim`，确认任务 404 后原 Claim 仍占用，竞争者零入队，设备完成后才释放并由新任务接管。
+- A7-03：覆盖普通读取零新增等待、并发显式刷新合并、取消回复延迟/拒绝/未知三种状态转换，以及 ActionServer 结果过期后 `UNKNOWN/RESULT_UNAVAILABLE` 且不重建句柄。
 
 ## 失败定位与结果记录
 

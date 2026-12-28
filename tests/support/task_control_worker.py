@@ -27,6 +27,7 @@ from builtin_tasks import MoveToTask
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
 from command_platform_sdk import (
+    ActionCallError,
     ActionClient,
     ActionResultTimeoutError,
     ActionSpec,
@@ -47,6 +48,7 @@ from tests.support.task_control_scenarios import (
     STAGE_TC_BEFORE_SEND,
     STAGE_TC_CANCEL_DENIED,
     STAGE_TC_CANCEL_REPLY,
+    STAGE_TC_CANCEL_REPLY_UNKNOWN,
     STAGE_TC_CLOSED,
     STAGE_TC_DROPPED_TERMINAL,
     STAGE_TC_RESULT_TIMEOUT,
@@ -56,6 +58,7 @@ from tests.support.task_control_scenarios import (
     TC_AFTER_SEND_TAGS,
     TC_BEFORE_SEND_TAGS,
     TC_CANCEL_DENIED_TAGS,
+    TC_CANCEL_REPLY_UNKNOWN_TAGS,
     TC_DROP_TERMINAL_TAGS,
     TC_LATE_CANCEL_TAGS,
     TC_RESULT_TIMEOUT_COUNTS,
@@ -240,6 +243,25 @@ class _FaultHandle:
                 }
             )
             return reply
+        if self._tag in TC_CANCEL_REPLY_UNKNOWN_TAGS and count == 1:
+            real_reply = await self._real.cancel(timeout=timeout)
+            _atomic_write_json(
+                reach_file(self._state.control_dir, STAGE_TC_CANCEL_REPLY_UNKNOWN, self._tag),
+                {
+                    "task_id": self._task_id,
+                    "goal_id": str(self._real.goal_id),
+                    "tag": self._tag,
+                    "call": count,
+                    "decision": _CANCEL_DECISION_NAMES.get(
+                        int(real_reply.decision),
+                        f"UNKNOWN_{int(real_reply.decision)}",
+                    ),
+                },
+            )
+            raise ActionCallError(
+                "injected cancel reply loss",
+                reason="INJECTED_CANCEL_REPLY_UNKNOWN",
+            )
         if self._tag in TC_LATE_CANCEL_TAGS:
             stage = STAGE_TC_BEFORE_CANCEL_SEND
             _atomic_write_json(

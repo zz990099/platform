@@ -83,6 +83,25 @@ def _string_list(item: Mapping[str, object], key: str, label: str) -> tuple[str,
     return tuple(cast(str, value) for value in values)
 
 
+def _int_mapping(
+    report: Mapping[str, object],
+    key: str,
+    label: str,
+) -> dict[str, int]:
+    raw = report.get(key)
+    if not isinstance(raw, dict):
+        raise ObservationError(f"{label}.{key} must be an object")
+    mapping = cast(dict[object, object], raw)
+    result: dict[str, int] = {}
+    for map_key, map_value in mapping.items():
+        if not isinstance(map_key, str):
+            raise ObservationError(f"{label}.{key} keys must be strings")
+        if isinstance(map_value, bool) or not isinstance(map_value, int):
+            raise ObservationError(f"{label}.{key}[{map_key!r}] must be an integer")
+        result[map_key] = map_value
+    return result
+
+
 @dataclass(frozen=True, slots=True)
 class EnqueueObservation:
     sequence: int
@@ -380,6 +399,49 @@ class RunObservations:
             raise ObservationError(
                 "device manager retained sessions after close: "
                 f"{self.device_active_sessions_after_close}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class TaskControlObservations:
+    """Task Control counters and close state from one test-worker run."""
+
+    send_calls: dict[str, int]
+    result_calls: dict[str, int]
+    cancel_calls: dict[str, int]
+    active_task_count: int
+    background_task_count: int
+    runtime_closed: bool
+
+    @classmethod
+    def from_report(cls, report: Mapping[str, object]) -> TaskControlObservations:
+        return cls(
+            send_calls=_int_mapping(report, "send_calls", "task_control"),
+            result_calls=_int_mapping(report, "result_calls", "task_control"),
+            cancel_calls=_int_mapping(report, "cancel_calls", "task_control"),
+            active_task_count=_required_int(
+                report,
+                "active_task_count",
+                "task_control",
+            ),
+            background_task_count=_required_int(
+                report,
+                "background_task_count",
+                "task_control",
+            ),
+            runtime_closed=_required_bool(report, "runtime_closed", "task_control"),
+        )
+
+    def assert_stopped(self) -> None:
+        if not self.runtime_closed:
+            raise ObservationError("task control runtime did not close")
+        if self.active_task_count != 0:
+            raise ObservationError(
+                f"task control closed with {self.active_task_count} active tasks"
+            )
+        if self.background_task_count != 0:
+            raise ObservationError(
+                f"task control closed with {self.background_task_count} background tasks"
             )
 
 

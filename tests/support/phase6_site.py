@@ -234,7 +234,11 @@ def start_phase6_site(
     endpoint: str,
     tmp_path: Path,
     task_control_worker: bool = False,
+    task_control_max_tasks: int = 64,
+    task_control_result_timeout_s: float = 60.0,
     device_faults: bool = False,
+    action_clock: bool = False,
+    action_result_timeout_s: float = 60.0,
     gateway_metrics: bool = False,
     queue_capacity: int = 128,
 ) -> Generator[Phase6Site, None, None]:
@@ -258,7 +262,10 @@ def start_phase6_site(
         tc_config,
         {
             "router": {"endpoint": endpoint},
-            "task_control": {"max_tasks": 64, "result_timeout": 60},
+            "task_control": {
+                "max_tasks": task_control_max_tasks,
+                "result_timeout": task_control_result_timeout_s,
+            },
         },
     )
     gateway_config = runtime_dir / "gateway.yaml"
@@ -337,6 +344,12 @@ def start_phase6_site(
                 "--report",
                 str(dm_report),
                 *(["--faults"] if device_faults else []),
+                *(["--action-clock"] if action_clock else []),
+                *(
+                    ["--action-result-timeout", str(action_result_timeout_s)]
+                    if action_clock
+                    else []
+                ),
             ],
             control_dir=control_dir,
         )
@@ -356,9 +369,9 @@ def start_phase6_site(
                 "--ready-file",
                 str(tc_ready),
                 "--max-tasks",
-                "64",
+                str(task_control_max_tasks),
                 "--result-timeout",
-                "60",
+                str(task_control_result_timeout_s),
             ]
             if task_control_worker and tc_report is not None
             else [
