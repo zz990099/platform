@@ -6,7 +6,7 @@ import json
 import math
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Protocol, cast
 
@@ -228,6 +228,26 @@ class MockDeviceSession:
     _transport: MockTransport
     connected: bool = True
     closed: bool = False
+    _operations: list[object] = field(default_factory=list[object], init=False, repr=False)
+
+    @property
+    def active_operation_count(self) -> int:
+        """Return unresolved operations still associated with this session."""
+        return len(self._operations)
+
+    def enqueue_operation[OperationT](self, operation: OperationT) -> OperationT:
+        """Synchronously admit and return one operation on an open session."""
+        if self.closed or not self.connected:
+            raise RuntimeError("cannot enqueue an operation on a closed mock session")
+        self._operations.append(operation)
+        return operation
+
+    def finish_operation(self, operation: object) -> None:
+        """Remove one confirmed-finished operation by exact object identity."""
+        for index, existing in enumerate(self._operations):
+            if existing is operation:
+                del self._operations[index]
+                return
 
     def close(self) -> None:
         """Close this session once and release its transport slot."""
