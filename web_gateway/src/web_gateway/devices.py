@@ -326,6 +326,11 @@ class DeviceSnapshotService:
                 code="STATE_UNAVAILABLE",
                 message="device state is unavailable",
             )
+        if record.state.device_id != record.info.device_id:
+            return None, ErrorDetail(
+                code="INVALID_DEVICE_STATE",
+                message="device state identity does not match the device record",
+            )
         try:
             return self._codec.encode_device_state(record.state), None
         except ValueError as exc:

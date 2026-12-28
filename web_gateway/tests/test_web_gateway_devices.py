@@ -553,3 +553,21 @@ async def test_invalid_device_info_and_state_map_to_downstream_errors() -> None:
     assert degraded.state_error is not None
     assert degraded.state_error.code == "INVALID_DEVICE_STATE"
     assert degraded.resource.status == "FREE"
+
+    mismatched_state = FakeDevicePlatform(
+        directory=[valid_info],
+        device_replies={
+            "UAV-001": device_pb2.GetDeviceReply(
+                device=device_pb2.DeviceRecord(
+                    info=valid_info,
+                    state=make_device_state("OTHER-001"),
+                )
+            )
+        },
+    )
+    mismatched = await _service(mismatched_state).get_device("UAV-001")
+    assert mismatched.device_id == "UAV-001"
+    assert mismatched.state is None
+    assert mismatched.state_error is not None
+    assert mismatched.state_error.code == "INVALID_DEVICE_STATE"
+    assert mismatched.resource.status == "FREE"
