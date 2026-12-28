@@ -52,7 +52,13 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform/resources/__init__.pyi",
         "command_platform/resources/v1/__init__.pyi",
         "command_platform/resources/v1/resource_pb2.pyi",
+        "command_platform/tasks/__init__.pyi",
+        "command_platform/tasks/v1/__init__.pyi",
+        "command_platform/tasks/v1/move_to_pb2.pyi",
+        "command_platform/tasks/v1/task_control_pb2.pyi",
+        "command_platform/tasks/v1/task_pb2.pyi",
         "command_platform_contracts/resources/v1/bindings.py",
+        "command_platform_contracts/tasks/v1/bindings.py",
         "command_platform_contracts/py.typed",
     ),
     "command_platform_utils": (
@@ -76,9 +82,11 @@ from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.contracts.v1 import compute_pb2, ping_pb2, telemetry_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform.resources.v1 import resource_pb2
+from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2 as task_contract_pb2
 from command_platform_sdk import ActionSpec, Node, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
 from command_platform_contracts.resources.v1 import bindings as resource_bindings
+from command_platform_contracts.tasks.v1 import bindings as task_bindings
 
 
 def site_relative(module_path: Path) -> str:
@@ -113,6 +121,9 @@ assert (contracts_root / "contracts" / "v1" / "telemetry_pb2.pyi").is_file()
 assert (contracts_root / "devices" / "v1" / "device_pb2.pyi").is_file()
 assert (contracts_root / "devices" / "v1" / "navigation_pb2.pyi").is_file()
 assert (contracts_root / "resources" / "v1" / "resource_pb2.pyi").is_file()
+assert (contracts_root / "tasks" / "v1" / "move_to_pb2.pyi").is_file()
+assert (contracts_root / "tasks" / "v1" / "task_control_pb2.pyi").is_file()
+assert (contracts_root / "tasks" / "v1" / "task_pb2.pyi").is_file()
 
 for entry in sys.path:
     normalized = entry.replace("\\\\", "/")
@@ -161,12 +172,20 @@ assert resource_bindings.RESOURCE_SERVICE_BINDINGS.acquire.uid == "resources/acq
 assert resource_bindings.RESOURCE_SERVICE_BINDINGS.acquire.spec.contract == (
     "command_platform.resources.v1.ResourceService.Acquire"
 )
+assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.submit.uid == "tasks/submit"
+assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.state_uid == "tasks/state"
+assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.list_types.spec.contract == (
+    "command_platform.tasks.v1.TaskControlService.ListTaskTypes"
+)
 
 telemetry = telemetry_pb2.Telemetry(source_id="wheel-check", value=1.5, sequence=2)
 assert telemetry_pb2.Telemetry.FromString(telemetry.SerializeToString()) == telemetry
 position = geometry_pb2.LocalPosition(frame_id="map1", x=0.0, y=0.0, z=0.0)
 assert geometry_pb2.LocalPosition.FromString(position.SerializeToString()) == position
 assert task_pb2.TaskHeader(task_id="wheel-check").task_id == "wheel-check"
+assert task_contract_pb2.TaskSummary.STATUS_FIELD_NUMBER == 3
+assert task_control_pb2.ListTasksRequest.LIMIT_FIELD_NUMBER == 3
+assert move_to_pb2.MoveToParams.SPEED_MPS_FIELD_NUMBER == 3
 assert action_pb2.GoalStatus.GOAL_STATUS_SUCCEEDED
 assert error_pb2.ErrorCode.ERROR_CODE_BUSY
 assert resource_pb2.GetResponse.Status.STATUS_OCCUPIED == 2
@@ -179,6 +198,8 @@ print(
                 "command_platform_sdk": site_relative(Path(command_platform_sdk.__file__)),
                 "compute_pb2": site_relative(Path(compute_pb2.__file__)),
                 "resource_bindings": site_relative(Path(resource_bindings.__file__)),
+                "task_bindings": site_relative(Path(task_bindings.__file__)),
+                "task_contract_pb2": site_relative(Path(task_contract_pb2.__file__)),
             },
             "python_version": platform.python_version(),
             "versions": {

@@ -1,0 +1,11 @@
+syntax = "proto3";
+
+package command_platform.tasks.v1;
+
+import "command_platform/common/v1/geometry.proto";
+
+message MoveToParams {
+  string device_id = 1;
+  command_platform.common.v1.Position target = 2;
+  double speed_mps = 3;
+}
