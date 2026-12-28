@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package command_platform.tasks.v1;
+
+import "google/protobuf/any.proto";
+import "google/protobuf/timestamp.proto";
+
+enum TaskStatus {
+  TASK_STATUS_UNSPECIFIED = 0;
+  TASK_STATUS_PENDING = 1;
+  TASK_STATUS_RUNNING = 2;
+  TASK_STATUS_CANCELING = 3;
+  TASK_STATUS_SUCCEEDED = 4;
+  TASK_STATUS_FAILED = 5;
+  TASK_STATUS_CANCELED = 6;
+  TASK_STATUS_UNKNOWN = 7;
+}
+
+message TaskSummary {
+  string task_id = 1;
+  string task_type = 2;
+  TaskStatus status = 3;
+  uint64 revision = 4;
+  string reason = 5;
+  google.protobuf.Any feedback = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp started_at = 8;
+  google.protobuf.Timestamp finished_at = 9;
+}
+
+message TaskInfo {
+  TaskSummary summary = 1;
+  google.protobuf.Any params = 2;
+  google.protobuf.Any result = 3;
+}

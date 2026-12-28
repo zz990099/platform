@@ -1,0 +1,66 @@
+syntax = "proto3";
+
+package command_platform.tasks.v1;
+
+import "command_platform/tasks/v1/task.proto";
+import "google/protobuf/any.proto";
+
+message TaskTypeInfo {
+  string task_type = 1;
+  string display_name = 2;
+  string description = 3;
+  string params_type = 4;
+  string feedback_type = 5;
+  string result_type = 6;
+}
+
+message SubmitTaskRequest {
+  string request_id = 1;
+  string task_type = 2;
+  google.protobuf.Any params = 3;
+}
+
+message SubmitTaskResponse {
+  TaskInfo task = 1;
+}
+
+message GetTaskRequest {
+  string task_id = 1;
+  bool refresh_result = 2;
+}
+
+message GetTaskResponse {
+  TaskInfo task = 1;
+}
+
+message ListTasksRequest {
+  optional TaskStatus status = 1;
+  optional string task_type = 2;
+  uint32 limit = 3;
+}
+
+message ListTasksResponse {
+  repeated TaskSummary tasks = 1;
+}
+
+message CancelTaskRequest {
+  string task_id = 1;
+}
+
+message CancelTaskResponse {
+  TaskInfo task = 1;
+}
+
+message ListTaskTypesRequest {}
+
+message ListTaskTypesResponse {
+  repeated TaskTypeInfo types = 1;
+}
+
+service TaskControlService {
+  rpc SubmitTask(SubmitTaskRequest) returns (SubmitTaskResponse);
+  rpc GetTask(GetTaskRequest) returns (GetTaskResponse);
+  rpc ListTasks(ListTasksRequest) returns (ListTasksResponse);
+  rpc CancelTask(CancelTaskRequest) returns (CancelTaskResponse);
+  rpc ListTaskTypes(ListTaskTypesRequest) returns (ListTaskTypesResponse);
+}
