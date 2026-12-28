@@ -17,5 +17,10 @@ def test_resource_manager_exports_version_and_store_api() -> None:
         "MemoryResourceStore",
         "RecentDecision",
         "RecentSnapshot",
+        "ResourceManagerConfig",
+        "ResourceManagerConfigError",
+        "ResourceManagerRuntime",
         "__version__",
+        "load_resource_manager_config",
+        "parse_resource_manager_config",
     }

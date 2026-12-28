@@ -1,0 +1,4 @@
+site_id: site-a
+retention_s: 60
+router:
+  endpoint: tcp/127.0.0.1:17447

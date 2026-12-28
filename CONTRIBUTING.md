@@ -24,7 +24,7 @@ uv sync --all-packages --locked
 - `utils/`：建立在 SDK 与公共 contracts 之上的平台工具，包含静态 `FrameGraph`，不依赖 DevKit、Mock、Core 或业务服务。
 - `device_devkit/`：公开设备插件接口包，仅依赖 SDK 与公共 contracts，不依赖 Device Manager Core 或具体 Mock。
 - `device_manager/`：Device Manager Core，可依赖 SDK、公共 contracts 与 DevKit，不依赖具体 Mock 实现。
-- `resource_manager/`：Resource Manager 内存仲裁包，依赖 SDK 与公共 contracts，不依赖 utils、DevKit、Device Manager Core 或具体 Mock。
+- `resource_manager/`：Resource Manager 内存仲裁与独立服务包，依赖 SDK、公共 contracts 与静态 PyYAML 配置解析，不依赖 utils、DevKit、Device Manager Core 或具体 Mock。
 - `adapters/mock/`：Mock 插件包，依赖 SDK、公共 contracts 与 DevKit，不导入 Device Manager Core。
 - 后续 `task_devkit/` 仍是公开插件边界；业务服务不得把内部模块暴露成插件 API。
 
@@ -80,6 +80,8 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 [Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
 
 Phase 2 独立交付由 `scripts/check_phase2_delivery.py` 检查五个相关包的 wheel/sdist。仅插件 venv 不安装 Device Manager Core 或 utils，必须通过 entry points 构造 Mock Adapter；宿主 venv 再加载同一插件并运行 `DeviceManagerRuntime`，验证目录、Service、LIVE、离线快照、重连、正常关闭和零 Action 写端点。传入 `--report` 生成不含本机路径的制品摘要、版本、entry points 与 `site-packages` 来源清单；Workspace CI 使用同候选构建产物并上传 Phase 2 报告。[Phase 2 示例目录](examples/phase2/README.md)给出仓库外复制运行和跨进程 D12 验收命令。
+
+Phase 3 Resource Manager 提供独立配置与进程入口：`uv run --locked python -m resource_manager --config examples/resource_manager/mock.yaml [--ready-file <path>]`。示例配置与角色边界见 [Resource Manager 示例](examples/resource_manager/README.md)；服务自身不提供修改内存的调试端点，丢回复故障注入只在测试夹具中实现。
 
 ## 变更流程
 
