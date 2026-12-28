@@ -47,10 +47,20 @@ class ActionRouteFailure:
     reason: str
 
 
-type ActionExecutor = Callable[
-    [ActionRoute, GoalContext[Any, Any]],
-    Awaitable[Outcome[Any]],
-]
+class ActionExecutor(Protocol):
+    """Explicit execution boundary receiving routed Actions and cancellation signals."""
+
+    async def execute(
+        self,
+        route: ActionRoute,
+        context: GoalContext[Any, Any],
+    ) -> Outcome[Any]:
+        """Execute one validated route under the owning arbitration contract."""
+        ...
+
+    def cancel(self, context: GoalContext[Any, Any]) -> None:
+        """Signal that the accepted Goal has requested cooperative cancellation."""
+        ...
 
 
 def validate_action_submission(goal: message.Message) -> bool:
@@ -74,10 +84,11 @@ async def route_action(
     if instance is None:
         return ActionRouteFailure("DEVICE_NOT_FOUND")
     state = index.get_state(device_id)
-    if state is None or not state.connected:
+    if state is None:
         return ActionRouteFailure("DEVICE_OFFLINE")
-    if uid not in instance.supported_actions:
-        return ActionRouteFailure("UNSUPPORTED_ACTION")
+    state_failure = _state_action_failure(uid, instance, state)
+    if state_failure is not None:
+        return state_failure
 
     validation_failure = await _validate_action_parameters(
         uid=uid,
@@ -93,6 +104,33 @@ async def route_action(
         instance=instance,
         handler=instance.action_handler(uid),
     )
+
+
+def _state_action_failure(
+    uid: str,
+    instance: DeviceInstance,
+    state: device_pb2.DeviceState,
+) -> ActionRouteFailure | None:
+    if not state.connected:
+        return ActionRouteFailure("DEVICE_OFFLINE")
+    if uid not in instance.supported_actions:
+        return ActionRouteFailure("UNSUPPORTED_ACTION")
+    return None
+
+
+def recheck_action_route(
+    route: ActionRoute,
+    *,
+    index: DeviceIndex,
+) -> ActionRouteFailure | None:
+    """Recheck target identity, online state, and support after acquisition."""
+    current = index.get(route.instance.device_id)
+    if current is not route.instance:
+        return ActionRouteFailure("DEVICE_NOT_FOUND")
+    state = index.get_state(route.instance.device_id)
+    if state is None:
+        return ActionRouteFailure("DEVICE_OFFLINE")
+    return _state_action_failure(route.uid, route.instance, state)
 
 
 async def _validate_action_parameters(
@@ -163,7 +201,7 @@ def bind_action_servers(
     node: Node,
     index: DeviceIndex,
     declarations: DeclarationTable,
-    execute: ActionExecutor,
+    executor: ActionExecutor,
 ) -> dict[str, ActionServer[Any, Any, Any]]:
     """Create one ordinary ActionServer per merged Action UID using an explicit executor."""
     servers: dict[str, ActionServer[Any, Any, Any]] = {}
@@ -174,7 +212,7 @@ def bind_action_servers(
             node=node,
             declaration=declaration,
             index=index,
-            execute=execute,
+            executor=executor,
         )
     return servers
 
@@ -184,14 +222,15 @@ def _bind_action_server(
     node: Node,
     declaration: ActionDeclaration,
     index: DeviceIndex,
-    execute: ActionExecutor,
+    executor: ActionExecutor,
 ) -> ActionServer[Any, Any, Any]:
     uid = declaration.uid
 
     def on_submit(goal: Any) -> bool:
         return validate_action_submission(goal)
 
-    def on_cancel(_context: GoalContext[Any, Any]) -> bool:
+    def on_cancel(context: GoalContext[Any, Any]) -> bool:
+        executor.cancel(context)
         return True
 
     async def on_execute(context: GoalContext[Any, Any]) -> Outcome[Any]:
@@ -202,7 +241,7 @@ def _bind_action_server(
             return Outcome.aborted(route.reason)
         if context.cancel_requested:
             return Outcome.canceled("USER_CANCEL")
-        return await execute(route, context)
+        return await executor.execute(route, context)
 
     return node.create_action_server(
         uid,
@@ -218,6 +257,7 @@ __all__ = [
     "ActionRoute",
     "ActionRouteFailure",
     "bind_action_servers",
+    "recheck_action_route",
     "route_action",
     "validate_action_submission",
 ]

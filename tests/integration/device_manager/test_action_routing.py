@@ -134,7 +134,6 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A4-01/A4-02: one ActionClient routes by device; invalid targets abort with zero execution."""
-    executor_calls: list[tuple[str, str, str]] = []
     handler_calls: list[str] = []
     servers: dict[str, object] = {}
     cancel_task_id = "task-cancel"
@@ -153,30 +152,42 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
 
     monkeypatch.setattr(MockInstance, "navigate", counted_navigate)
 
-    async def controlled_execute(
-        route: ActionRoute,
-        context: GoalContext[Any, Any],
-    ) -> Outcome[Any]:
-        nonlocal observed_cancel_requested
-        goal = cast(navigation_pb2.NavigateGoal, context.goal)
-        executor_calls.append(
-            (
-                route.uid,
-                route.instance.adapter.config_name,
-                route.instance.device_id,
+    class _ControlledExecutor:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, str, str]] = []
+            self.cancel_calls = 0
+
+        async def execute(
+            self,
+            route: ActionRoute,
+            context: GoalContext[Any, Any],
+        ) -> Outcome[Any]:
+            nonlocal observed_cancel_requested
+            goal = cast(navigation_pb2.NavigateGoal, context.goal)
+            self.calls.append(
+                (
+                    route.uid,
+                    route.instance.adapter.config_name,
+                    route.instance.device_id,
+                )
             )
-        )
-        if goal.header.task_id == cancel_task_id:
-            entered.set()
-            await release.wait()
-            observed_cancel_requested = context.cancel_requested
-            return Outcome.canceled("USER_CANCEL")
-        return Outcome.succeeded(
-            navigation_pb2.NavigateResult(
-                final_position=goal.target,
-                remaining_distance_m=0.0,
+            if goal.header.task_id == cancel_task_id:
+                entered.set()
+                await release.wait()
+                observed_cancel_requested = context.cancel_requested
+                return Outcome.canceled("USER_CANCEL")
+            return Outcome.succeeded(
+                navigation_pb2.NavigateResult(
+                    final_position=goal.target,
+                    remaining_distance_m=0.0,
+                )
             )
-        )
+
+        def cancel(self, context: GoalContext[Any, Any]) -> None:
+            del context
+            self.cancel_calls += 1
+
+    executor = _ControlledExecutor()
 
     async with _sessions(isolated_router.endpoint) as (server_session, client_session):
         node = Node("device-actions", server_session)
@@ -195,7 +206,7 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
                     node=node,
                     index=index,
                     declarations=declarations,
-                    execute=controlled_execute,
+                    executor=executor,
                 )
             )
 
@@ -277,7 +288,7 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
                 assert handle_b.accepted
                 result_b = await handle_b.result(timeout=2.0)
                 assert result_b.status == action_pb2.GOAL_STATUS_SUCCEEDED
-                assert executor_calls == [
+                assert executor.calls == [
                     (NAVIGATE_UID, "fleet_a", "UAV-001"),
                     (NAVIGATE_UID, "fleet_b", "UAV-002"),
                 ]
@@ -320,7 +331,7 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
                     outcome = await handle.result(timeout=2.0)
                     assert outcome.status == action_pb2.GOAL_STATUS_ABORTED
                     assert outcome.reason == expected_reason
-                assert len(executor_calls) == 2
+                assert len(executor.calls) == 2
 
                 # Offline devices are accepted, then aborted without execution.
                 discovery.publish(
@@ -345,7 +356,7 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
                 offline_outcome = await offline_handle.result(timeout=2.0)
                 assert offline_outcome.status == action_pb2.GOAL_STATUS_ABORTED
                 assert offline_outcome.reason == "DEVICE_OFFLINE"
-                assert len(executor_calls) == 2
+                assert len(executor.calls) == 2
 
                 # Cooperative cancellation is accepted synchronously and passed to execute.
                 cancel_handle = await action_client.send_goal(
@@ -361,6 +372,7 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
                 await asyncio.wait_for(entered.wait(), timeout=2.0)
                 cancel_reply = await cancel_handle.cancel(timeout=2.0)
                 assert cancel_reply.decision == action_pb2.CANCEL_DECISION_ACCEPTED
+                assert executor.cancel_calls == 1
                 release.set()
                 canceled = await result_task
                 assert canceled.status == action_pb2.GOAL_STATUS_CANCELED
