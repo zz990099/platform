@@ -100,6 +100,7 @@ class MockInstance(DeviceInstance):
         self._session = session
         self.clock = clock
         self.sleep = sleep
+        self._observation_clock = clock()
 
     @property
     def name(self) -> str:
@@ -147,13 +148,18 @@ class MockInstance(DeviceInstance):
         self._device_type = announcement.device_type
         if announcement.connected:
             self._connected = True
+            observed = False
             if announcement.pose is not None:
                 self._pose = _copy_pose(announcement.pose)
                 self._observed_at = announcement.observed_at
+                observed = True
             if announcement.battery_percent is not None:
                 self._battery_percent = announcement.battery_percent
                 if announcement.pose is None:
                     self._observed_at = announcement.observed_at
+                    observed = True
+            if observed:
+                self._observation_clock = self.clock()
             return
 
         self._connected = False
@@ -284,6 +290,11 @@ class MockInstance(DeviceInstance):
         return await enqueued.wait_result(context)
 
     def _apply_navigation_pose(self, pose: geometry_pb2.Pose) -> None:
+        now = self.clock()
+        elapsed = now - self._observation_clock
+        if math.isfinite(elapsed) and elapsed > 0.0:
+            self._observed_at += elapsed
+            self._observation_clock = now
         self._pose = _copy_pose(pose)
         self.update_state(self.to_device_state())
 
