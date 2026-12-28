@@ -1,0 +1,5 @@
+router:
+  endpoint: tcp/127.0.0.1:17447
+task_control:
+  max_tasks: 1000
+  result_timeout: 3600

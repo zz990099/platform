@@ -40,6 +40,6 @@ docker compose -f infra/router/compose.yaml config --quiet
 - Phase 2：P2-01–P2-06 已完成公共几何/设备/导航契约、DevKit/Core/Mock 包边界、静态 `FrameGraph`、插件加载、共享发现、统一只读 Service/LIVE、全局设备索引与状态快照，以及五包 wheel/sdist 独立交付和双进程 D12 演示。[Phase 2 独立示例](examples/phase2/README.md)可从仓库外复制运行。
 - Phase 3：P3-01–P3-04 已完成五项资源 Service 契约与绑定、单进程内存仲裁、Withdraw/保留期/到期清理、Node 运行时、独立进程入口、mTLS/ACL 分离入口和多进程故障验收。[Resource Manager 示例](examples/resource_manager/README.md)提供配置与启动方式。
 - Phase 4：P4-01–P4-04 已实现统一 ActionServer 绑定、设备路由与参数检查、精确 Claim 申请/取消/条件释放、Mock 原始 Frame 导航、会话边界、协作停止与人工确认，以及真实 Resource Manager/Device Manager/测试客户端三进程仲裁、同任务多端点并发、跨任务互斥、跨进程故障注入和双设备并发（A4-01–A4-10）；代码与多进程验证进入 PR 闭环。
-- Phase 5：P5-01–P5-04 已实现公共任务消息与绑定、Task DevKit、`TaskRegistry`、内置 `MoveToTask`、独立插件交付验证、任务记录与幂等登记、容量和回收，以及唯一根 Action 跟踪、提交未知、取消竞争、结果等待与显式刷新；P5-05–P5-06 待实施。
+- Phase 5：P5-01–P5-05 已实现公共任务消息与绑定、Task DevKit、`TaskRegistry`、内置 `MoveToTask`、独立插件交付验证、任务记录与幂等登记、容量和回收、唯一根 Action 跟踪、提交未知、取消竞争、结果等待与显式刷新，以及 Node 进程装配、五个 Service、`tasks/state` 事件与受控关闭；P5-06 待实施。
 - Phase 6–8：设计与实施方案已冻结，全部工程验收用例仍为 `NOT_STARTED`。
 - 仓库预检：已完成，后续工程改动均通过短分支与 PR 合并。

@@ -4,6 +4,18 @@
 
 插件只负责同步校验业务参数和构造根 `NavigateGoal`；任务身份、下游提交、取消与资源仲裁分别由后续 Task Control 和 Device Manager 负责。
 
+## 启动 Task Control
+
+内置 `move_to` 已通过 wheel entry point 安装时，可从仓库根目录启动：
+
+```bash
+uv run --locked python -m task_control \
+  --config examples/task_control/mock.yaml \
+  --ready-file .artifacts/task-control-ready.json
+```
+
+配置只包含 Router endpoint 与 `task_control.max_tasks`、`task_control.result_timeout`。`result_timeout` 是停止跟踪后的记录保留秒数，不是单个任务执行期限；提交、取消与结果等待的通信期限由实现内部常量控制。
+
 ## 本地构建与隔离验证
 
 从仓库根目录运行：

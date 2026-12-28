@@ -23,6 +23,7 @@ from command_platform_sdk import (
     Service,
     ServiceCallError,
     ServiceHandler,
+    ServiceHandlerError,
     ServiceMultipleRepliesError,
     ServiceProtocolError,
     ServiceRejectedError,
@@ -662,6 +663,14 @@ async def test_service_handles_success_handler_error_and_wrong_response_type() -
         calls.append(request.message)
         if request.message == "boom":
             raise RuntimeError("handler exploded")
+        if request.message == "structured":
+            raise ServiceHandlerError(
+                error_pb2.Error(
+                    code=error_pb2.ERROR_CODE_REJECTED,
+                    reason="REQUEST_CONFLICT",
+                    message="request id already used",
+                )
+            )
         if request.message == "wrong":
             return cast(ping_pb2.PingReply, telemetry_pb2.Telemetry(source_id="bad"))
         return ping_pb2.PingReply(message=f"echo:{request.message}")
@@ -694,9 +703,19 @@ async def test_service_handles_success_handler_error_and_wrong_response_type() -
     wrong_error = _decode_error(wrong)
     assert wrong_error.code == error_pb2.ERROR_CODE_INTERNAL
     assert wrong_error.reason == "INVALID_RESPONSE"
-    assert calls == ["hello", "boom", "wrong"]
+    structured = _ping_query("structured", uid="test/service/handler")
+    queryable.receive(structured)
+    await _wait_finished(structured)
+    structured_error = _decode_error(structured)
+    assert structured_error.code == error_pb2.ERROR_CODE_REJECTED
+    assert structured_error.reason == "REQUEST_CONFLICT"
+    assert structured_error.message == "request id already used"
+    assert calls == ["hello", "boom", "wrong", "structured"]
     assert service.inflight == 0
     await node.close()
+
+    with pytest.raises(TypeError, match=r"platform\.contract\.v1\.Error"):
+        ServiceHandlerError(cast(Any, object()))
 
 
 @pytest.mark.asyncio

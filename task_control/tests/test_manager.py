@@ -1243,6 +1243,7 @@ async def test_submission_unknown_stops_tracking_and_replay_never_resends(
         assert cancelled == replay
         assert len(harness.client.send_calls) == 1
         assert record.revision == 2
+        assert harness.manager.active_task_count == 0
 
 
 @pytest.mark.asyncio
@@ -1978,3 +1979,34 @@ async def test_pending_refresh_without_handle_is_noop() -> None:
         assert current.summary.revision == 1
         assert _record(harness.manager, task_id).result_wait_task is None
         assert _record(harness.manager, task_id).goal_handle is None
+
+
+@pytest.mark.asyncio
+async def test_active_count_wait_and_background_drain_helpers() -> None:
+    """Managers report active records and wait until stop and task cleanup finish."""
+    async with _running_manager() as harness:
+        await harness.manager.wait_until_no_active()
+        response = harness.manager.submit(_submit_request("activity"))
+        assert response.task.summary.task_id
+        assert harness.manager.active_task_count == 1
+        waiter = asyncio.create_task(harness.manager.wait_until_no_active())
+        send_call = await harness.client.wait_for_send_call(0)
+        assert not waiter.done()
+
+        send_call.complete(
+            _FakeHandle(
+                accepted=False,
+                decision=action_pb2.SUBMIT_DECISION_REJECTED,
+                reason="DONE",
+            )
+        )
+        await waiter
+        assert harness.manager.active_task_count == 0
+
+        second = harness.manager.submit(_submit_request("background"))
+        harness.manager.cancel(
+            task_control_pb2.CancelTaskRequest(task_id=second.task.summary.task_id)
+        )
+        assert harness.background_tasks
+        await harness.manager.wait_for_background_tasks()
+        assert harness.background_tasks == set()

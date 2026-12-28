@@ -64,6 +64,19 @@ class ServiceRejectedError(ServiceCallError):
         )
 
 
+class ServiceHandlerError(Exception):
+    """Explicit structured rejection raised by a Service handler."""
+
+    def __init__(self, error: error_pb2.Error) -> None:
+        if not isinstance(error, error_pb2.Error):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("service handler error must be platform.contract.v1.Error")
+        copied = error_pb2.Error()
+        copied.CopyFrom(error)
+        self.error = copied
+        detail = copied.message or copied.reason or f"service rejected the request ({copied.code})"
+        super().__init__(detail)
+
+
 class ServiceTimeoutError(ServiceCallError):
     """Raised when a Service call receives no reply before its deadline."""
 
@@ -334,6 +347,14 @@ class Service[RequestT: message.Message, ResponseT: message.Message]:
 
             try:
                 response = await self._handler(request)
+            except ServiceHandlerError as exc:
+                self._reply_error_for_pending(
+                    pending,
+                    exc.error.code,
+                    exc.error.reason,
+                    exc.error.message,
+                )
+                return
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

@@ -167,6 +167,8 @@ class TaskManager:
         self._tasks: dict[str, TaskRecord] = {}
         self._requests: dict[str, str] = {}
         self._background_tasks: set[asyncio.Task[None]] = set()
+        self._activity_changed = asyncio.Event()
+        self._activity_changed.set()
         self._next_order = 0
         self._accepting = True
 
@@ -201,6 +203,23 @@ class TaskManager:
     def stop_accepting(self) -> None:
         """Stop admitting new intents while preserving replay and queries."""
         self._accepting = False
+
+    @property
+    def active_task_count(self) -> int:
+        """Return the number of registered tasks still being tracked."""
+        return sum(1 for record in self._tasks.values() if record.stopped_at is None)
+
+    async def wait_until_no_active(self) -> None:
+        """Wait until no registered task remains under active tracking."""
+        await self._activity_changed.wait()
+
+    async def wait_for_background_tasks(self) -> None:
+        """Wait until all manager-owned execution, wait, and cancel tasks exit."""
+        while self._background_tasks:
+            pending = [task for task in self._background_tasks if not task.done()]
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+            await asyncio.sleep(0)
 
     def submit(
         self,
@@ -268,6 +287,7 @@ class TaskManager:
         )
         self._tasks[task_id] = record
         self._requests[request_id] = task_id
+        self._refresh_activity_event()
         self._start_execution(record, definition, goal)
         self._assert_consistent()
         self._publish(record)
@@ -716,6 +736,7 @@ class TaskManager:
         record.execution_task = None
         record.cancel_requested = False
         record.cancel_attempted = False
+        self._refresh_activity_event()
         self._assert_consistent()
         self._publish(record)
         return True
@@ -744,6 +765,13 @@ class TaskManager:
             return
         del self._tasks[record.task_id]
         self._requests.pop(record.request_id, None)
+        self._refresh_activity_event()
+
+    def _refresh_activity_event(self) -> None:
+        if self.active_task_count == 0:
+            self._activity_changed.set()
+        else:
+            self._activity_changed.clear()
 
     def _assert_consistent(self) -> None:
         if len(self._tasks) != len(self._requests):
