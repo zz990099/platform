@@ -170,6 +170,24 @@ def _action_signature(spec: ActionSpec[Any, Any, Any]) -> tuple[str, str, str, s
     )
 
 
+def _validate_shared_action_types(
+    spec: ActionSpec[Any, Any, Any],
+    *,
+    previous: _ActionRegistration,
+    action_uid: str,
+    source: _PluginSource,
+) -> None:
+    if (
+        spec.goal_type is not previous.spec.goal_type
+        or spec.feedback_type is not previous.spec.feedback_type
+        or spec.result_type is not previous.spec.result_type
+    ):
+        raise TaskRegistryError(
+            f"{source.describe()}: action_uid {action_uid!r} must reuse the exact generated "
+            f"Goal/Feedback/Result classes from {previous.source.describe()}"
+        )
+
+
 def _validate_action_goal(
     spec: ActionSpec[Any, Any, Any],
     *,
@@ -315,6 +333,13 @@ class TaskRegistry:
                     f"{source.describe()}: action_uid {action_uid!r} contract {signature!r} "
                     f"conflicts with {previous_action.source.describe()} contract "
                     f"{previous_action.signature!r}"
+                )
+            if previous_action is not None:
+                _validate_shared_action_types(
+                    action_spec,
+                    previous=previous_action,
+                    action_uid=action_uid,
+                    source=source,
                 )
             if previous_action is None:
                 actions[action_uid] = _ActionRegistration(

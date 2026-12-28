@@ -315,6 +315,38 @@ def test_registry_rejects_conflicting_action_contract_for_same_uid() -> None:
     assert "test.dynamic_contract_second.Service.Run" in message_text
 
 
+def test_registry_rejects_distinct_generated_classes_for_same_action_uid() -> None:
+    """Same-name descriptors from separate pools cannot share one ActionClient safely."""
+    first_action = _dynamic_action("duplicate_classes")
+    second_action = _dynamic_action("duplicate_classes")
+    assert first_action.goal_type is not second_action.goal_type
+    assert first_action.spec.contract == second_action.spec.contract
+
+    first = _definition_class(
+        task_type="first_classes",
+        action_uid="shared/classes",
+        action_spec=first_action.spec,
+    )
+    second = _definition_class(
+        task_type="second_classes",
+        action_uid="shared/classes",
+        action_spec=second_action.spec,
+    )
+    with pytest.raises(TaskRegistryError) as captured:
+        TaskRegistry.load(
+            entry_points=[
+                _entry("first", first, package="plugin-first"),
+                _entry("second", second, package="plugin-second"),
+            ]
+        )
+
+    message_text = str(captured.value)
+    assert "entry point 'second'" in message_text
+    assert "package 'plugin-second'" in message_text
+    assert "action_uid 'shared/classes'" in message_text
+    assert "must reuse the exact generated Goal/Feedback/Result classes" in message_text
+
+
 @pytest.mark.parametrize(
     ("field", "value", "expected"),
     [
