@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
@@ -24,6 +25,7 @@ from device_manager.actions import (
     ActionRoute,
     ActionRouteFailure,
     bind_action_servers,
+    recheck_action_route,
     route_action,
     validate_action_submission,
 )
@@ -91,12 +93,31 @@ class _CapturingNode:
 class _GoalView:
     goal: navigation_pb2.NavigateGoal
     cancel_on_read: int
+    goal_id: UUID = field(default_factory=lambda: UUID(int=1))
     reads: int = 0
 
     @property
     def cancel_requested(self) -> bool:
         self.reads += 1
         return self.reads >= self.cancel_on_read
+
+
+@dataclass(slots=True)
+class _RecordingExecutor:
+    execute_calls: list[ActionRoute]
+    cancel_calls: list[UUID]
+
+    async def execute(
+        self,
+        route: ActionRoute,
+        context: GoalContext[Any, Any],
+    ) -> Outcome[Any]:
+        del context
+        self.execute_calls.append(route)
+        return Outcome.succeeded(navigation_pb2.NavigateResult())
+
+    def cancel(self, context: GoalContext[Any, Any]) -> None:
+        self.cancel_calls.append(context.goal_id)
 
 
 @dataclass(slots=True)
@@ -450,9 +471,16 @@ async def test_route_action_routes_each_adapter_config_to_its_handler() -> None:
 async def test_route_action_rejects_device_and_support_failures() -> None:
     """Unknown, blank, offline, and unsupported targets fail before handler or limits calls."""
     world = _build_world()
+    unobserved = DeviceInstance(world.online_a.adapter, "UAV-UNOBSERVED")
+    world.index.get_or_create_instance(
+        adapter=unobserved.adapter,
+        device_id=unobserved.device_id,
+        factory=lambda: unobserved,
+    )
     assert await _route_failure(world, NAVIGATE_UID, _goal("missing")) == "DEVICE_NOT_FOUND"
     assert await _route_failure(world, NAVIGATE_UID, _goal("")) == "DEVICE_NOT_FOUND"
     assert await _route_failure(world, NAVIGATE_UID, _goal("UAV-OFFLINE")) == "DEVICE_OFFLINE"
+    assert await _route_failure(world, NAVIGATE_UID, _goal("UAV-UNOBSERVED")) == "DEVICE_OFFLINE"
     assert await _route_failure(world, NAVIGATE_UID, _goal("UAV-NO-ACTION")) == "UNSUPPORTED_ACTION"
     assert await route_action(
         NAVIGATE_UID,
@@ -468,33 +496,22 @@ async def test_bound_action_callbacks_validate_and_stop_before_execution() -> No
     """Submission checks and both cancellation gates run before the explicit executor."""
     world = _build_world()
     captured = _CapturedCallbacks()
-    execute_calls: list[ActionRoute] = []
-
-    async def execute(
-        route: ActionRoute,
-        context: GoalContext[Any, Any],
-    ) -> Outcome[Any]:
-        del context
-        execute_calls.append(route)
-        return Outcome.succeeded(navigation_pb2.NavigateResult())
+    executor = _RecordingExecutor(execute_calls=[], cancel_calls=[])
 
     servers = bind_action_servers(
         node=cast(Node, _CapturingNode(captured)),
         index=world.index,
         declarations=world.declarations,
-        execute=execute,
+        executor=executor,
     )
     assert set(servers) == {NAVIGATE_UID, GENERIC_UID}
     assert captured.on_submit is not None
     assert captured.on_submit(_goal("UAV-A"))
     assert not captured.on_submit(_goal(""))
     assert captured.on_cancel is not None
-    assert captured.on_cancel(
-        cast(
-            GoalContext[Any, Any],
-            _GoalView(_goal("UAV-A"), cancel_on_read=1),
-        )
-    )
+    cancel_view = _GoalView(_goal("UAV-A"), cancel_on_read=1)
+    assert captured.on_cancel(cast(GoalContext[Any, Any], cancel_view))
+    assert executor.cancel_calls == [cancel_view.goal_id]
 
     assert captured.on_execute is not None
     pre_route = await captured.on_execute(
@@ -512,7 +529,83 @@ async def test_bound_action_callbacks_validate_and_stop_before_execution() -> No
         )
     )
     assert post_route == Outcome.canceled("USER_CANCEL")
-    assert execute_calls == []
+    assert executor.execute_calls == []
+
+    accepted = await captured.on_execute(
+        cast(
+            GoalContext[Any, Any],
+            _GoalView(_goal("UAV-A"), cancel_on_read=99),
+        )
+    )
+    assert accepted == Outcome.succeeded(navigation_pb2.NavigateResult())
+    assert len(executor.execute_calls) == 1
+
+
+def test_recheck_action_route_rejects_identity_state_and_support_changes() -> None:
+    """Post-acquisition recheck shares the exact route failure contract."""
+    world = _build_world()
+    route = ActionRoute(
+        uid=NAVIGATE_UID,
+        spec=NAVIGATE_SPEC,
+        instance=world.online_a,
+        handler=world.online_a.action_handler(NAVIGATE_UID),
+    )
+    assert recheck_action_route(route, index=world.index) is None
+
+    unregistered = DeviceInstance(world.online_a.adapter, "UAV-UNREGISTERED")
+    assert recheck_action_route(
+        ActionRoute(
+            uid=NAVIGATE_UID,
+            spec=NAVIGATE_SPEC,
+            instance=unregistered,
+            handler=world.online_a.action_handler(NAVIGATE_UID),
+        ),
+        index=world.index,
+    ) == ActionRouteFailure("DEVICE_NOT_FOUND")
+
+    unobserved = DeviceInstance(world.online_a.adapter, "UAV-UNOBSERVED")
+    world.index.get_or_create_instance(
+        adapter=unobserved.adapter,
+        device_id=unobserved.device_id,
+        factory=lambda: unobserved,
+    )
+    assert recheck_action_route(
+        ActionRoute(
+            uid=NAVIGATE_UID,
+            spec=NAVIGATE_SPEC,
+            instance=unobserved,
+            handler=world.online_a.action_handler(NAVIGATE_UID),
+        ),
+        index=world.index,
+    ) == ActionRouteFailure("DEVICE_OFFLINE")
+
+    world.index.update_state(
+        instance=world.online_a,
+        state=_state(
+            "UAV-A",
+            connected=False,
+            pose=_local_pose("map2", 10.0, 5.0),
+        ),
+    )
+    assert recheck_action_route(route, index=world.index) == ActionRouteFailure("DEVICE_OFFLINE")
+
+    world.index.update_state(
+        instance=world.online_a,
+        state=_state(
+            "UAV-A",
+            connected=True,
+            pose=_local_pose("map2", 10.0, 5.0),
+        ),
+    )
+    assert recheck_action_route(
+        ActionRoute(
+            uid=NAVIGATE_UID,
+            spec=NAVIGATE_SPEC,
+            instance=world.unsupported_a,
+            handler=world.online_a.action_handler(NAVIGATE_UID),
+        ),
+        index=world.index,
+    ) == ActionRouteFailure("UNSUPPORTED_ACTION")
 
 
 @pytest.mark.asyncio
