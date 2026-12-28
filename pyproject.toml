@@ -8,6 +8,7 @@ requires-python = ">=3.12,<3.13"
 dev = [
   "coverage[toml]==7.18.0",
   "grpcio-tools==1.86.1",
+  "httpx==0.28.1",
   "pre-commit==4.2.0",
   "pyright==1.1.414",
   "pytest==8.4.2",

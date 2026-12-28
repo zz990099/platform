@@ -1,5 +1,6 @@
 """Web Gateway public models, codecs, and static configuration."""
 
+from web_gateway.app import create_app
 from web_gateway.codec import (
     CodecError,
     InvalidTaskParamsError,
@@ -20,6 +21,8 @@ from web_gateway.config import (
     load_gateway_config,
     parse_gateway_config,
 )
+from web_gateway.devices import DeviceQueryPlatform, DeviceSnapshotService
+from web_gateway.errors import GatewayHttpError, stable_error_code
 from web_gateway.models import (
     DeviceJson,
     DevicesResponse,
@@ -40,6 +43,8 @@ from web_gateway.models import (
     TaskTypeJson,
     TaskTypesResponse,
 )
+from web_gateway.platform_client import EventConsumer, PlatformClient
+from web_gateway.runtime import GatewayRuntime
 
 __version__ = "0.1.0"
 
@@ -47,19 +52,25 @@ __all__ = [
     "CodecError",
     "DeviceJson",
     "DeviceQueryConfig",
+    "DeviceQueryPlatform",
+    "DeviceSnapshotService",
     "DeviceStateEvent",
     "DeviceStateJson",
     "DevicesResponse",
     "ErrorDetail",
     "ErrorResponse",
+    "EventConsumer",
     "FramesResponse",
     "GatewayConfig",
     "GatewayConfigError",
     "GatewayEvent",
+    "GatewayHttpError",
+    "GatewayRuntime",
     "InvalidTaskParamsError",
     "MessageCodec",
     "MessageRegistry",
     "PayloadErrorDetail",
+    "PlatformClient",
     "PoseJson",
     "ResourceJson",
     "SubmitTaskRequestJson",
@@ -74,9 +85,11 @@ __all__ = [
     "UnsupportedTaskTypeError",
     "WebSocketConfig",
     "__version__",
+    "create_app",
     "load_frame_graph",
     "load_gateway_config",
     "parse_gateway_config",
     "parse_json_document",
     "parse_json_object",
+    "stable_error_code",
 ]

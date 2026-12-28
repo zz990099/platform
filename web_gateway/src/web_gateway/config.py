@@ -40,6 +40,8 @@ class WebSocketConfig:
 class GatewayConfig:
     """Validated FrameGraph and local Web Gateway limits."""
 
+    site_id: str
+    router_endpoint: str
     frames_file: Path
     frames: FrameGraph
     device_queries: DeviceQueryConfig
@@ -50,7 +52,8 @@ class GatewayConfig:
         return FramesResponse.model_validate(self.frames.to_gateway_dict())
 
 
-_TOP_LEVEL_KEYS = frozenset({"frames_file", "device_queries", "websocket"})
+_TOP_LEVEL_KEYS = frozenset({"site_id", "router", "frames_file", "device_queries", "websocket"})
+_ROUTER_KEYS = frozenset({"endpoint"})
 _DEVICE_QUERY_KEYS = frozenset({"max_concurrency", "single_timeout_ms", "total_timeout_ms"})
 _WEBSOCKET_KEYS = frozenset({"queue_capacity"})
 
@@ -154,6 +157,10 @@ def parse_gateway_config(
     """Validate one in-memory Gateway configuration mapping."""
     top = _require_mapping(raw, label="Gateway config")
     _reject_unknown_keys(top, _TOP_LEVEL_KEYS, label="Gateway config")
+    site_id = _require_non_blank(top.get("site_id"), label="site_id")
+    router = _require_mapping(top.get("router"), label="router")
+    _reject_unknown_keys(router, _ROUTER_KEYS, label="router")
+    router_endpoint = _require_non_blank(router.get("endpoint"), label="router.endpoint")
     frames_file_text = _require_non_blank(top.get("frames_file"), label="frames_file")
     device_queries = _require_mapping(top.get("device_queries"), label="device_queries")
     _reject_unknown_keys(device_queries, _DEVICE_QUERY_KEYS, label="device_queries")
@@ -183,6 +190,8 @@ def parse_gateway_config(
     resolved_frames_file = (Path(base_dir) / frames_file_text).resolve()
     frames = load_frame_graph(resolved_frames_file)
     return GatewayConfig(
+        site_id=site_id,
+        router_endpoint=router_endpoint,
         frames_file=resolved_frames_file,
         frames=frames,
         device_queries=DeviceQueryConfig(

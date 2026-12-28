@@ -12,7 +12,8 @@ from google.protobuf import descriptor as protobuf_descriptor
 from google.protobuf import message
 
 from command_platform.devices.v1 import device_pb2
-from command_platform_sdk import ActionServer, ActiveGoalsError, Node, Publisher, ServiceSpec
+from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
+from command_platform_sdk import ActionServer, ActiveGoalsError, Node, Publisher
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from device_devkit import (
     DeclarationTable,
@@ -32,23 +33,8 @@ from device_manager.execution import ClaimedActionExecutor, ZenohResourceClaimSe
 from device_manager.index import DeviceIndex
 from device_manager.manager import DeviceManager
 
-_DEVICE_CATALOG_SERVICE = device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"]
-LIST_DEVICES_SPEC: ServiceSpec[
-    device_pb2.ListDevicesRequest,
-    device_pb2.ListDevicesReply,
-] = ServiceSpec(
-    _DEVICE_CATALOG_SERVICE.methods_by_name["ListDevices"],
-    device_pb2.ListDevicesRequest,
-    device_pb2.ListDevicesReply,
-)
-GET_DEVICE_SPEC: ServiceSpec[
-    device_pb2.GetDeviceRequest,
-    device_pb2.GetDeviceReply,
-] = ServiceSpec(
-    _DEVICE_CATALOG_SERVICE.methods_by_name["GetDevice"],
-    device_pb2.GetDeviceRequest,
-    device_pb2.GetDeviceReply,
-)
+LIST_DEVICES_SPEC = DEVICE_CATALOG_SERVICE_BINDINGS.list.spec
+GET_DEVICE_SPEC = DEVICE_CATALOG_SERVICE_BINDINGS.get.spec
 _ERROR_FIELD_TYPE = error_pb2.Error.DESCRIPTOR.full_name
 
 
@@ -264,8 +250,16 @@ def _create_runtime_entities(
     ) -> device_pb2.GetDeviceReply:
         return _get_device(index, request)
 
-    node.create_service("devices/list", LIST_DEVICES_SPEC, list_devices)
-    node.create_service("devices/get", GET_DEVICE_SPEC, get_device)
+    node.create_service(
+        DEVICE_CATALOG_SERVICE_BINDINGS.list.uid,
+        LIST_DEVICES_SPEC,
+        list_devices,
+    )
+    node.create_service(
+        DEVICE_CATALOG_SERVICE_BINDINGS.get.uid,
+        GET_DEVICE_SPEC,
+        get_device,
+    )
 
 
 class DeviceManagerRuntime:

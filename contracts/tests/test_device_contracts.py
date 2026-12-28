@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
-from typing import cast
+from typing import Any, cast
 
 import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory, timestamp_pb2
 
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
-from command_platform_sdk import ActionSpec, ServiceSpec
+from command_platform_contracts.devices.v1.bindings import (
+    DEVICE_CATALOG_SERVICE_BINDINGS,
+    DEVICE_GET_UID,
+    DEVICE_LIST_UID,
+    DEVICE_STATE_UID,
+    GET_DEVICE_SPEC,
+    LIST_DEVICES_SPEC,
+    DeviceCatalogServiceBindings,
+    DeviceServiceBinding,
+)
+from command_platform_sdk import ActionSpec, ContractValidationError, InvalidUidError, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import error_pb2
 
 pytestmark = pytest.mark.contract
@@ -179,6 +189,38 @@ def test_d01_device_messages_round_trip_and_preserve_presence() -> None:
     )
     assert missing.WhichOneof("outcome") == "error"
     assert missing.error.reason == "DEVICE_NOT_FOUND"
+
+
+def test_p602_public_device_catalog_bindings_and_negative_cases() -> None:
+    """P6-02: Device Manager and Gateway share one fixed DeviceCatalog binding."""
+    assert DEVICE_LIST_UID == "devices/list"
+    assert DEVICE_GET_UID == "devices/get"
+    assert DEVICE_STATE_UID == "devices/state"
+    assert DEVICE_CATALOG_SERVICE_BINDINGS.list.uid == DEVICE_LIST_UID
+    assert DEVICE_CATALOG_SERVICE_BINDINGS.get.uid == DEVICE_GET_UID
+    assert DEVICE_CATALOG_SERVICE_BINDINGS.state_uid == DEVICE_STATE_UID
+    assert DEVICE_CATALOG_SERVICE_BINDINGS.list.spec is LIST_DEVICES_SPEC
+    assert DEVICE_CATALOG_SERVICE_BINDINGS.get.spec is GET_DEVICE_SPEC
+    assert LIST_DEVICES_SPEC.contract == "command_platform.devices.v1.DeviceCatalog.ListDevices"
+    assert GET_DEVICE_SPEC.contract == "command_platform.devices.v1.DeviceCatalog.GetDevice"
+
+    with pytest.raises(InvalidUidError):
+        DeviceServiceBinding(" ", LIST_DEVICES_SPEC)
+    with pytest.raises(ContractValidationError, match="must be distinct"):
+        DeviceCatalogServiceBindings(
+            list=DEVICE_CATALOG_SERVICE_BINDINGS.list,
+            get=cast(Any, DEVICE_CATALOG_SERVICE_BINDINGS.list),
+        )
+    with pytest.raises(ContractValidationError, match="state event UID"):
+        DeviceCatalogServiceBindings(
+            list=DeviceServiceBinding(DEVICE_STATE_UID, LIST_DEVICES_SPEC),
+            get=DEVICE_CATALOG_SERVICE_BINDINGS.get,
+        )
+    with pytest.raises(ContractValidationError, match="must bind"):
+        DeviceCatalogServiceBindings(
+            list=cast(Any, DeviceServiceBinding(DEVICE_LIST_UID, GET_DEVICE_SPEC)),
+            get=DEVICE_CATALOG_SERVICE_BINDINGS.get,
+        )
 
 
 def test_d01_navigation_and_limits_messages_round_trip() -> None:
