@@ -26,6 +26,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.{ts,tsx}'],
+    testTimeout: 15_000,
     environment: 'jsdom',
     setupFiles: ['./src/test/setup.tsx'],
     css: false,

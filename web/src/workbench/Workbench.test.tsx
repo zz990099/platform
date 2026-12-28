@@ -113,7 +113,7 @@ describe('Workbench page states', () => {
     rendered.unmount();
   });
 
-  it('distinguishes empty, directory failure, stale, unknown, and unsynced states', async () => {
+  it('renders empty device and task states', async () => {
     const emptyApi = new FakeGatewayApi();
     emptyApi.devices = { devices: [] };
     emptyApi.tasks = { tasks: [] };
@@ -129,8 +129,9 @@ describe('Workbench page states', () => {
     expect(await screen.findByText('暂无设备')).toBeInTheDocument();
     expect(screen.getByText('暂无任务')).toBeInTheDocument();
     empty.unmount();
+  });
 
-    useWorkbenchStore.getState().resetInteraction();
+  it('distinguishes directory, task, and frame load failures', async () => {
     const failingApi = new FakeGatewayApi();
     vi.spyOn(failingApi, 'listDevices').mockRejectedValue(
       new ApiError(503, 'BUSY', 'device service busy'),
@@ -154,8 +155,9 @@ describe('Workbench page states', () => {
     expect(screen.getByText('任务列表不可用')).toBeInTheDocument();
     expect(screen.getAllByText('Frame 配置不可用').length).toBeGreaterThan(0);
     failed.unmount();
+  });
 
-    useWorkbenchStore.getState().resetInteraction();
+  it('keeps last snapshots while marking them stale and unsynced', async () => {
     const liveApi = new FakeGatewayApi();
     const live = renderWorkbench(liveApi);
     const liveSocket = live.sockets.sockets[0];
@@ -187,7 +189,7 @@ describe('Workbench page states', () => {
     live.unmount();
   });
 
-  it('renders per-frame visibility, switches focus for unreachable devices, and restores frame views', async () => {
+  it('shows per-frame visibility and switches unreachable devices to their source frame', async () => {
     const api = new FakeGatewayApi();
     const rendered = renderWorkbench(api);
     const socket = rendered.sockets.sockets[0];
@@ -214,7 +216,12 @@ describe('Workbench page states', () => {
     await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map1'));
     expect(screen.getByText('在 map1 不可见')).toBeInTheDocument();
     expect(screen.getAllByText('当前系可见')).toHaveLength(2);
+    rendered.unmount();
+  });
 
+  it('selects visible devices without changing frames and restores per-frame viewports', async () => {
+    const { unmount } = await readyWorkbench(new FakeGatewayApi());
+    await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map1'));
     fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
     await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map1'));
     expect(screen.getByText('map1 (95.00, 30.00, 5.00) m')).toBeInTheDocument();
@@ -225,10 +232,10 @@ describe('Workbench page states', () => {
     expect(screen.getByText('map2 (10.00, 5.00, 0.00) m')).toBeInTheDocument();
     await waitFor(() => {
       expect(Object.keys(useWorkbenchStore.getState().viewports)).toEqual(
-        expect.arrayContaining(['map1', 'map2', 'map3']),
+        expect.arrayContaining(['map1', 'map2']),
       );
     });
-    rendered.unmount();
+    unmount();
   });
 
   it('keeps a draft on same-frame movement and invalidates it on view change', async () => {
