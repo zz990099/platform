@@ -27,6 +27,7 @@ uv sync --all-packages --locked
 - `resource_manager/`：Resource Manager 内存仲裁与独立服务包，依赖 SDK、公共 contracts 与静态 PyYAML 配置解析，不依赖 utils、DevKit、Device Manager Core 或具体 Mock。
 - `adapters/mock/`：Mock 插件包，依赖 SDK、公共 contracts 与 DevKit，不导入 Device Manager Core。
 - `web_gateway/`：Web Gateway 应用包，依赖公开 SDK、contracts、utils 与 FastAPI/Pydantic/Uvicorn/PyYAML；禁止导入服务内部实现、Task 插件执行层和 `ActionClient`。
+- `web/`：React/TypeScript 工作台静态工程，只经 Gateway HTTP/WS 访问平台数据，不连接 Zenoh；开发与生产构建使用同源 `/api/v1`。
 - `contracts/src/command_platform_contracts/devices/v1/bindings.py` 是 DeviceCatalog 查询与 `devices/state` 的唯一公共绑定来源；Device Manager 与 Gateway 共用 `devices/list`、`devices/get`。
 - 后续 `task_devkit/` 仍是公开插件边界；业务服务不得把内部模块暴露成插件 API。
 
@@ -79,6 +80,14 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 ## Web Gateway
 
 `uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。
+
+## Web 工作台
+
+`web/` 固定 Node 18.20.8 与 pnpm 12.26.0，使用 React 18、TypeScript strict、Vite 6、Ant Design、TanStack Query、Zustand、Konva/react-konva 与 Vitest/React Testing Library。`pnpm run dev` 同时代理 HTTP 与 WebSocket 到 `GATEWAY_ORIGIN`（默认 `http://127.0.0.1:8080`）；生产构建写入 `web/dist/` 并从同源 `/api/v1` 取数。
+
+服务端业务缓存由 TanStack Query 持有，HTTP 结果和 WS 事件统一经 `src/state/` 纯函数合并；Zustand 只保存选择、连接状态、不可用提示与轨迹。根节点维护唯一 WebSocket，每次尝试换代使旧事件与旧查询回包失效；`ready` 后并行刷新四类快照，断线时保留旧数据并显示未同步。任务 revision 使用 BigInt 比较，设备连接与位姿独立合并，轨迹按设备保留最近 100 点。当前 UI 状态覆盖空态、错误、未知、过期、定位冲突和未同步；完整空间交互与任务提交按 P6-06、P6-07 推进。
+
+前端门禁命令为 `cd web && pnpm install --frozen-lockfile && pnpm run format:check && pnpm run lint && pnpm run typecheck && pnpm run test:coverage && pnpm run build`。Vitest 强制行/语句/函数 ≥90%、分支 ≥85%，并输出覆盖率 JSON 与 JUnit。
 
 ## 独立交付与示例
 

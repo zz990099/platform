@@ -57,6 +57,17 @@ jobs:
           version: "1.76.0"
           github_token: ${{ github.token }}
 
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "18.20.8"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: "12.26.0"
+          run_install: false
+
       - name: Synchronize and build workspace
         shell: bash
         run: |
@@ -75,6 +86,18 @@ jobs:
           set -euo pipefail
           uv run --locked pre-commit validate-config
           uv run --locked pre-commit run --all-files --show-diff-on-failure
+
+      - name: Verify web workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd web
+          pnpm install --frozen-lockfile
+          pnpm run format:check
+          pnpm run lint
+          pnpm run typecheck
+          pnpm run test:coverage
+          pnpm run build
 
       - name: Run tests with subprocess coverage
         shell: bash
@@ -130,6 +153,17 @@ jobs:
             .artifacts/phase1/independent-delivery.json
             .artifacts/phase2/independent-delivery.json
             .artifacts/phase5/task-plugin-delivery.json
+            web/coverage/coverage-final.json
+            web/coverage/coverage-summary.json
+            web/coverage/junit.xml
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload web build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: web-dist
+          path: web/dist/*
           if-no-files-found: error
           retention-days: 7
 

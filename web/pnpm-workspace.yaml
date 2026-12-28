@@ -1,0 +1,7 @@
+allowBuilds:
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@tanstack/query-core@5.109.0'
+  - '@tanstack/react-query@5.109.0'
+overrides:
+  brace-expansion@>=5.0.0 <6.0.0: 5.0.5
