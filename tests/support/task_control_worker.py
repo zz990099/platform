@@ -45,6 +45,7 @@ from tests.support.task_control_scenarios import (
     STAGE_TC_AFTER_SEND,
     STAGE_TC_BEFORE_CANCEL_SEND,
     STAGE_TC_BEFORE_SEND,
+    STAGE_TC_CANCEL_DENIED,
     STAGE_TC_CANCEL_REPLY,
     STAGE_TC_CLOSED,
     STAGE_TC_DROPPED_TERMINAL,
@@ -54,6 +55,7 @@ from tests.support.task_control_scenarios import (
     TAG_SUBMIT_UNKNOWN,
     TC_AFTER_SEND_TAGS,
     TC_BEFORE_SEND_TAGS,
+    TC_CANCEL_DENIED_TAGS,
     TC_DROP_TERMINAL_TAGS,
     TC_LATE_CANCEL_TAGS,
     TC_RESULT_TIMEOUT_COUNTS,
@@ -189,6 +191,15 @@ class _FaultHandle:
 
     async def result(self, *, timeout: float) -> Outcome[Any]:
         count = self._state.bump(self._state.result_calls, self._task_id)
+        _atomic_write_json(
+            self._state.control_dir / f"result-call-{self._task_id}-{count}.json",
+            {
+                "task_id": self._task_id,
+                "goal_id": str(self._real.goal_id),
+                "task_tag": self._tag,
+                "call": count,
+            },
+        )
         timeout_count = TC_RESULT_TIMEOUT_COUNTS.get(self._tag, 0)
         if count <= timeout_count:
             stage = f"{STAGE_TC_RESULT_TIMEOUT}-{count}"
@@ -206,6 +217,29 @@ class _FaultHandle:
 
     async def cancel(self, *, timeout: float = 2.0) -> action_pb2.CancelReply:
         count = self._state.bump(self._state.cancel_calls, self._task_id)
+        if self._tag in TC_CANCEL_DENIED_TAGS and count == 1:
+            reply = action_pb2.CancelReply(
+                decision=action_pb2.CANCEL_DECISION_DENIED,
+                reason="MOCK_DENIED",
+            )
+            _atomic_write_json(
+                reach_file(self._state.control_dir, STAGE_TC_CANCEL_DENIED, self._tag),
+                {
+                    "task_id": self._task_id,
+                    "goal_id": str(self._real.goal_id),
+                    "tag": self._tag,
+                    "call": count,
+                },
+            )
+            self._state.cancel_replies.append(
+                {
+                    "task_id": self._task_id,
+                    "tag": self._tag,
+                    "decision": _CANCEL_DECISION_NAMES[int(reply.decision)],
+                    "reason": reply.reason,
+                }
+            )
+            return reply
         if self._tag in TC_LATE_CANCEL_TAGS:
             stage = STAGE_TC_BEFORE_CANCEL_SEND
             _atomic_write_json(

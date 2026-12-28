@@ -33,6 +33,8 @@ DEVICE_MANAGER_CONFIG = SITE_FIXTURES / "device-manager.yaml"
 DEVICES_FIXTURE = SITE_FIXTURES / "devices.json"
 FRAMES_FIXTURE = SITE_FIXTURES / "frames.yaml"
 PHASE6_WORKER = Path(__file__).with_name("phase6_site_worker.py")
+PHASE6_TC_WORKER = ROOT / "tests" / "support" / "task_control_worker.py"
+PHASE6_GATEWAY_WORKER = Path(__file__).with_name("phase6_gateway_worker.py")
 
 SITE_ID = "phase6-site"
 EXPECTED_DEVICE_IDS = ("ROBOT-001", "UAV-001", "DOG-001")
@@ -132,8 +134,12 @@ class Phase6Site:
     _preview: ManagedWorker = field(repr=False)
     _resource_report_path: Path = field(repr=False)
     _device_report_path: Path = field(repr=False)
+    _task_control_report_path: Path | None = field(default=None, repr=False)
+    _gateway_metrics_path: Path | None = field(default=None, repr=False)
     resource_report: dict[str, object] | None = None
     device_report: dict[str, object] | None = None
+    task_control_report: dict[str, object] | None = None
+    gateway_metrics: dict[str, object] | None = None
 
     def get_json(
         self,
@@ -156,6 +162,7 @@ class Phase6Site:
         spec: str,
         report_path: Path,
         *,
+        grep: str | None = None,
         timeout_s: float = 120.0,
     ) -> str:
         """Run one Playwright real-site spec against the same-origin built UI."""
@@ -168,17 +175,22 @@ class Phase6Site:
                 "PLAYWRIGHT_JUNIT_OUTPUT": str(report_path.with_suffix(".junit.xml")),
             }
         )
+        if self._gateway_metrics_path is not None:
+            env["PHASE6_GATEWAY_METRICS"] = str(self._gateway_metrics_path)
+        command = [
+            "pnpm",
+            "exec",
+            "playwright",
+            "test",
+            "--config",
+            "playwright.real.config.ts",
+            spec,
+        ]
+        if grep is not None:
+            command.extend(["-g", grep])
         try:
             result = subprocess.run(
-                [
-                    "pnpm",
-                    "exec",
-                    "playwright",
-                    "test",
-                    "--config",
-                    "playwright.real.config.ts",
-                    spec,
-                ],
+                command,
                 cwd=ROOT / "web",
                 env=env,
                 check=False,
@@ -210,6 +222,10 @@ class Phase6Site:
         """Load the final sanitized worker reports after graceful exit."""
         self.resource_report = load_report(self._resource_report_path)
         self.device_report = load_report(self._device_report_path)
+        if self._task_control_report_path is not None:
+            self.task_control_report = load_report(self._task_control_report_path)
+        if self._gateway_metrics_path is not None:
+            self.gateway_metrics = load_report(self._gateway_metrics_path)
 
 
 @contextmanager
@@ -217,6 +233,10 @@ def start_phase6_site(
     *,
     endpoint: str,
     tmp_path: Path,
+    task_control_worker: bool = False,
+    device_faults: bool = False,
+    gateway_metrics: bool = False,
+    queue_capacity: int = 128,
 ) -> Generator[Phase6Site, None, None]:
     """Start Router clients, three services, real Gateway, and built Web preview."""
     runtime_dir = tmp_path / "runtime"
@@ -253,7 +273,7 @@ def start_phase6_site(
                 "single_timeout_ms": 1000,
                 "total_timeout_ms": 4000,
             },
-            "websocket": {"queue_capacity": 128},
+            "websocket": {"queue_capacity": queue_capacity},
         },
     )
 
@@ -262,6 +282,8 @@ def start_phase6_site(
     tc_ready = control_dir / "tc-ready.json"
     rm_report = control_dir / "rm-report.json"
     dm_report = control_dir / "dm-report.json"
+    tc_report = control_dir / "tc-report.json" if task_control_worker else None
+    gateway_metrics_path = control_dir / "gateway-metrics.json" if gateway_metrics else None
     gateway_port = reserve_loopback_port()
     preview_port = reserve_loopback_port()
     gateway_url = f"http://127.0.0.1:{gateway_port}"
@@ -314,15 +336,32 @@ def start_phase6_site(
                 str(dm_ready),
                 "--report",
                 str(dm_report),
+                *(["--faults"] if device_faults else []),
             ],
             control_dir=control_dir,
         )
         workers.append(dm_worker)
         wait_for_file(dm_ready, worker=dm_worker)
 
-        tc_worker = start_worker(
-            name="task-control",
-            command=[
+        tc_command = (
+            [
+                sys.executable,
+                str(PHASE6_TC_WORKER),
+                "--endpoint",
+                endpoint,
+                "--control-dir",
+                str(control_dir),
+                "--report",
+                str(tc_report),
+                "--ready-file",
+                str(tc_ready),
+                "--max-tasks",
+                "64",
+                "--result-timeout",
+                "60",
+            ]
+            if task_control_worker and tc_report is not None
+            else [
                 sys.executable,
                 "-m",
                 "task_control",
@@ -330,15 +369,31 @@ def start_phase6_site(
                 str(tc_config),
                 "--ready-file",
                 str(tc_ready),
-            ],
+            ]
+        )
+        tc_worker = start_worker(
+            name="task-control",
+            command=tc_command,
             control_dir=control_dir,
         )
         workers.append(tc_worker)
         wait_for_file(tc_ready, worker=tc_worker)
 
-        gateway_worker = start_worker(
-            name="web-gateway",
-            command=[
+        gateway_command = (
+            [
+                sys.executable,
+                str(PHASE6_GATEWAY_WORKER),
+                "--config",
+                str(gateway_config),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(gateway_port),
+                "--metrics",
+                str(gateway_metrics_path),
+            ]
+            if gateway_metrics and gateway_metrics_path is not None
+            else [
                 sys.executable,
                 "-m",
                 "web_gateway",
@@ -348,7 +403,11 @@ def start_phase6_site(
                 "127.0.0.1",
                 "--port",
                 str(gateway_port),
-            ],
+            ]
+        )
+        gateway_worker = start_worker(
+            name="web-gateway",
+            command=gateway_command,
             control_dir=control_dir,
         )
         workers.append(gateway_worker)
@@ -401,6 +460,8 @@ def start_phase6_site(
             _preview=preview,
             _resource_report_path=rm_report,
             _device_report_path=dm_report,
+            _task_control_report_path=tc_report,
+            _gateway_metrics_path=gateway_metrics_path,
         )
     except BaseException:
         if preview is not None:
