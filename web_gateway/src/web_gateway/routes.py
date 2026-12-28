@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, WebSocket
 from pydantic import ValidationError
 
 from web_gateway.codec import CodecError, parse_json_object
@@ -26,6 +26,7 @@ from web_gateway.tasks import TaskService
 from web_gateway.values import UINT32_MAX, validate_identifier
 
 _TASK_LIST_QUERY_KEYS = frozenset({"status", "task_type", "limit"})
+_WS_TRY_AGAIN_CODE = 1013
 _SUBMIT_OPENAPI_EXTRA: dict[str, Any] = {
     "requestBody": {
         "required": True,
@@ -72,6 +73,13 @@ def get_task_service(
             "gateway platform services are not ready",
         )
     return service
+
+
+def _get_websocket_runtime(websocket: WebSocket) -> GatewayRuntime:
+    runtime: object = websocket.app.state.runtime
+    if not isinstance(runtime, GatewayRuntime):
+        raise RuntimeError("Web Gateway runtime is not initialized")
+    return runtime
 
 
 async def _parse_submit_payload(request: Request) -> SubmitTaskRequestJson:
@@ -227,6 +235,15 @@ def create_router() -> APIRouter:
         service: Annotated[TaskService, Depends(get_task_service)],
     ) -> TaskInfoJson:
         return await service.get_task(task_id, refresh_result=True)
+
+    @router.websocket("/events")
+    async def events(websocket: WebSocket) -> None:
+        runtime = _get_websocket_runtime(websocket)
+        hub = runtime.event_hub
+        if not runtime.accepting or hub is None:
+            await websocket.close(code=_WS_TRY_AGAIN_CODE)
+            return
+        await hub.serve(websocket)
 
     return router
 

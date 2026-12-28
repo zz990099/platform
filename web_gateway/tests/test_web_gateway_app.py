@@ -415,6 +415,7 @@ def test_error_helpers_and_route_dependencies_cover_invalid_state() -> None:
     assert runtime.platform is None
     assert runtime.device_service is None
     assert runtime.task_service is None
+    assert runtime.event_hub is None
     assert runtime.accepting is False
     assert runtime.in_flight_count == 0
     with pytest.raises(GatewayHttpError) as unready:
@@ -442,6 +443,9 @@ async def test_runtime_start_is_single_use_and_close_is_idempotent(
     assert runtime.platform is fake
     assert runtime.device_service is not None
     assert runtime.task_service is not None
+    assert runtime.event_hub is not None
+    assert len(factory.event_consumers) == 1
+    assert callable(factory.event_consumers[0])
     with pytest.raises(RuntimeError, match="only start once"):
         await runtime.start()
     await runtime.close()
@@ -450,6 +454,7 @@ async def test_runtime_start_is_single_use_and_close_is_idempotent(
     assert runtime.platform is None
     assert runtime.device_service is None
     assert runtime.task_service is None
+    assert runtime.event_hub is None
     assert fake.closed
 
     unstarted = GatewayRuntime(_config(), MessageCodec())
@@ -501,6 +506,7 @@ async def test_runtime_start_closes_platform_if_task_service_creation_fails(
     assert runtime.platform is None
     assert runtime.device_service is None
     assert runtime.task_service is None
+    assert runtime.event_hub is None
 
 
 def test_cli_loads_config_and_runs_single_uvicorn_worker(

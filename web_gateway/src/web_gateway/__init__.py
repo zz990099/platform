@@ -24,6 +24,7 @@ from web_gateway.config import (
 )
 from web_gateway.devices import DeviceQueryPlatform, DeviceSnapshotService
 from web_gateway.errors import GatewayHttpError, stable_error_code
+from web_gateway.events import PublishedEvent, WebSocketHub, WebSocketLike
 from web_gateway.models import (
     DeviceJson,
     DevicesResponse,
@@ -75,6 +76,7 @@ __all__ = [
     "PayloadErrorDetail",
     "PlatformClient",
     "PoseJson",
+    "PublishedEvent",
     "ResourceJson",
     "SubmitTaskRequestJson",
     "TaskControlPlatform",
@@ -89,6 +91,8 @@ __all__ = [
     "UnknownTaskTypeError",
     "UnsupportedTaskTypeError",
     "WebSocketConfig",
+    "WebSocketHub",
+    "WebSocketLike",
     "__version__",
     "create_app",
     "load_frame_graph",

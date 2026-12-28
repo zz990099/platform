@@ -19,9 +19,10 @@ from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BI
 from command_platform_sdk import Node, ServiceClient, Subscription, open_session
 from web_gateway.codec import MessageCodec
 from web_gateway.config import GatewayConfig
+from web_gateway.events import PublishedEvent
 from web_gateway.models import DeviceStateEvent, TaskStateEvent
 
-type EventConsumer = Callable[[DeviceStateEvent | TaskStateEvent], None]
+type EventConsumer = Callable[[PublishedEvent], None]
 
 _LOGGER = logging.getLogger(__name__)
 

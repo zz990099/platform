@@ -41,6 +41,6 @@ docker compose -f infra/router/compose.yaml config --quiet
 - Phase 3：P3-01–P3-04 已完成五项资源 Service 契约与绑定、单进程内存仲裁、Withdraw/保留期/到期清理、Node 运行时、独立进程入口、mTLS/ACL 分离入口和多进程故障验收。[Resource Manager 示例](examples/resource_manager/README.md)提供配置与启动方式。
 - Phase 4：P4-01–P4-04 已实现统一 ActionServer 绑定、设备路由与参数检查、精确 Claim 申请/取消/条件释放、Mock 原始 Frame 导航、会话边界、协作停止与人工确认，以及真实 Resource Manager/Device Manager/测试客户端三进程仲裁、同任务多端点并发、跨任务互斥、跨进程故障注入和双设备并发（A4-01–A4-10）；代码与多进程验证进入 PR 闭环。
 - Phase 5：P5-01–P5-06 已实现公共任务消息与绑定、Task DevKit、`TaskRegistry`、内置 `MoveToTask`、独立插件交付验证、任务记录与幂等登记、容量和回收、唯一根 Action 跟踪、提交未知、取消竞争、结果等待与显式刷新、Node 进程装配、五个 Service、`tasks/state` 事件与受控关闭，以及四进程真实仲裁、故障注入、手动时钟和 A5-01–A5-12 回归。
-- Phase 6：P6-01–P6-03 已实现 `web_gateway` 公共模型/Protobuf 编解码、静态 Frame 与 Gateway 配置、lifespan 单 Node 装配（8 个 ServiceClient、2 个 LIVE 订阅、0 个 ActionClient）、有界设备/资源聚合、只读 `/frames` 与 `/devices` 路由、严格任务提交/列表/详情/取消/显式结果刷新、统一 HTTP 错误映射及请求关闭回收；P6-04–P6-09 仍待实施。
+- Phase 6：P6-01–P6-04 已实现 `web_gateway` 公共模型/Protobuf 编解码、静态 Frame 与 Gateway 配置、lifespan 单 Node 装配（8 个 ServiceClient、2 个 LIVE 订阅、0 个 ActionClient）、有界设备/资源聚合、9 个 HTTP 操作、统一任务/设备错误映射、`WS /api/v1/events` 有界广播与慢连接隔离、请求与事件关闭回收；P6-05–P6-09 仍待实施。
 - Phase 7–8：设计与实施方案已冻结，全部工程验收用例仍为 `NOT_STARTED`。
 - 仓库预检：已完成，后续工程改动均通过短分支与 PR 合并。

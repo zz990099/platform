@@ -17,6 +17,7 @@ def test_web_gateway_package_exports_contract_api() -> None:
     assert web_gateway.FramesResponse.__module__ == "web_gateway.models"
     assert set(web_gateway.__all__) >= {
         "MessageCodec",
+        "PublishedEvent",
         "GatewayConfig",
         "FramesResponse",
         "TASK_CALL_TIMEOUT_S",
@@ -24,5 +25,7 @@ def test_web_gateway_package_exports_contract_api() -> None:
         "TaskInfoJson",
         "TaskService",
         "TaskTypeCatalog",
+        "WebSocketHub",
+        "WebSocketLike",
         "task_status_value",
     }
