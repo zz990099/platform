@@ -81,6 +81,13 @@
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
+    },
+    {
+      "name": "web_gateway",
+      "include": ["web_gateway/src/web_gateway/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
     }
   ],
   "changed_lines_min": 90.0

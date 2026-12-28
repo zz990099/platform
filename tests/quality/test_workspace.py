@@ -16,6 +16,7 @@ import mock_adapter
 import resource_manager
 import task_control
 import task_devkit
+import web_gateway
 
 pytestmark = pytest.mark.unit
 
@@ -32,6 +33,7 @@ def test_public_package_modules_are_importable() -> None:
     assert resource_manager.__version__ == "0.1.0"
     assert task_control.__version__ == "0.1.0"
     assert task_devkit.__version__ == "0.1.0"
+    assert web_gateway.__version__ == "0.1.0"
 
 
 def test_distribution_metadata_matches_workspace_packages() -> None:
@@ -46,3 +48,4 @@ def test_distribution_metadata_matches_workspace_packages() -> None:
     assert version("command-platform-resource-manager") == "0.1.0"
     assert version("command-platform-task-control") == "0.1.0"
     assert version("command-platform-task-devkit") == "0.1.0"
+    assert version("command-platform-web-gateway") == "0.1.0"

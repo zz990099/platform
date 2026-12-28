@@ -1,0 +1,26 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-web-gateway"
+version = "0.1.0"
+description = "Web Gateway models, codecs, and static configuration for command_platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "command-platform-contracts==0.1.0",
+  "command-platform-sdk==0.1.0",
+  "command-platform-utils==0.1.0",
+  "fastapi==0.168.4",
+  "pydantic==2.14.4",
+  "pyyaml==6.0.3",
+  "uvicorn==0.58.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/web_gateway"]
+
+[tool.uv.sources]
+command-platform-contracts = { workspace = true }
+command-platform-sdk = { workspace = true }
+command-platform-utils = { workspace = true }

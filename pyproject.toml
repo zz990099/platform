@@ -32,6 +32,7 @@ members = [
   "task_devkit",
   "tasks/builtin",
   "utils",
+  "web_gateway",
 ]
 
 [tool.ruff]
@@ -49,6 +50,7 @@ src = [
   "task_devkit/src",
   "tasks/builtin/src",
   "utils/src",
+  "web_gateway/src",
   "scripts",
   "tests",
 ]
@@ -79,6 +81,7 @@ known-first-party = [
   "task_control",
   "task_devkit",
   "tests",
+  "web_gateway",
 ]
 
 [tool.pyright]
@@ -106,6 +109,8 @@ include = [
   "tasks/builtin/tests",
   "utils/src",
   "utils/tests",
+  "web_gateway/src",
+  "web_gateway/tests",
   "scripts",
   "tests",
 ]
@@ -130,6 +135,7 @@ testpaths = [
   "task_devkit",
   "tasks/builtin",
   "adapters/mock",
+  "web_gateway",
 ]
 norecursedirs = [".artifacts", ".venv", "build", "dist", "node_modules", "web"]
 addopts = ["-ra", "--strict-markers"]

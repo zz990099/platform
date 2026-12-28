@@ -1,0 +1,173 @@
+{
+  "list_types_response": {
+    "types": [
+      {
+        "task_type": "move_to",
+        "display_name": "前往目标位置",
+        "description": "控制指定设备前往给定坐标",
+        "params_type": "command_platform.tasks.v1.MoveToParams",
+        "feedback_type": "command_platform.devices.v1.NavigateFeedback",
+        "result_type": "command_platform.devices.v1.NavigateResult"
+      }
+    ]
+  },
+  "submit_request": {
+    "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
+    "task_type": "move_to",
+    "params": {
+      "device_id": "UAV-001",
+      "target": {
+        "local": {
+          "frame_id": "map2",
+          "x": 20.0,
+          "y": 35.0,
+          "z": 0.0
+        }
+      },
+      "speed_mps": 1.0
+    }
+  },
+  "pending_task_response": {
+    "summary": {
+      "task_id": "008e305f-858a-40ff-97ca-367535e997e0",
+      "task_type": "move_to",
+      "status": "PENDING",
+      "revision": "1",
+      "created_at": "2026-12-26T10:00:01Z"
+    },
+    "params": {
+      "device_id": "UAV-001",
+      "target": {
+        "local": {
+          "frame_id": "map2",
+          "x": 20.0,
+          "y": 35.0,
+          "z": 0.0
+        }
+      },
+      "speed_mps": 1.0
+    }
+  },
+  "running_task_response": {
+    "summary": {
+      "task_id": "008e305f-858a-40ff-97ca-367535e997e0",
+      "task_type": "move_to",
+      "status": "RUNNING",
+      "revision": "10",
+      "feedback": {
+        "remaining_distance_m": 31.622776601683793
+      },
+      "created_at": "2026-12-26T10:00:01Z",
+      "started_at": "2026-12-26T10:00:02Z"
+    },
+    "params": {
+      "device_id": "UAV-001",
+      "target": {
+        "local": {
+          "frame_id": "map2",
+          "x": 20.0,
+          "y": 35.0,
+          "z": 0.0
+        }
+      },
+      "speed_mps": 1.0
+    }
+  },
+  "finished_task_response": {
+    "summary": {
+      "task_id": "008e305f-858a-40ff-97ca-367535e997e0",
+      "task_type": "move_to",
+      "status": "SUCCEEDED",
+      "revision": "10",
+      "feedback": {
+        "remaining_distance_m": 0.0
+      },
+      "created_at": "2026-12-26T10:00:01Z",
+      "started_at": "2026-12-26T10:00:02Z",
+      "finished_at": "2026-12-26T10:00:05Z"
+    },
+    "params": {
+      "device_id": "UAV-001",
+      "target": {
+        "local": {
+          "frame_id": "map2",
+          "x": 20.0,
+          "y": 35.0,
+          "z": 0.0
+        }
+      },
+      "speed_mps": 1.0
+    },
+    "result": {
+      "final_position": {
+        "local": {
+          "frame_id": "map2",
+          "x": 20.0,
+          "y": 35.0,
+          "z": 0.0
+        }
+      },
+      "remaining_distance_m": 0.0
+    }
+  },
+  "list_response": {
+    "tasks": [
+      {
+        "task_id": "d4e8c7b9-2a6f-4e18-8c1a-6d9f0b2e3333",
+        "task_type": "move_to",
+        "status": "UNKNOWN",
+        "revision": "9007199254740993",
+        "reason": "SUBMISSION_UNKNOWN",
+        "created_at": "2026-12-26T10:00:20Z"
+      },
+      {
+        "task_id": "7b2e8a55-3bbd-4f0e-9c7e-2b8f64a1d111",
+        "task_type": "move_to",
+        "status": "RUNNING",
+        "revision": "9",
+        "feedback": {
+          "remaining_distance_m": 12.5
+        },
+        "created_at": "2026-12-26T10:00:10Z",
+        "started_at": "2026-12-26T10:00:11Z"
+      },
+      {
+        "task_id": "008e305f-858a-40ff-97ca-367535e997e0",
+        "task_type": "move_to",
+        "status": "SUCCEEDED",
+        "revision": "10",
+        "feedback": {
+          "remaining_distance_m": 0.0
+        },
+        "created_at": "2026-12-26T10:00:01Z",
+        "started_at": "2026-12-26T10:00:02Z",
+        "finished_at": "2026-12-26T10:00:05Z"
+      }
+    ]
+  },
+  "degraded_task_response": {
+    "summary": {
+      "task_id": "d4e8c7b9-2a6f-4e18-8c1a-6d9f0b2e3333",
+      "task_type": "move_to",
+      "status": "UNKNOWN",
+      "revision": "9007199254740993",
+      "reason": "RESULT_UNAVAILABLE",
+      "feedback_error": {
+        "code": "PAYLOAD_TYPE_UNAVAILABLE",
+        "message": "payload type 'example.v1.FutureFeedback' is not installed by the gateway",
+        "type_name": "example.v1.FutureFeedback"
+      },
+      "created_at": "2026-12-26T10:00:20Z"
+    },
+    "params_error": {
+      "code": "PAYLOAD_TYPE_UNAVAILABLE",
+      "message": "payload type 'example.v1.FutureParams' is not installed by the gateway",
+      "type_name": "example.v1.FutureParams"
+    },
+    "result_error": {
+      "code": "PAYLOAD_DECODE_FAILED",
+      "message": "protobuf Any payload bytes could not be decoded",
+      "type_name": "command_platform.devices.v1.NavigateResult"
+    }
+  }
+}

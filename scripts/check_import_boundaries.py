@@ -124,6 +124,23 @@ FORBIDDEN: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
+    "web_gateway/src": frozenset(
+        {
+            "builtin_tasks",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+        }
+    ),
+}
+
+FORBIDDEN_SYMBOLS: dict[str, dict[str, frozenset[str]]] = {
+    "web_gateway/src": {
+        "command_platform_sdk": frozenset({"ActionClient"}),
+    },
 }
 
 
@@ -137,6 +154,41 @@ def imported_roots(tree: ast.AST) -> list[tuple[int, str]]:
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             imports.append((node.lineno, node.module.split(".", 1)[0]))
     return imports
+
+
+def forbidden_symbol_violations(
+    tree: ast.AST,
+    *,
+    rules: dict[str, frozenset[str]],
+) -> list[tuple[int, str]]:
+    """Return banned symbols imported from restricted modules."""
+    violations: list[tuple[int, str]] = []
+    module_aliases: dict[str, str] = {}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name in rules:
+                    module_aliases[alias.asname or alias.name] = alias.name
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            forbidden = rules.get(node.module)
+            if forbidden is None:
+                continue
+            for alias in node.names:
+                if alias.name in forbidden:
+                    violations.append((node.lineno, f"{node.module}.{alias.name}"))
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in module_aliases
+        ):
+            module_name = module_aliases[node.value.id]
+            forbidden = rules.get(module_name)
+            if forbidden is not None and node.attr in forbidden:
+                violations.append((node.lineno, f"{module_name}.{node.attr}"))
+    return violations
 
 
 def collect_violations(root: Path) -> tuple[int, list[str]]:
@@ -154,6 +206,10 @@ def collect_violations(root: Path) -> tuple[int, list[str]]:
             for line, imported_root in imported_roots(tree):
                 if imported_root in forbidden_roots:
                     violations.append(f"{relative}:{line}: forbidden import root {imported_root!r}")
+            symbol_rules = FORBIDDEN_SYMBOLS.get(source_name)
+            if symbol_rules is not None:
+                for line, symbol in forbidden_symbol_violations(tree, rules=symbol_rules):
+                    violations.append(f"{relative}:{line}: forbidden import symbol {symbol!r}")
     return file_count, violations
 
 

@@ -1,0 +1,7 @@
+frames_file: ../../configs/frames.yaml
+device_queries:
+  max_concurrency: 8
+  single_timeout_ms: 500
+  total_timeout_ms: 2000
+websocket:
+  queue_capacity: 128
