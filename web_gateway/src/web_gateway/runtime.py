@@ -12,6 +12,7 @@ from web_gateway.devices import DeviceSnapshotService
 from web_gateway.errors import GatewayHttpError
 from web_gateway.models import FramesResponse
 from web_gateway.platform_client import EventConsumer, PlatformClient
+from web_gateway.tasks import TaskService
 
 
 class GatewayRuntime:
@@ -22,6 +23,7 @@ class GatewayRuntime:
         self._codec = codec
         self._platform: PlatformClient | None = None
         self._device_service: DeviceSnapshotService | None = None
+        self._task_service: TaskService | None = None
         self._inflight: set[asyncio.Task[object]] = set()
         self._accepting = False
         self._started = False
@@ -46,6 +48,11 @@ class GatewayRuntime:
     def device_service(self) -> DeviceSnapshotService | None:
         """Return the lifespan-scoped device snapshot service."""
         return self._device_service
+
+    @property
+    def task_service(self) -> TaskService | None:
+        """Return the lifespan-scoped task service."""
+        return self._task_service
 
     @property
     def accepting(self) -> bool:
@@ -79,6 +86,7 @@ class GatewayRuntime:
                     site_id=self._config.site_id,
                     config=self._config.device_queries,
                 )
+                task_service = TaskService(platform, self._codec)
             except BaseException:
                 await platform.close()
                 raise
@@ -87,6 +95,7 @@ class GatewayRuntime:
             raise
         self._platform = platform
         self._device_service = device_service
+        self._task_service = task_service
         self._accepting = True
 
     @asynccontextmanager
@@ -123,6 +132,7 @@ class GatewayRuntime:
         platform = self._platform
         self._platform = None
         self._device_service = None
+        self._task_service = None
         if platform is not None:
             await platform.close()
 

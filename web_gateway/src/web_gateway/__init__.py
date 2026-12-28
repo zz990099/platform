@@ -11,6 +11,7 @@ from web_gateway.codec import (
     UnsupportedTaskTypeError,
     parse_json_document,
     parse_json_object,
+    task_status_value,
 )
 from web_gateway.config import (
     DeviceQueryConfig,
@@ -45,10 +46,12 @@ from web_gateway.models import (
 )
 from web_gateway.platform_client import EventConsumer, PlatformClient
 from web_gateway.runtime import GatewayRuntime
+from web_gateway.tasks import TASK_CALL_TIMEOUT_S, TaskControlPlatform, TaskService
 
 __version__ = "0.1.0"
 
 __all__ = [
+    "TASK_CALL_TIMEOUT_S",
     "CodecError",
     "DeviceJson",
     "DeviceQueryConfig",
@@ -74,8 +77,10 @@ __all__ = [
     "PoseJson",
     "ResourceJson",
     "SubmitTaskRequestJson",
+    "TaskControlPlatform",
     "TaskInfoJson",
     "TaskListResponse",
+    "TaskService",
     "TaskStateEvent",
     "TaskSummaryJson",
     "TaskTypeCatalog",
@@ -92,4 +97,5 @@ __all__ = [
     "parse_json_document",
     "parse_json_object",
     "stable_error_code",
+    "task_status_value",
 ]

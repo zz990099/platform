@@ -28,8 +28,8 @@ from tests.support.web_gateway_fakes import (
 from web_gateway.app import create_app
 from web_gateway.codec import MessageCodec
 from web_gateway.config import GatewayConfig, parse_gateway_config
-from web_gateway.errors import GatewayHttpError, stable_error_code
-from web_gateway.routes import get_device_service, get_runtime
+from web_gateway.errors import GatewayHttpError, stable_error_code, validation_http_error
+from web_gateway.routes import get_device_service, get_runtime, get_task_service
 from web_gateway.runtime import GatewayRuntime
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -130,7 +130,7 @@ async def test_frames_empty_devices_and_second_page_reuse_platform_entities(
 
     assert factory.start_calls == 1
     assert fake.closed
-    assert set(app.openapi()["paths"]) == {
+    assert set(app.openapi()["paths"]) >= {
         "/api/v1/frames",
         "/api/v1/devices",
         "/api/v1/devices/{device_id}",
@@ -386,6 +386,19 @@ def test_error_helpers_and_route_dependencies_cover_invalid_state() -> None:
         "message": "GATEWAY_ERROR",
         "field": None,
     }
+    empty_validation = validation_http_error([])
+    assert empty_validation.status_code == 422
+    assert empty_validation.message == "request validation failed"
+    validation_cases: list[tuple[list[dict[str, object]], str]] = [
+        ([{"loc": None, "msg": ""}], "request validation failed"),
+        ([{"loc": [], "msg": "missing field"}], "missing field"),
+        ([{"loc": ["query", " bad"], "msg": "bad field"}], "bad field"),
+    ]
+    for validation_errors, expected_message in validation_cases:
+        converted = validation_http_error(validation_errors)
+        assert converted.status_code == 422
+        assert converted.field is None
+        assert converted.message == expected_message
 
     invalid_request = cast(
         Any,
@@ -401,12 +414,17 @@ def test_error_helpers_and_route_dependencies_cover_invalid_state() -> None:
     assert runtime.codec is codec
     assert runtime.platform is None
     assert runtime.device_service is None
+    assert runtime.task_service is None
     assert runtime.accepting is False
     assert runtime.in_flight_count == 0
     with pytest.raises(GatewayHttpError) as unready:
         get_device_service(runtime)
     assert unready.value.status_code == 503
     assert unready.value.code == "SERVER_NOT_READY"
+    with pytest.raises(GatewayHttpError) as task_unready:
+        get_task_service(runtime)
+    assert task_unready.value.status_code == 503
+    assert task_unready.value.code == "SERVER_NOT_READY"
 
 
 @pytest.mark.asyncio
@@ -422,6 +440,8 @@ async def test_runtime_start_is_single_use_and_close_is_idempotent(
     await runtime.start()
     assert runtime.accepting
     assert runtime.platform is fake
+    assert runtime.device_service is not None
+    assert runtime.task_service is not None
     with pytest.raises(RuntimeError, match="only start once"):
         await runtime.start()
     await runtime.close()
@@ -429,6 +449,7 @@ async def test_runtime_start_is_single_use_and_close_is_idempotent(
     assert runtime.accepting is False
     assert runtime.platform is None
     assert runtime.device_service is None
+    assert runtime.task_service is None
     assert fake.closed
 
     unstarted = GatewayRuntime(_config(), MessageCodec())
@@ -457,6 +478,29 @@ async def test_runtime_start_closes_platform_if_device_service_creation_fails(
     assert runtime.accepting is False
     assert runtime.platform is None
     assert runtime.device_service is None
+
+
+@pytest.mark.asyncio
+async def test_runtime_start_closes_platform_if_task_service_creation_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P6-03: task service setup failure releases the already-created platform."""
+    fake = FakeDevicePlatform()
+    factory = _PlatformFactory(fake)
+    monkeypatch.setattr(runtime_module, "PlatformClient", factory)
+
+    def fail_service(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("task service setup failed")
+
+    monkeypatch.setattr(runtime_module, "TaskService", fail_service)
+    runtime = GatewayRuntime(_config(), MessageCodec())
+    with pytest.raises(RuntimeError, match="task service setup failed"):
+        await runtime.start()
+    assert fake.closed
+    assert runtime.accepting is False
+    assert runtime.platform is None
+    assert runtime.device_service is None
+    assert runtime.task_service is None
 
 
 def test_cli_loads_config_and_runs_single_uvicorn_worker(

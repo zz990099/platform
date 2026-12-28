@@ -8,11 +8,12 @@ from contextlib import asynccontextmanager
 from typing import cast
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from starlette.responses import JSONResponse, Response
 
 from web_gateway.codec import MessageCodec
 from web_gateway.config import GatewayConfig
-from web_gateway.errors import GatewayHttpError
+from web_gateway.errors import GatewayHttpError, validation_http_error
 from web_gateway.routes import create_router
 from web_gateway.runtime import GatewayRuntime
 
@@ -31,6 +32,14 @@ async def _gateway_error_handler(
     exc: Exception,
 ) -> JSONResponse:
     return _error_response(cast(GatewayHttpError, exc))
+
+
+async def _request_validation_error_handler(
+    _request: Request,
+    exc: Exception,
+) -> JSONResponse:
+    validation_exc = cast(RequestValidationError, exc)
+    return _error_response(validation_http_error(validation_exc.errors()))
 
 
 async def _unexpected_error_handler(
@@ -67,6 +76,7 @@ def create_app(config: GatewayConfig) -> FastAPI:
     )
     app.state.runtime = runtime
     app.add_exception_handler(GatewayHttpError, _gateway_error_handler)
+    app.add_exception_handler(RequestValidationError, _request_validation_error_handler)
     app.add_exception_handler(Exception, _unexpected_error_handler)
 
     @app.middleware("http")

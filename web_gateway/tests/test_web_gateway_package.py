@@ -19,6 +19,10 @@ def test_web_gateway_package_exports_contract_api() -> None:
         "MessageCodec",
         "GatewayConfig",
         "FramesResponse",
+        "TASK_CALL_TIMEOUT_S",
+        "TaskControlPlatform",
         "TaskInfoJson",
+        "TaskService",
         "TaskTypeCatalog",
+        "task_status_value",
     }
