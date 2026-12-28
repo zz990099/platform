@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from typing import Any, cast
+
 import pytest
 
 from command_platform.devices.v1 import device_pb2, navigation_pb2
-from command_platform_sdk import ServiceSpec
+from command_platform_sdk import ActiveGoalsError, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from device_devkit import (
     AdapterContext,
@@ -14,7 +16,7 @@ from device_devkit import (
     DeviceInstance,
     EventPublishError,
 )
-from device_manager import DeviceIndex, runtime
+from device_manager import DeviceIndex, DeviceManagerConfig, DeviceManagerRuntime, runtime
 
 pytestmark = pytest.mark.unit
 
@@ -33,6 +35,63 @@ GET_LIMITS_SPEC: ServiceSpec[
 class _Resources:
     def get(self, name: str) -> object:
         raise KeyError(name)
+
+
+class _ActiveActionServer:
+    def __init__(self) -> None:
+        self.unfinished_goal_count = 1
+
+
+class _NodeStub:
+    def __init__(self) -> None:
+        self.close_calls = 0
+
+    async def close(self) -> None:
+        self.close_calls += 1
+
+
+class _ManagerStub:
+    def __init__(self) -> None:
+        self.stop_adapters_calls = 0
+        self.close_resources_calls = 0
+
+    async def stop_adapters(self) -> None:
+        self.stop_adapters_calls += 1
+
+    async def close_resources(self) -> None:
+        self.close_resources_calls += 1
+
+
+@pytest.mark.asyncio
+async def test_runtime_close_preserves_inflight_goals_before_stopping_adapters() -> None:
+    """Active Action Goals reject close without stopping sessions or resource clients."""
+    server = _ActiveActionServer()
+    node = _NodeStub()
+    manager = _ManagerStub()
+    runtime_instance = DeviceManagerRuntime(
+        config=DeviceManagerConfig(resources=(), adapters=()),
+        session=cast(Any, object()),
+        node=cast(Any, node),
+        state_publisher=cast(Any, object()),
+        index=cast(Any, object()),
+        manager=cast(Any, manager),
+        action_servers={"navigation/navigate": cast(Any, server)},
+    )
+
+    with pytest.raises(ActiveGoalsError) as error:
+        await runtime_instance.close()
+    assert error.value.active_goals == {"navigation/navigate": 1}
+    assert not runtime_instance.is_closed
+    assert manager.stop_adapters_calls == 0
+    assert manager.close_resources_calls == 0
+    assert node.close_calls == 0
+
+    server.unfinished_goal_count = 0
+    await runtime_instance.close()
+    assert runtime_instance.is_closed
+    assert manager.stop_adapters_calls == 1
+    assert node.close_calls == 1
+    assert manager.close_resources_calls == 1
 
 
 @pytest.mark.asyncio
