@@ -55,6 +55,7 @@ class _Connection:
     queue: asyncio.Queue[str]
     sender_task: asyncio.Task[None] | None = None
     serve_task: asyncio.Task[None] | None = None
+    ready_dequeued: bool = False
     ready_delivered: bool = False
     closed: bool = False
     closing_code: int | None = None
@@ -168,8 +169,11 @@ class WebSocketHub:
         for connection in tuple(self._connections):
             if connection.closed:
                 continue
-            # One slot is reserved for the ready control frame until it is sent.
-            limit = self._queue_capacity if connection.ready_delivered else self._queue_capacity + 1
+            # The queue holds the ready control frame until the sender dequeues it.
+            # While ready is in flight, only broadcast events count against capacity.
+            limit = self._queue_capacity
+            if not connection.ready_dequeued:
+                limit += 1
             if connection.queue.qsize() >= limit:
                 if connection.ready_delivered:
                     self._overflow_connection(connection)
@@ -191,6 +195,8 @@ class WebSocketHub:
         try:
             while True:
                 payload = await connection.queue.get()
+                if first_frame:
+                    connection.ready_dequeued = True
                 await connection.websocket.send_text(payload)
                 if first_frame:
                     connection.ready_delivered = True

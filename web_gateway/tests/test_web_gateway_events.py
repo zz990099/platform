@@ -242,17 +242,20 @@ async def test_hub_handles_accept_and_send_failures_and_reserves_ready_slot() ->
     assert send_failure.close_codes == [1011]
     await send_hub.close()
 
-    reserve_hub = WebSocketHub(queue_capacity=1)
+    reserve_hub = WebSocketHub(queue_capacity=2)
     reserved = FakeWebSocket(pause_after=0)
     reserve_task = asyncio.create_task(reserve_hub.serve(reserved))
     await asyncio.wait_for(reserved.paused_started.wait(), timeout=2.0)
+    reserve_hub.publish(DEVICE_EVENT)
     reserve_hub.publish(DEVICE_EVENT)
     reserve_hub.publish(DEVICE_EVENT)
     assert reserve_hub.connection_count == 1
     assert reserved.close_codes == []
 
     reserved.send_gate.set()
-    await _wait_sent(reserved, 2)
+    await _wait_sent(reserved, 3)
+    await asyncio.sleep(0)
+    assert len(reserved.sent) == 3
     await reserve_hub.close()
     await asyncio.wait_for(reserve_task, timeout=2.0)
     assert reserved.close_codes == [1001]
