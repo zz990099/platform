@@ -1,12 +1,11 @@
-"""Synchronous task registration, lookup, capacity, and retention manager."""
+"""In-memory task registration and single-root Action tracking."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import math
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Protocol, cast
@@ -16,14 +15,21 @@ from google.protobuf import any_pb2, message, timestamp_pb2
 
 from command_platform.common.v1 import task_pb2 as common_task_pb2
 from command_platform.tasks.v1 import task_control_pb2, task_pb2
-from task_control.models import TaskRecord
+from command_platform_sdk import (
+    ActionCallError,
+    ActionResultTimeoutError,
+    ActionUnknownGoalError,
+    Outcome,
+    SubmissionUnknown,
+)
+from command_platform_sdk.platform.contract.v1 import action_pb2
+from task_control.models import ActionClientLike, GoalHandleLike, TaskRecord
 from task_control.registry import TaskRegistry
 from task_devkit import InvalidTaskParams, TaskDefinition
 
-type TaskExecution = Callable[
-    [str, TaskDefinition[Any, Any], message.Message],
-    Coroutine[Any, Any, None],
-]
+_DEFAULT_SUBMIT_TIMEOUT_S = 2.0
+_DEFAULT_CANCEL_TIMEOUT_S = 2.0
+_DEFAULT_RESULT_WAIT_TIMEOUT_S = 3600.0
 
 
 class _HeaderCarrier(Protocol):
@@ -61,6 +67,13 @@ _TERMINAL_STATUSES = frozenset(
         task_pb2.TASK_STATUS_SUCCEEDED,
         task_pb2.TASK_STATUS_FAILED,
         task_pb2.TASK_STATUS_CANCELED,
+    }
+)
+_ACTIVE_STATUSES = frozenset(
+    {
+        task_pb2.TASK_STATUS_PENDING,
+        task_pb2.TASK_STATUS_RUNNING,
+        task_pb2.TASK_STATUS_CANCELING,
     }
 )
 _STOP_STATUSES = frozenset[int]({*_TERMINAL_STATUSES, task_pb2.TASK_STATUS_UNKNOWN})
@@ -103,41 +116,82 @@ def _plugin_name(definition: TaskDefinition[Any, Any]) -> str:
 
 
 class TaskManager:
-    """Own tasks, idempotent request keys, capacity, and retention cleanup."""
+    """Own task records, root Action tracking, cancellation, and retention."""
 
     def __init__(
         self,
         registry: TaskRegistry,
         *,
+        clients: Mapping[str, ActionClientLike],
         max_tasks: int,
         result_timeout_s: float,
-        execution: TaskExecution,
+        submit_timeout_s: float = _DEFAULT_SUBMIT_TIMEOUT_S,
+        cancel_timeout_s: float = _DEFAULT_CANCEL_TIMEOUT_S,
+        result_wait_timeout_s: float = _DEFAULT_RESULT_WAIT_TIMEOUT_S,
+        publisher: Callable[[task_pb2.TaskSummary], None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
         uuid_factory: Callable[[], UUID] = uuid4,
     ) -> None:
-        if not callable(execution):
-            raise TypeError("execution must be callable")
         if not callable(clock):
             raise TypeError("clock must be callable")
         if not callable(wall_clock):
             raise TypeError("wall_clock must be callable")
         if not callable(uuid_factory):
             raise TypeError("uuid_factory must be callable")
+        if publisher is not None and not callable(publisher):
+            raise TypeError("publisher must be callable")
         self._registry = registry
+        self._clients = self._validate_clients(registry, clients)
         self._max_tasks = _require_positive_int(max_tasks, label="max_tasks")
         self._result_timeout_s = _require_positive_float(
             result_timeout_s,
             label="result_timeout_s",
         )
-        self._execution = execution
+        self._submit_timeout_s = _require_positive_float(
+            submit_timeout_s,
+            label="submit_timeout_s",
+        )
+        self._cancel_timeout_s = _require_positive_float(
+            cancel_timeout_s,
+            label="cancel_timeout_s",
+        )
+        self._result_wait_timeout_s = _require_positive_float(
+            result_wait_timeout_s,
+            label="result_wait_timeout_s",
+        )
+        self._publisher = publisher
         self._clock = clock
         self._wall_clock = wall_clock
         self._uuid_factory = uuid_factory
         self._tasks: dict[str, TaskRecord] = {}
         self._requests: dict[str, str] = {}
+        self._background_tasks: set[asyncio.Task[None]] = set()
         self._next_order = 0
         self._accepting = True
+
+    @staticmethod
+    def _validate_clients(
+        registry: TaskRegistry,
+        clients: Mapping[str, ActionClientLike],
+    ) -> dict[str, ActionClientLike]:
+        expected = registry.action_specs
+        if set(clients) != set(expected):
+            missing = sorted(set(expected) - set(clients))
+            extra = sorted(set(clients) - set(expected))
+            raise ValueError(
+                f"clients must exactly match registered Action UIDs; "
+                f"missing={missing!r}, extra={extra!r}"
+            )
+        validated: dict[str, ActionClientLike] = {}
+        for uid, spec in expected.items():
+            client = clients[uid]
+            actual_uid: object = getattr(client, "uid", None)
+            actual_spec: object = getattr(client, "spec", None)
+            if actual_uid != uid or actual_spec != spec:
+                raise ValueError(f"client for Action UID {uid!r} does not match registry")
+            validated[uid] = client
+        return validated
 
     @property
     def accepting(self) -> bool:
@@ -149,7 +203,8 @@ class TaskManager:
         self._accepting = False
 
     def submit(
-        self, request: task_control_pb2.SubmitTaskRequest
+        self,
+        request: task_control_pb2.SubmitTaskRequest,
     ) -> task_control_pb2.SubmitTaskResponse:
         """Validate, deduplicate, register, and schedule one task synchronously."""
         request_id = request.request_id
@@ -215,10 +270,11 @@ class TaskManager:
         self._requests[request_id] = task_id
         self._start_execution(record, definition, goal)
         self._assert_consistent()
+        self._publish(record)
         return task_control_pb2.SubmitTaskResponse(task=self._task_info(record))
 
     def get(self, request: task_control_pb2.GetTaskRequest) -> task_control_pb2.GetTaskResponse:
-        """Return one current TaskInfo snapshot without refreshing a result wait."""
+        """Return one current TaskInfo snapshot; refresh only when explicitly requested."""
         task_id = request.task_id
         if not task_id.strip():
             raise TaskControlError(
@@ -232,7 +288,32 @@ class TaskManager:
                 TaskControlReason.TASK_NOT_FOUND,
                 f"task {task_id!r} was not found",
             )
+        if request.refresh_result:
+            self._maybe_refresh_result(record)
         response = task_control_pb2.GetTaskResponse(task=self._task_info(record))
+        self._assert_consistent()
+        return response
+
+    def cancel(
+        self,
+        request: task_control_pb2.CancelTaskRequest,
+    ) -> task_control_pb2.CancelTaskResponse:
+        """Record one cooperative cancellation intent without waiting for stop."""
+        task_id = request.task_id
+        if not task_id.strip():
+            raise TaskControlError(
+                TaskControlReason.INVALID_REQUEST,
+                "task_id must be a non-empty string",
+            )
+        self._begin_operation()
+        record = self._tasks.get(task_id)
+        if record is None:
+            raise TaskControlError(
+                TaskControlReason.TASK_NOT_FOUND,
+                f"task {task_id!r} was not found",
+            )
+        self._request_cancel(record)
+        response = task_control_pb2.CancelTaskResponse(task=self._task_info(record))
         self._assert_consistent()
         return response
 
@@ -359,25 +440,247 @@ class TaskManager:
         definition: TaskDefinition[Any, Any],
         goal: message.Message,
     ) -> None:
-        coroutine: Coroutine[Any, Any, None] | None = None
+        coroutine = self._execute(record, definition, goal)
         try:
-            coroutine = self._execution(record.task_id, definition, goal)
-            if not inspect.iscoroutine(coroutine):
-                raise TypeError("execution must return a coroutine")
-            record.execution_task = asyncio.create_task(coroutine)
+            task = asyncio.create_task(coroutine)
         except Exception as exc:
-            if inspect.iscoroutine(coroutine):
-                coroutine.close()
+            coroutine.close()
             self._remove_record(record)
             raise TaskControlError(
                 TaskControlReason.INTERNAL_ERROR,
                 f"failed to schedule task execution: {type(exc).__name__}: {exc}",
             ) from exc
         except BaseException:
-            if inspect.iscoroutine(coroutine):
-                coroutine.close()
+            coroutine.close()
             self._remove_record(record)
             raise
+        record.execution_task = task
+        self._track_task(task)
+
+    async def _execute(
+        self,
+        record: TaskRecord,
+        definition: TaskDefinition[Any, Any],
+        goal: message.Message,
+    ) -> None:
+        current = asyncio.current_task()
+        try:
+            if not self._is_tracking(record):
+                return
+            record.submission_started = True
+            client = self._clients[definition.action_uid]
+
+            def on_feedback(feedback: message.Message) -> None:
+                self._on_feedback(record, feedback)
+
+            try:
+                handle = await client.send_goal(
+                    goal,
+                    feedback=on_feedback,
+                    timeout=self._submit_timeout_s,
+                )
+            except SubmissionUnknown:
+                self._commit_stop(
+                    record,
+                    task_pb2.TASK_STATUS_UNKNOWN,
+                    reason="SUBMISSION_UNKNOWN",
+                )
+                return
+            except Exception:
+                self._commit_stop(
+                    record,
+                    task_pb2.TASK_STATUS_UNKNOWN,
+                    reason="SUBMISSION_UNKNOWN",
+                )
+                return
+
+            if not self._is_tracking(record):
+                return
+            if not handle.accepted:
+                self._commit_stop(
+                    record,
+                    task_pb2.TASK_STATUS_FAILED,
+                    reason=handle.reason,
+                )
+                return
+
+            record.goal_handle = handle
+            record.started_at = self._timestamp()
+            record.status = (
+                task_pb2.TASK_STATUS_CANCELING
+                if record.cancel_requested
+                else task_pb2.TASK_STATUS_RUNNING
+            )
+            record.reason = ""
+            record.revision += 1
+            self._publish(record)
+            self._schedule_result_wait(record, handle)
+            if record.cancel_requested:
+                self._schedule_cancel(record, handle)
+        finally:
+            if record.execution_task is current:
+                record.execution_task = None
+
+    def _on_feedback(self, record: TaskRecord, feedback: message.Message) -> None:
+        if not self._is_tracking(record):
+            return
+        record.feedback = _copy_message(feedback)
+        record.revision += 1
+        self._publish(record)
+
+    def _request_cancel(self, record: TaskRecord) -> None:
+        if not self._is_tracking(record):
+            return
+        if not record.submission_started:
+            record.cancel_requested = True
+            self._commit_stop(
+                record,
+                task_pb2.TASK_STATUS_CANCELED,
+                reason="CANCELED_BEFORE_SUBMIT",
+            )
+            return
+        if not record.cancel_requested:
+            record.cancel_requested = True
+            record.status = task_pb2.TASK_STATUS_CANCELING
+            record.revision += 1
+            self._publish(record)
+        handle = record.goal_handle
+        if handle is not None and not record.cancel_attempted and record.cancel_task is None:
+            self._schedule_cancel(record, handle)
+
+    def _maybe_refresh_result(self, record: TaskRecord) -> None:
+        if not self._is_tracking(record):
+            return
+        if record.status not in (
+            task_pb2.TASK_STATUS_RUNNING,
+            task_pb2.TASK_STATUS_CANCELING,
+        ):
+            return
+        handle = record.goal_handle
+        if handle is None or record.result_wait_task is not None:
+            return
+        self._schedule_result_wait(record, handle)
+
+    def _schedule_result_wait(self, record: TaskRecord, handle: GoalHandleLike) -> bool:
+        coroutine = self._wait_for_result(record, handle)
+        try:
+            task = asyncio.create_task(coroutine)
+        except Exception:
+            coroutine.close()
+            return False
+        record.result_wait_task = task
+        self._track_task(task)
+        return True
+
+    async def _wait_for_result(self, record: TaskRecord, handle: GoalHandleLike) -> None:
+        current = asyncio.current_task()
+        try:
+            try:
+                outcome = await handle.result(timeout=self._result_wait_timeout_s)
+            except ActionResultTimeoutError:
+                self._set_reason(record, "RESULT_TIMEOUT")
+                return
+            except ActionUnknownGoalError:
+                self._commit_stop(
+                    record,
+                    task_pb2.TASK_STATUS_UNKNOWN,
+                    reason="RESULT_UNAVAILABLE",
+                )
+                return
+            except ActionCallError as exc:
+                self._set_reason(record, exc.reason or "RESULT_WAIT_FAILED")
+                return
+            except Exception:
+                self._set_reason(record, "RESULT_WAIT_FAILED")
+                return
+            if not self._is_tracking(record):
+                return
+            self._commit_outcome(record, outcome)
+        finally:
+            if record.result_wait_task is current:
+                record.result_wait_task = None
+
+    def _commit_outcome(self, record: TaskRecord, outcome: Outcome[Any]) -> None:
+        result = outcome.result
+        if result is not None and not isinstance(result, message.Message):
+            self._commit_stop(
+                record,
+                task_pb2.TASK_STATUS_FAILED,
+                reason="EXECUTION_ERROR",
+                stop_reason=outcome.stop_reason,
+            )
+            return
+        if outcome.status == action_pb2.GOAL_STATUS_SUCCEEDED:
+            if result is None:
+                self._commit_stop(
+                    record,
+                    task_pb2.TASK_STATUS_FAILED,
+                    reason="EXECUTION_ERROR",
+                    stop_reason=outcome.stop_reason,
+                )
+                return
+            status = task_pb2.TASK_STATUS_SUCCEEDED
+        elif outcome.status == action_pb2.GOAL_STATUS_CANCELED:
+            status = task_pb2.TASK_STATUS_CANCELED
+        elif outcome.status == action_pb2.GOAL_STATUS_ABORTED:
+            status = task_pb2.TASK_STATUS_FAILED
+        else:
+            self._commit_stop(
+                record,
+                task_pb2.TASK_STATUS_FAILED,
+                reason="EXECUTION_ERROR",
+                stop_reason=outcome.stop_reason,
+            )
+            return
+        self._commit_stop(
+            record,
+            status,
+            reason=outcome.reason,
+            result=result,
+            stop_reason=outcome.stop_reason,
+        )
+
+    def _schedule_cancel(self, record: TaskRecord, handle: GoalHandleLike) -> bool:
+        coroutine = self._run_cancel(record, handle)
+        try:
+            task = asyncio.create_task(coroutine)
+        except Exception:
+            coroutine.close()
+            record.cancel_attempted = False
+            return False
+        record.cancel_attempted = True
+        record.cancel_task = task
+        self._track_task(task)
+        return True
+
+    async def _run_cancel(self, record: TaskRecord, handle: GoalHandleLike) -> None:
+        current = asyncio.current_task()
+        try:
+            if not self._is_tracking(record):
+                return
+            try:
+                reply = await handle.cancel(timeout=self._cancel_timeout_s)
+            except Exception:
+                return
+            if not self._is_tracking(record):
+                return
+            if reply.decision == action_pb2.CANCEL_DECISION_DENIED and record.cancel_requested:
+                record.cancel_requested = False
+                record.cancel_attempted = False
+                record.status = task_pb2.TASK_STATUS_RUNNING
+                record.revision += 1
+                self._publish(record)
+        finally:
+            if record.cancel_task is current:
+                record.cancel_task = None
+
+    def _set_reason(self, record: TaskRecord, reason: str) -> bool:
+        if not self._is_tracking(record) or record.reason == reason:
+            return False
+        record.reason = reason
+        record.revision += 1
+        self._publish(record)
+        return True
 
     def _commit_stop(
         self,
@@ -387,9 +690,10 @@ class TaskManager:
         reason: str = "",
         result: message.Message | None = None,
         feedback: message.Message | None = None,
+        stop_reason: str | None = None,
     ) -> bool:
         """Commit one terminal or UNKNOWN stop-tracking state synchronously."""
-        if self._tasks.get(record.task_id) is not record or record.stopped_at is not None:
+        if not self._is_tracking(record):
             return False
         if status not in _STOP_STATUSES:
             raise ValueError("task status must be terminal or UNKNOWN")
@@ -403,9 +707,22 @@ class TaskManager:
             record.feedback = _copy_message(feedback)
         if status in _TERMINAL_STATUSES:
             record.finished_at = self._timestamp()
+        if stop_reason is not None:
+            record.stop_reason = stop_reason
         record.stopped_at = now
+        record.goal_handle = None
+        record.result_wait_task = None
+        record.cancel_task = None
+        record.execution_task = None
+        record.cancel_requested = False
+        record.cancel_attempted = False
         self._assert_consistent()
+        self._publish(record)
         return True
+
+    def _track_task(self, task: asyncio.Task[None]) -> None:
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
 
     def _begin_operation(self) -> float:
         now = self._now()
@@ -436,6 +753,20 @@ class TaskManager:
                 raise RuntimeError(f"task {task_id!r} is missing its request index entry")
             if record.task_id != task_id or record.revision < 1:
                 raise RuntimeError(f"task {task_id!r} has inconsistent record identity")
+            if record.status not in _ACTIVE_STATUSES and record.stopped_at is None:
+                raise RuntimeError(f"task {task_id!r} has a stop status without stopped_at")
+
+    def _is_tracking(self, record: TaskRecord) -> bool:
+        return self._tasks.get(record.task_id) is record and record.stopped_at is None
+
+    def _publish(self, record: TaskRecord) -> None:
+        if self._publisher is None:
+            return
+        snapshot = self._summary(record)
+        try:
+            self._publisher(snapshot)
+        except Exception:
+            return
 
     def _now(self) -> float:
         result = float(self._clock())
@@ -481,6 +812,5 @@ class TaskManager:
 __all__ = [
     "TaskControlError",
     "TaskControlReason",
-    "TaskExecution",
     "TaskManager",
 ]

@@ -16,7 +16,6 @@ def test_task_control_exports_version_and_registry_api() -> None:
         "TASK_PLUGIN_GROUP",
         "TaskControlError",
         "TaskControlReason",
-        "TaskExecution",
         "TaskManager",
         "TaskRegistry",
         "TaskRegistryError",
