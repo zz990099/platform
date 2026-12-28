@@ -1,0 +1,223 @@
+"""Unified ActionServer binding, device routing, and goal parameter checks."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any, Protocol, cast
+
+from google.protobuf import message
+
+from command_platform.common.v1 import task_pb2
+from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform_sdk import ActionServer, ActionSpec, GoalContext, Node, Outcome
+from device_devkit import ActionDeclaration, DeclarationTable, DeviceInstance
+from device_manager.index import DeviceIndex
+
+_NAVIGATE_UID = "navigation/navigate"
+_GET_LIMITS_UID = "navigation/get_limits"
+
+
+class _TaskGoal(Protocol):
+    header: task_pb2.TaskHeader
+    device_id: str
+
+
+type _DeviceActionHandler = Callable[
+    [DeviceInstance, GoalContext[Any, Any]],
+    Awaitable[Outcome[Any]],
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ActionRoute:
+    """Resolved Action declaration and exact online device target."""
+
+    uid: str
+    spec: ActionSpec[Any, Any, Any]
+    instance: DeviceInstance
+    handler: _DeviceActionHandler
+
+
+@dataclass(frozen=True, slots=True)
+class ActionRouteFailure:
+    """Condition that aborts an Action before any resource acquisition."""
+
+    reason: str
+
+
+type ActionExecutor = Callable[
+    [ActionRoute, GoalContext[Any, Any]],
+    Awaitable[Outcome[Any]],
+]
+
+
+def validate_action_submission(goal: message.Message) -> bool:
+    """Accept only Action goals with non-empty task_id and device_id."""
+    task_goal = cast(_TaskGoal, goal)
+    return bool(task_goal.header.task_id.strip()) and bool(task_goal.device_id.strip())
+
+
+async def route_action(
+    uid: str,
+    goal: message.Message,
+    *,
+    index: DeviceIndex,
+) -> ActionRoute | ActionRouteFailure:
+    """Resolve one Action target and validate action-specific parameters."""
+    task_goal = cast(_TaskGoal, goal)
+    device_id = task_goal.device_id
+    if not device_id.strip():
+        return ActionRouteFailure("DEVICE_NOT_FOUND")
+    instance = index.get(device_id)
+    if instance is None:
+        return ActionRouteFailure("DEVICE_NOT_FOUND")
+    state = index.get_state(device_id)
+    if state is None or not state.connected:
+        return ActionRouteFailure("DEVICE_OFFLINE")
+    if uid not in instance.supported_actions:
+        return ActionRouteFailure("UNSUPPORTED_ACTION")
+
+    validation_failure = await _validate_action_parameters(
+        uid=uid,
+        goal=goal,
+        instance=instance,
+        state=state,
+    )
+    if validation_failure is not None:
+        return validation_failure
+    return ActionRoute(
+        uid=uid,
+        spec=instance.action_spec(uid),
+        instance=instance,
+        handler=instance.action_handler(uid),
+    )
+
+
+async def _validate_action_parameters(
+    *,
+    uid: str,
+    goal: message.Message,
+    instance: DeviceInstance,
+    state: device_pb2.DeviceState,
+) -> ActionRouteFailure | None:
+    if uid != _NAVIGATE_UID:
+        return None
+    if not isinstance(goal, navigation_pb2.NavigateGoal):
+        return ActionRouteFailure("UNSUPPORTED_ACTION")
+    return await _validate_navigate_goal(goal, instance=instance, state=state)
+
+
+def _valid_frame_id(frame_id: str) -> bool:
+    return bool(frame_id) and frame_id == frame_id.strip()
+
+
+async def _validate_navigate_goal(
+    goal: navigation_pb2.NavigateGoal,
+    *,
+    instance: DeviceInstance,
+    state: device_pb2.DeviceState,
+) -> ActionRouteFailure | None:
+    if goal.target.WhichOneof("value") != "local":
+        return ActionRouteFailure("UNSUPPORTED_FRAME")
+    target = goal.target.local
+    if not _valid_frame_id(target.frame_id):
+        return ActionRouteFailure("UNSUPPORTED_FRAME")
+    if not (math.isfinite(target.x) and math.isfinite(target.y) and math.isfinite(target.z)):
+        return ActionRouteFailure("UNSUPPORTED_FRAME")
+    if target.z != 0.0:
+        return ActionRouteFailure("UNSUPPORTED_FRAME")
+    if not state.HasField("pose") or state.pose.position.WhichOneof("value") != "local":
+        return ActionRouteFailure("UNSUPPORTED_FRAME")
+    current_frame = state.pose.position.local.frame_id
+    if not _valid_frame_id(current_frame) or current_frame != target.frame_id:
+        return ActionRouteFailure("UNSUPPORTED_FRAME")
+    return await _validate_navigation_speed(goal, instance=instance)
+
+
+async def _validate_navigation_speed(
+    goal: navigation_pb2.NavigateGoal,
+    *,
+    instance: DeviceInstance,
+) -> ActionRouteFailure | None:
+    speed = goal.speed_mps
+    if not math.isfinite(speed) or speed <= 0.0:
+        return ActionRouteFailure("INVALID_SPEED")
+    if _GET_LIMITS_UID not in instance.supported_services:
+        return None
+    handler = instance.service_handler(_GET_LIMITS_UID)
+    reply = await handler(
+        instance,
+        navigation_pb2.GetLimitsRequest(device_id=instance.device_id),
+    )
+    if isinstance(reply, navigation_pb2.GetLimitsReply) and reply.WhichOneof("outcome") == "limits":
+        limits = reply.limits
+        if not (limits.min_speed_mps <= speed <= limits.max_speed_mps):
+            return ActionRouteFailure("INVALID_SPEED")
+    return None
+
+
+def bind_action_servers(
+    *,
+    node: Node,
+    index: DeviceIndex,
+    declarations: DeclarationTable,
+    execute: ActionExecutor,
+) -> dict[str, ActionServer[Any, Any, Any]]:
+    """Create one ordinary ActionServer per merged Action UID using an explicit executor."""
+    servers: dict[str, ActionServer[Any, Any, Any]] = {}
+    for declaration in declarations.entries:
+        if not isinstance(declaration, ActionDeclaration):
+            continue
+        servers[declaration.uid] = _bind_action_server(
+            node=node,
+            declaration=declaration,
+            index=index,
+            execute=execute,
+        )
+    return servers
+
+
+def _bind_action_server(
+    *,
+    node: Node,
+    declaration: ActionDeclaration,
+    index: DeviceIndex,
+    execute: ActionExecutor,
+) -> ActionServer[Any, Any, Any]:
+    uid = declaration.uid
+
+    def on_submit(goal: Any) -> bool:
+        return validate_action_submission(goal)
+
+    def on_cancel(_context: GoalContext[Any, Any]) -> bool:
+        return True
+
+    async def on_execute(context: GoalContext[Any, Any]) -> Outcome[Any]:
+        if context.cancel_requested:
+            return Outcome.canceled("USER_CANCEL")
+        route = await route_action(uid, context.goal, index=index)
+        if isinstance(route, ActionRouteFailure):
+            return Outcome.aborted(route.reason)
+        if context.cancel_requested:
+            return Outcome.canceled("USER_CANCEL")
+        return await execute(route, context)
+
+    return node.create_action_server(
+        uid,
+        declaration.spec,
+        on_submit=on_submit,
+        on_cancel=on_cancel,
+        on_execute=on_execute,
+    )
+
+
+__all__ = [
+    "ActionExecutor",
+    "ActionRoute",
+    "ActionRouteFailure",
+    "bind_action_servers",
+    "route_action",
+    "validate_action_submission",
+]
