@@ -98,6 +98,7 @@ jobs:
           pnpm run typecheck
           pnpm run test:coverage
           pnpm run build
+          pnpm run e2e
 
       - name: Run tests with subprocess coverage
         shell: bash
@@ -156,6 +157,7 @@ jobs:
             web/coverage/coverage-final.json
             web/coverage/coverage-summary.json
             web/coverage/junit.xml
+            web/coverage/playwright-junit.xml
           if-no-files-found: error
           retention-days: 7
 

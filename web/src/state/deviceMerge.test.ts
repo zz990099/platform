@@ -213,6 +213,32 @@ describe('device snapshot response merge', () => {
     expect(newerCache.records[responseDevice.device_id]?.state?.connected).toBe(false);
   });
 
+  it('does not let a newer request with an older snapshot overwrite live connection state', () => {
+    let cache = createDeviceCache(1);
+    cache = applyDeviceStateEvent(
+      cache,
+      makeDeviceState({
+        connected: false,
+        observed_at: '2026-12-26T10:00:20Z',
+        pose: localPose('map2', 12, 6),
+      }),
+      1,
+    );
+    const staleResponse: Device = {
+      ...baseDevice(),
+      state: makeDeviceState({
+        connected: true,
+        observed_at: '2026-12-26T10:00:00Z',
+        pose: localPose('map2', 10, 5),
+      }),
+    };
+    const merged = applyDeviceListResponse(cache, [staleResponse], deviceRequestToken(cache));
+    const record = merged.records[staleResponse.device_id];
+    expect(record?.state?.connected).toBe(false);
+    expect(record?.state?.observed_at).toBe('2026-12-26T10:00:20Z');
+    expect(record?.needsStateRequery).toBe(true);
+  });
+
   it('marks catalog and single-device failures stale without discarding snapshots', () => {
     let cache = createDeviceCache(1);
     cache = applyDeviceListResponse(cache, [baseDevice()], deviceRequestToken(cache));

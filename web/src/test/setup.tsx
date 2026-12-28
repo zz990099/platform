@@ -59,10 +59,16 @@ Object.defineProperty(window, 'matchMedia', {
   }),
 });
 
+import type { ReactNode } from 'react';
+
 vi.mock('react-konva', () => ({
-  Stage: ({ children }: { children?: React.ReactNode }) => (
+  Stage: ({ children }: { children?: ReactNode }) => (
     <div data-testid="konva-stage">{children}</div>
   ),
-  Layer: ({ children }: { children?: React.ReactNode }) => <div>{children}</div>,
-  Text: ({ text }: { text?: string }) => <span>{text}</span>,
+  Layer: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Group: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
+  Text: () => <span data-konva="text" />,
+  Arrow: () => <div data-konva="arrow" />,
+  Circle: () => <div data-konva="circle" />,
+  Line: () => <div data-konva="line" />,
 }));

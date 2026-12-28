@@ -1,11 +1,14 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import type { DeviceBase, Pose } from '../api/types';
+import { FrameGraph } from '../geometry/frameGraph';
 import type { DeviceRecord } from '../state/deviceMerge';
 import type { TaskRecord } from '../state/taskMerge';
-import { finishedTaskFixture, makeDeviceState } from '../test/fixtures';
-import { DetailsPanel } from './DetailsPanel';
+import { finishedTaskFixture, framesFixture, makeDeviceState } from '../test/fixtures';
+import { DetailsPanel, type DetailsPanelProps } from './DetailsPanel';
+
+const frameGraph = FrameGraph.fromGateway(framesFixture);
 
 function taskRecord(overrides: Partial<TaskRecord> = {}): TaskRecord {
   return {
@@ -46,45 +49,45 @@ function deviceRecord(overrides: Partial<DeviceRecord> = {}): DeviceRecord {
   };
 }
 
+function panelProps(overrides: Partial<DetailsPanelProps> = {}): DetailsPanelProps {
+  return {
+    connectionStatus: 'synced',
+    frameGraph,
+    currentFrame: 'map1',
+    device: undefined,
+    task: undefined,
+    unavailableTaskId: null,
+    taskDetailError: null,
+    pickingDeviceId: null,
+    draftTarget: null,
+    draftInvalidation: null,
+    onStartPicking: vi.fn(),
+    ...overrides,
+  };
+}
+
 describe('DetailsPanel', () => {
   it('renders empty and unavailable-task states', () => {
-    const { rerender } = render(
-      <DetailsPanel
-        connectionStatus="synced"
-        device={undefined}
-        task={undefined}
-        unavailableTaskId={null}
-        taskDetailError={null}
-      />,
-    );
+    const { rerender } = render(<DetailsPanel {...panelProps()} />);
     expect(screen.getByText('选择设备或任务查看详情')).toBeInTheDocument();
 
-    rerender(
-      <DetailsPanel
-        connectionStatus="synced"
-        device={undefined}
-        task={undefined}
-        unavailableTaskId="task-404"
-        taskDetailError={null}
-      />,
-    );
+    rerender(<DetailsPanel {...panelProps({ unavailableTaskId: 'task-404' })} />);
     expect(screen.getByText('任务 task-404 已不可用或已过期')).toBeInTheDocument();
   });
 
-  it('renders task diagnostics, stale detail, payloads, and missing payload states', () => {
+  it('renders task diagnostics, stale detail, payloads, and projected targets', () => {
     const { rerender } = render(
       <DetailsPanel
-        connectionStatus="synced"
-        device={undefined}
-        task={taskRecord({
-          detailStale: true,
-          paramsError: { code: 'NO_PARAMS', message: '参数不可用' },
-          resultError: { code: 'NO_RESULT', message: '结果不可用' },
-          params: null,
-          result: null,
+        {...panelProps({
+          task: taskRecord({
+            detailStale: true,
+            paramsError: { code: 'NO_PARAMS', message: '参数不可用' },
+            resultError: { code: 'NO_RESULT', message: '结果不可用' },
+            params: null,
+            result: null,
+          }),
+          taskDetailError: '详情读取失败',
         })}
-        unavailableTaskId={null}
-        taskDetailError="详情读取失败"
       />,
     );
     expect(screen.getByText('详情读取失败')).toBeInTheDocument();
@@ -94,12 +97,34 @@ describe('DetailsPanel', () => {
 
     rerender(
       <DetailsPanel
-        connectionStatus="synced"
-        device={undefined}
-        task={taskRecord({ params: null, result: null })}
-        unavailableTaskId={null}
-        taskDetailError={null}
+        {...panelProps({
+          task: taskRecord({
+            params: {
+              target: { local: { frame_id: 'map2', x: 20, y: 35, z: 0 } },
+            },
+          }),
+        })}
       />,
+    );
+    expect(screen.getByText('map2 (20.00, 35.00, 0.00) m')).toBeInTheDocument();
+    expect(screen.getByText('map1 (65.00, 40.00, 5.00) m')).toBeInTheDocument();
+
+    rerender(
+      <DetailsPanel
+        {...panelProps({
+          currentFrame: 'map3',
+          task: taskRecord({
+            params: {
+              target: { local: { frame_id: 'map2', x: 20, y: 35, z: 0 } },
+            },
+          }),
+        })}
+      />,
+    );
+    expect(screen.getByText('在 map3 不可见')).toBeInTheDocument();
+
+    rerender(
+      <DetailsPanel {...panelProps({ task: taskRecord({ params: null, result: null }) })} />,
     );
     expect(screen.getAllByText('暂无')).toHaveLength(2);
   });
@@ -107,17 +132,16 @@ describe('DetailsPanel', () => {
   it('renders device alerts, stale/conflict tags, and raw local coordinates', () => {
     const { rerender } = render(
       <DetailsPanel
-        connectionStatus="unsynced"
-        device={deviceRecord({
-          stateError: { code: 'STATE_ERROR', message: '状态读取失败原因' },
-          stateStale: true,
-          frameConflict: true,
-          resourceError: { code: 'RESOURCE_ERROR', message: '占用读取失败' },
-          resource: { status: 'UNKNOWN' },
+        {...panelProps({
+          connectionStatus: 'unsynced',
+          device: deviceRecord({
+            stateError: { code: 'STATE_ERROR', message: '状态读取失败原因' },
+            stateStale: true,
+            frameConflict: true,
+            resourceError: { code: 'RESOURCE_ERROR', message: '占用读取失败' },
+            resource: { status: 'UNKNOWN' },
+          }),
         })}
-        task={undefined}
-        unavailableTaskId={null}
-        taskDetailError={null}
       />,
     );
     expect(screen.getByText('连接未同步：仅可查看已有快照')).toBeInTheDocument();
@@ -141,16 +165,14 @@ describe('DetailsPanel', () => {
     };
     rerender(
       <DetailsPanel
-        connectionStatus="synced"
-        device={deviceRecord({
-          device_id: 'ORPHAN-001',
-          description: incompleteDescription,
-          state: makeDeviceState({ pose: geoPose }),
-          resource: { status: 'UNKNOWN' },
+        {...panelProps({
+          device: deviceRecord({
+            device_id: 'ORPHAN-001',
+            description: incompleteDescription,
+            state: makeDeviceState({ pose: geoPose }),
+            resource: { status: 'UNKNOWN' },
+          }),
         })}
-        task={undefined}
-        unavailableTaskId={null}
-        taskDetailError={null}
       />,
     );
     expect(screen.getByText('地理坐标')).toBeInTheDocument();
@@ -160,14 +182,87 @@ describe('DetailsPanel', () => {
 
     rerender(
       <DetailsPanel
-        connectionStatus="synced"
-        device={deviceRecord({ description: null, state: null })}
-        task={undefined}
-        unavailableTaskId={null}
-        taskDetailError={null}
+        {...panelProps({
+          device: deviceRecord({ description: null, state: null }),
+        })}
       />,
     );
     expect(screen.getByText('目录待确认')).toBeInTheDocument();
     expect(screen.getAllByText('未知')).toHaveLength(2);
+  });
+
+  it('shows raw and displayed coordinates, units, and picking controls', () => {
+    const onStartPicking = vi.fn();
+    const { rerender } = render(
+      <DetailsPanel
+        {...panelProps({
+          device: deviceRecord(),
+          onStartPicking,
+        })}
+      />,
+    );
+    expect(screen.getByText('map2 (10, 5, 0) m')).toBeInTheDocument();
+    expect(screen.getByText('map1 (95.00, 30.00, 5.00) m')).toBeInTheDocument();
+    expect(screen.getByText('90.0°')).toBeInTheDocument();
+    expect(screen.getByText('位置 m，朝向 deg，高度 z m')).toBeInTheDocument();
+
+    const pickButton = screen.getByRole('button', { name: '在原始 Frame 选点' });
+    expect(pickButton).toBeEnabled();
+    fireEvent.click(pickButton);
+    expect(onStartPicking).toHaveBeenCalledWith('UAV-001');
+
+    rerender(
+      <DetailsPanel
+        {...panelProps({
+          device: deviceRecord(),
+          pickingDeviceId: 'UAV-001',
+          draftTarget: {
+            deviceId: 'UAV-001',
+            frameId: 'map2',
+            x: 20,
+            y: 35,
+            z: 0,
+          },
+          draftInvalidation: 'CANCELLED',
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '重新选点' })).toBeEnabled();
+    expect(screen.getByText('选点中')).toBeInTheDocument();
+    expect(
+      screen.getByText('预览目标 map2 (20.00, 35.00, 0.00) m（仅预览，尚未提交）'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('已取消选点')).toBeInTheDocument();
+
+    rerender(
+      <DetailsPanel
+        {...panelProps({
+          connectionStatus: 'unsynced',
+          device: deviceRecord(),
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '在原始 Frame 选点' })).toBeDisabled();
+    expect(screen.getByText('连接未同步，不能开始选点')).toBeInTheDocument();
+
+    rerender(
+      <DetailsPanel
+        {...panelProps({
+          device: deviceRecord({ needsStateRequery: true }),
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '在原始 Frame 选点' })).toBeDisabled();
+    expect(screen.getByText('设备状态待确认，不能开始选点')).toBeInTheDocument();
+
+    rerender(
+      <DetailsPanel
+        {...panelProps({
+          device: deviceRecord({ needsCatalogRefresh: true }),
+        })}
+      />,
+    );
+    expect(screen.getByRole('button', { name: '在原始 Frame 选点' })).toBeDisabled();
+    expect(screen.getByText('设备目录待确认，不能开始选点')).toBeInTheDocument();
   });
 });

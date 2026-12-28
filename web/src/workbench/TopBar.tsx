@@ -5,18 +5,22 @@ import { connectionLabel } from './labels';
 
 export interface TopBarProps {
   connectionStatus: ConnectionStatus;
-  currentFrame: string;
+  currentFrame: string | null;
+  frames: readonly string[];
   framesError: boolean;
   taskTypesError: boolean;
   onRefresh: () => void;
+  onSelectFrame: (frame: string) => void;
 }
 
 export function TopBar({
   connectionStatus,
   currentFrame,
+  frames,
   framesError,
   taskTypesError,
   onRefresh,
+  onSelectFrame,
 }: TopBarProps) {
   const connectionColor =
     connectionStatus === 'synced'
@@ -36,8 +40,28 @@ export function TopBar({
       <Space size="middle" wrap>
         <span>
           当前 Frame：
-          <strong data-testid="current-frame">{currentFrame}</strong>
+          <strong data-testid="current-frame">{currentFrame ?? '未加载'}</strong>
         </span>
+        <label className="frame-switcher">
+          <span>切换视图</span>
+          <select
+            aria-label="切换视图"
+            value={currentFrame ?? ''}
+            disabled={frames.length === 0}
+            onChange={(event) => {
+              if (event.target.value !== '') {
+                onSelectFrame(event.target.value);
+              }
+            }}
+          >
+            {frames.length === 0 ? <option value="">未加载</option> : null}
+            {frames.map((frame) => (
+              <option key={frame} value={frame}>
+                {frame}
+              </option>
+            ))}
+          </select>
+        </label>
         <Tag color={connectionColor} data-testid="connection-status">
           {connectionLabel(connectionStatus)}
         </Tag>
