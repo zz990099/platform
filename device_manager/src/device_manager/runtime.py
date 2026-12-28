@@ -12,7 +12,7 @@ from google.protobuf import descriptor as protobuf_descriptor
 from google.protobuf import message
 
 from command_platform.devices.v1 import device_pb2
-from command_platform_sdk import Node, Publisher, ServiceSpec
+from command_platform_sdk import ActionServer, ActiveGoalsError, Node, Publisher, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from device_devkit import (
     DeclarationTable,
@@ -22,11 +22,13 @@ from device_devkit import (
     EventPublishError,
     ServiceDeclaration,
 )
+from device_manager.actions import bind_action_servers
 from device_manager.config import DeviceManagerConfig
 from device_manager.errors import (
     DeviceManagerCloseError,
     DeviceManagerError,
 )
+from device_manager.execution import ClaimedActionExecutor, ZenohResourceClaimService
 from device_manager.index import DeviceIndex
 from device_manager.manager import DeviceManager
 
@@ -278,6 +280,7 @@ class DeviceManagerRuntime:
         state_publisher: Publisher[device_pb2.DeviceState],
         index: DeviceIndex,
         manager: DeviceManager,
+        action_servers: dict[str, ActionServer[Any, Any, Any]],
     ) -> None:
         self._config = config
         self._session = session
@@ -285,6 +288,7 @@ class DeviceManagerRuntime:
         self._state_publisher = state_publisher
         self._index = index
         self._manager = manager
+        self._action_servers = dict(action_servers)
         self._closed = False
 
     @classmethod
@@ -293,10 +297,19 @@ class DeviceManagerRuntime:
         config: DeviceManagerConfig,
         *,
         session: zenoh.Session,
+        site_id: str | None = None,
     ) -> Self:
-        """Assemble Adapters and Node endpoints on the caller-owned Session."""
+        """Assemble Adapters and Node endpoints on the caller-owned Session.
+
+        Supplying ``site_id`` enables the production arbitration path by creating
+        real Resource Service clients and binding one ordinary ActionServer for
+        every merged Action declaration. Omitting it preserves the Phase 2
+        read-only runtime.
+        """
         node = Node("device-manager", session)
         bindings = _RuntimeBindings()
+        action_servers: dict[str, ActionServer[Any, Any, Any]] = {}
+        action_executor: ClaimedActionExecutor | None = None
         try:
             state_publisher = node.create_publisher(
                 "devices/state",
@@ -320,6 +333,13 @@ class DeviceManagerRuntime:
                 event_publisher=publish_event,
                 state_publisher=publish_state,
             )
+            if site_id is not None:
+                resource_claims = ZenohResourceClaimService.from_node(node)
+                action_executor = ClaimedActionExecutor(
+                    site_id=site_id,
+                    index=index,
+                    resources=resource_claims,
+                )
 
             async def startup_hook(
                 declarations: DeclarationTable,
@@ -331,6 +351,15 @@ class DeviceManagerRuntime:
                     bindings=bindings,
                     declarations=declarations,
                 )
+                if action_executor is not None:
+                    action_servers.update(
+                        bind_action_servers(
+                            node=node,
+                            index=index,
+                            declarations=declarations,
+                            executor=action_executor,
+                        )
+                    )
 
             manager = await DeviceManager.start(
                 config,
@@ -354,6 +383,7 @@ class DeviceManagerRuntime:
             state_publisher=state_publisher,
             index=index,
             manager=manager,
+            action_servers=action_servers,
         )
 
     @property
@@ -392,9 +422,16 @@ class DeviceManagerRuntime:
         return self._closed
 
     async def close(self) -> None:
-        """Stop Adapters, close the Node, then release resources; keep Session open."""
+        """Refuse active Goals, then stop Adapters, Node, and resources; keep Session open."""
         if self._closed:
             return
+        active_goals: dict[str, int] = {}
+        for uid, server in self._action_servers.items():
+            unfinished = server.unfinished_goal_count
+            if unfinished:
+                active_goals[uid] = unfinished
+        if active_goals:
+            raise ActiveGoalsError(active_goals)
         self._closed = True
         errors: list[tuple[str, Exception]] = []
         try:

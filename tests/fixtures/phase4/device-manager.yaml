@@ -1,0 +1,23 @@
+# Test-only Device Manager configuration for P4-04 multi-process acceptance.
+# The worker maps "mock_alt" to a MockAdapter subclass that also registers
+# test/navigate with the same MockInstance.navigate implementation.
+resources:
+  bus:
+    type: mock_transport
+  discovery:
+    type: mock_discovery
+    config:
+      transport: bus
+adapters:
+  - name: fleet_a
+    type: mock_alt
+    config:
+      discovery: discovery
+      transport: bus
+      group: a
+  - name: fleet_b
+    type: mock_alt
+    config:
+      discovery: discovery
+      transport: bus
+      group: b
