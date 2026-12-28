@@ -9,6 +9,9 @@ source =
     device_manager
     mock_adapter
     resource_manager
+    task_control
+    task_devkit
+    builtin_tasks
 omit =
     **/*_pb2.py
 

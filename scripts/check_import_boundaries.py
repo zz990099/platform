@@ -90,6 +90,40 @@ FORBIDDEN: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
+    "task_devkit/src": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "web_gateway",
+        }
+    ),
+    "tasks/builtin/src": frozenset(
+        {
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "web_gateway",
+        }
+    ),
+    "task_control/src": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "web_gateway",
+        }
+    ),
 }
 
 
