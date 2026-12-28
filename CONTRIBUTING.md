@@ -27,6 +27,7 @@ uv sync --all-packages --locked
 - `resource_manager/`：Resource Manager 内存仲裁与独立服务包，依赖 SDK、公共 contracts 与静态 PyYAML 配置解析，不依赖 utils、DevKit、Device Manager Core 或具体 Mock。
 - `adapters/mock/`：Mock 插件包，依赖 SDK、公共 contracts 与 DevKit，不导入 Device Manager Core。
 - `web_gateway/`：Web Gateway 应用包，依赖公开 SDK、contracts、utils 与 FastAPI/Pydantic/Uvicorn/PyYAML；禁止导入服务内部实现、Task 插件执行层和 `ActionClient`。
+- `contracts/src/command_platform_contracts/devices/v1/bindings.py` 是 DeviceCatalog 查询与 `devices/state` 的唯一公共绑定来源；Device Manager 与 Gateway 共用 `devices/list`、`devices/get`。
 - 后续 `task_devkit/` 仍是公开插件边界；业务服务不得把内部模块暴露成插件 API。
 
 依赖方向由 `scripts/check_import_boundaries.py` 检查，并配有负例测试。
@@ -48,7 +49,7 @@ uv run --locked python scripts/check_contract_install.py \
   --dist-dir .artifacts/phase1/dist
 uv run --locked python scripts/check_phase2_delivery.py \
   --dist-dir .artifacts/phase1/dist
-uv run --locked pytest -q web_gateway/tests
+uv run --locked pytest -q web_gateway/tests tests/integration/web_gateway
 bash scripts/run_coverage_checks.sh origin/main
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
@@ -74,6 +75,10 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 公共 `command_platform_utils.FrameGraph` 读取并校验 `configs/frames.yaml`，也可从 Python mapping 或 YAML 文本构造。旋转按列向量约定计算 `Rz(yaw) · Ry(pitch) · Rx(roll)`，四元数统一为 xyzw 且输出规范到 `w >= 0`（`q` 与 `-q` 等价）。`lookup_transform(source, target)` 返回从 source 到 target 的刚体变换；相同合法 Frame ID 即使未配置也返回单位变换，异名 Frame 必须配置在同一静态树中，否则 `can_transform=False`、`lookup_transform` 抛 `FrameUnavailable`。自环、重复边、多父、环、未知字段、空 ID 与非有限数在启动时拒绝。
 
 `transform_position` 与 `transform_pose` 接收生成的空间消息并返回新消息，不修改输入。缺省朝向保持缺省；显式零四元数、非有限分量或模长误差超过 `1e-6` 时抛 `InvalidQuaternionError`。地理坐标只保留消息往返能力，不纳入刚体变换。`to_gateway_dict()` 输出 Gateway 使用的规范平移和四元数。Python 与后续 TypeScript 共用 `tests/fixtures/geometry/transforms.json` 的验收向量。
+
+## Web Gateway
+
+`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。
 
 ## 独立交付与示例
 

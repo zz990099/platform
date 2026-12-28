@@ -59,6 +59,7 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform/tasks/v1/task_pb2.pyi",
         "command_platform_contracts/resources/v1/bindings.py",
         "command_platform_contracts/tasks/v1/bindings.py",
+        "command_platform_contracts/devices/v1/bindings.py",
         "command_platform_contracts/py.typed",
     ),
     "command_platform_utils": (
@@ -87,6 +88,7 @@ from command_platform_sdk import ActionSpec, Node, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
 from command_platform_contracts.resources.v1 import bindings as resource_bindings
 from command_platform_contracts.tasks.v1 import bindings as task_bindings
+from command_platform_contracts.devices.v1 import bindings as device_bindings
 
 
 def site_relative(module_path: Path) -> str:
@@ -176,6 +178,12 @@ assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.submit.uid == "tasks/submit"
 assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.state_uid == "tasks/state"
 assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.list_types.spec.contract == (
     "command_platform.tasks.v1.TaskControlService.ListTaskTypes"
+)
+assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.list.uid == "devices/list"
+assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.get.uid == "devices/get"
+assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.state_uid == "devices/state"
+assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.list.spec.contract == (
+    "command_platform.devices.v1.DeviceCatalog.ListDevices"
 )
 
 telemetry = telemetry_pb2.Telemetry(source_id="wheel-check", value=1.5, sequence=2)

@@ -39,6 +39,8 @@ def _write_frames(tmp_path: Path, text: str = VALID_FRAMES) -> Path:
 
 def _valid_gateway_mapping() -> dict[str, object]:
     return {
+        "site_id": "site-a",
+        "router": {"endpoint": "tcp/127.0.0.1:17447"},
         "frames_file": "frames.yaml",
         "device_queries": {
             "max_concurrency": 8,
@@ -52,6 +54,8 @@ def _valid_gateway_mapping() -> dict[str, object]:
 def test_example_gateway_config_matches_shared_frames_fixture() -> None:
     """Example config resolves the canonical graph and preserves limits."""
     config = load_gateway_config(ROOT / "examples" / "web_gateway" / "mock.yaml")
+    assert config.site_id == "site-a"
+    assert config.router_endpoint == "tcp/127.0.0.1:17447"
     assert config.frames_file == (ROOT / "configs" / "frames.yaml").resolve()
     assert config.frames.default_frame == "map1"
     assert config.device_queries.max_concurrency == 8
@@ -74,6 +78,8 @@ def test_empty_transforms_and_standalone_default_frame_are_valid(tmp_path: Path)
 
     gateway_path = tmp_path / "gateway.yaml"
     gateway_path.write_text(
+        "site_id: site-a\n"
+        "router: {endpoint: tcp/127.0.0.1:17447}\n"
         "frames_file: frames.yaml\n"
         "device_queries: {max_concurrency: 2, single_timeout_ms: 25, total_timeout_ms: 100}\n"
         "websocket: {queue_capacity: 4}\n",
@@ -208,6 +214,22 @@ def test_gateway_config_rejects_invalid_values(tmp_path: Path) -> None:
     unknown["unexpected"] = True
     invalid_cases.append((unknown, "unknown fields"))
 
+    blank_site = _valid_gateway_mapping()
+    blank_site["site_id"] = " "
+    invalid_cases.append((blank_site, "site_id must be a non-empty string"))
+
+    bad_router = _valid_gateway_mapping()
+    bad_router["router"] = []
+    invalid_cases.append((bad_router, "router must be a mapping"))
+
+    unknown_router = _valid_gateway_mapping()
+    unknown_router["router"] = {"endpoint": "tcp/127.0.0.1:17447", "extra": 1}
+    invalid_cases.append((unknown_router, "router contains unknown fields"))
+
+    blank_endpoint = _valid_gateway_mapping()
+    blank_endpoint["router"] = {"endpoint": " "}
+    invalid_cases.append((blank_endpoint, "router.endpoint must be a non-empty string"))
+
     blank_frames_file = _valid_gateway_mapping()
     blank_frames_file["frames_file"] = " "
     invalid_cases.append((blank_frames_file, "frames_file must be a non-empty string"))
@@ -270,6 +292,8 @@ def test_gateway_config_loader_rejects_duplicate_and_bad_yaml(tmp_path: Path) ->
     _write_frames(tmp_path)
     duplicate = tmp_path / "duplicate.yaml"
     duplicate.write_text(
+        "site_id: site-a\n"
+        "router: {endpoint: tcp/127.0.0.1:17447}\n"
         "frames_file: frames.yaml\n"
         "websocket: {queue_capacity: 4}\n"
         "websocket: {queue_capacity: 8}\n",

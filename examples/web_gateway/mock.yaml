@@ -1,3 +1,6 @@
+site_id: site-a
+router:
+  endpoint: tcp/127.0.0.1:17447
 frames_file: ../../configs/frames.yaml
 device_queries:
   max_concurrency: 8
