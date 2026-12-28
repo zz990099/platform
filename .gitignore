@@ -15,3 +15,6 @@ build/
 dist/
 htmlcov/
 web/node_modules/
+web/coverage/
+web/playwright-report/
+web/test-results/
