@@ -639,6 +639,7 @@ async def test_release_recovery_pending_claims_and_explicit_resend() -> None:
     assert resolution is ReleaseResolution.RELEASED
     assert granted_executor.pending_claims == frozenset()
     assert granted_executor.pending_claim_reasons == {}
+    assert granted_executor.pending_claim_details == {}
     assert granted_service.release_calls == [
         _claim().to_proto(),
         _claim().to_proto(),
@@ -745,3 +746,99 @@ async def test_release_pending_is_single_flight_per_claim() -> None:
     assert await first is ReleaseResolution.RELEASED
     assert executor.pending_claims == frozenset()
     assert len(service.release_calls) == 2
+
+
+class _SessionLossError(RuntimeError):
+    def __init__(self) -> None:
+        self.session_id = 7
+        self.operation_id = "op-1"
+        super().__init__("session lost")
+
+
+@pytest.mark.asyncio
+async def test_confirm_stopped_only_releases_matching_stop_unconfirmed_claim() -> None:
+    """Manual confirmation releases only the matching unresolved stop claim."""
+    world = _World()
+    world.handler_error = _SessionLossError()
+    service = _FakeResourceService()
+    executor = _executor(world, service)
+    with pytest.raises(_SessionLossError):
+        await executor.execute(
+            world.route,
+            cast(GoalContext[Any, Any], _context()),
+        )
+    assert executor.pending_claim_reasons == {_claim(): PendingClaimReason.STOP_UNCONFIRMED}
+    assert executor.pending_claim_details == {
+        _claim(): "fleet_a:_SessionLossError(session_id=7,operation_id=op-1)"
+    }
+
+    unknown = ClaimIdentity(
+        site_id=SITE_ID,
+        resource_id=DEVICE_ID,
+        task_id=TASK_ID,
+        claim_id="00000000-0000-4000-8000-000000000001",
+    )
+    assert await executor.confirm_stopped(unknown) is ReleaseResolution.NOT_TRACKED
+    assert service.release_calls == []
+
+    service.release_result = ServiceTimeoutError(visible_replies=0)
+    service.get_claim_result = resource_pb2.GetResponse(
+        status=resource_pb2.GetResponse.STATUS_GRANTED
+    )
+    assert await executor.confirm_stopped(_claim()) is ReleaseResolution.PENDING
+    assert executor.pending_claim_reasons == {_claim(): PendingClaimReason.STOP_UNCONFIRMED}
+    assert executor.pending_claim_details
+    assert len(service.release_calls) == 1
+
+    service.release_result = resource_pb2.ReleaseResponse(
+        status=resource_pb2.ReleaseResponse.STATUS_RELEASED
+    )
+    assert await executor.confirm_stopped(_claim()) is ReleaseResolution.RELEASED
+    assert executor.pending_claims == frozenset()
+    assert executor.pending_claim_details == {}
+    assert len(service.release_calls) == 2
+    assert await executor.confirm_stopped(_claim()) is ReleaseResolution.NOT_TRACKED
+    assert len(service.release_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_confirm_stopped_refuses_release_only_claim_and_is_single_flight() -> None:
+    """Release-only pending claims are not stop confirmations, and confirmations serialize."""
+    release_world = _World()
+    release_service = _FakeResourceService(
+        release_result=ServiceTimeoutError(visible_replies=0),
+        get_claim_result=resource_pb2.GetResponse(status=resource_pb2.GetResponse.STATUS_GRANTED),
+    )
+    release_executor = _executor(release_world, release_service)
+    await release_executor.execute(
+        release_world.route,
+        cast(GoalContext[Any, Any], _context()),
+    )
+    assert release_executor.pending_claim_reasons == {
+        _claim(): PendingClaimReason.RELEASE_UNCONFIRMED
+    }
+    assert await release_executor.confirm_stopped(_claim()) is ReleaseResolution.NOT_TRACKED
+    assert len(release_service.release_calls) == 1
+
+    stop_world = _World()
+    stop_world.handler_error = _SessionLossError()
+    stop_service = _FakeResourceService()
+    stop_executor = _executor(stop_world, stop_service)
+    with pytest.raises(_SessionLossError):
+        await stop_executor.execute(
+            stop_world.route,
+            cast(GoalContext[Any, Any], _context()),
+        )
+    stop_service.release_result = resource_pb2.ReleaseResponse(
+        status=resource_pb2.ReleaseResponse.STATUS_RELEASED
+    )
+    stop_service.release_wait = asyncio.Event()
+    stop_service.release_started = asyncio.Event()
+    first = asyncio.create_task(stop_executor.confirm_stopped(_claim()))
+    await stop_service.release_started.wait()
+    assert await stop_executor.confirm_stopped(_claim()) is ReleaseResolution.PENDING
+    assert len(stop_service.release_calls) == 1
+    stop_service.release_wait.set()
+    assert await first is ReleaseResolution.RELEASED
+    assert stop_executor.pending_claims == frozenset()
+    assert len(stop_service.release_calls) == 1

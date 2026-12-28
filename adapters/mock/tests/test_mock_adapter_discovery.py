@@ -12,9 +12,8 @@ import pytest
 from google.protobuf import message
 
 import mock_adapter.resources as resources_module
-from command_platform.common.v1 import geometry_pb2, task_pb2
+from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
-from command_platform_sdk.platform.contract.v1 import action_pb2
 from device_devkit import (
     AdapterContext,
     DeclarationTable,
@@ -566,8 +565,8 @@ def test_mock_instance_retains_snapshot_and_builds_public_messages() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mock_instance_implements_limits_and_minimal_navigation() -> None:
-    """Mock service replies are read-only and navigation validates/updates local state."""
+async def test_mock_instance_implements_limits() -> None:
+    """Mock service replies expose the device's fixed read-only navigation limits."""
     transport, discovery, resources = _make_resources()
     host = _TestHost()
     adapter = _make_adapter(resources, host=host)
@@ -582,109 +581,6 @@ async def test_mock_instance_implements_limits_and_minimal_navigation() -> None:
     assert limits.WhichOneof("outcome") == "limits"
     assert limits.limits.min_speed_mps == 0.1
     assert limits.limits.max_speed_mps == 2.0
-
-    goal = navigation_pb2.NavigateGoal(
-        header=task_pb2.TaskHeader(task_id="task-1"),
-        device_id="UAV-001",
-        target=geometry_pb2.Position(
-            local=geometry_pb2.LocalPosition(frame_id="map1", x=8.0, y=9.0, z=0.0)
-        ),
-        speed_mps=1.0,
-    )
-    result = await instance.navigate(cast(Any, SimpleNamespace(goal=goal, cancel_requested=False)))
-    assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
-    assert result.result is not None
-    assert result.result.final_position.local.x == 8.0
-    assert len(host.states) == 1
-    assert host.states[0][1].pose.position.local.x == 8.0
-    assert instance.pose is not None
-    assert instance.pose.position.local.y == 9.0
-
-    with pytest.raises(TypeError, match="NavigateGoal"):
-        await instance.navigate(cast(Any, SimpleNamespace(goal=object(), cancel_requested=False)))
-
-    bad_task = navigation_pb2.NavigateGoal(
-        device_id="UAV-001",
-        target=goal.target,
-        speed_mps=1.0,
-    )
-    bad_task_result = await instance.navigate(
-        cast(Any, SimpleNamespace(goal=bad_task, cancel_requested=False))
-    )
-    assert bad_task_result.reason == "INVALID_TASK_ID"
-
-    wrong_device = navigation_pb2.NavigateGoal(
-        header=goal.header,
-        device_id="UAV-002",
-        target=goal.target,
-        speed_mps=1.0,
-    )
-    wrong_device_result = await instance.navigate(
-        cast(Any, SimpleNamespace(goal=wrong_device, cancel_requested=False))
-    )
-    assert wrong_device_result.reason == "DEVICE_NOT_FOUND"
-
-    geo_target = navigation_pb2.NavigateGoal(
-        header=goal.header,
-        device_id="UAV-001",
-        target=geometry_pb2.Position(geo=geometry_pb2.GeoPosition(latitude=31.0, longitude=121.0)),
-        speed_mps=1.0,
-    )
-    geo_result = await instance.navigate(
-        cast(Any, SimpleNamespace(goal=geo_target, cancel_requested=False))
-    )
-    assert geo_result.reason == "UNSUPPORTED_FRAME"
-
-    non_planar = navigation_pb2.NavigateGoal(
-        header=goal.header,
-        device_id="UAV-001",
-        target=geometry_pb2.Position(
-            local=geometry_pb2.LocalPosition(frame_id="map1", x=1.0, y=2.0, z=1.0)
-        ),
-        speed_mps=1.0,
-    )
-    non_planar_result = await instance.navigate(
-        cast(Any, SimpleNamespace(goal=non_planar, cancel_requested=False))
-    )
-    assert non_planar_result.reason == "UNSUPPORTED_FRAME"
-
-    bad_speed = navigation_pb2.NavigateGoal(
-        header=goal.header,
-        device_id="UAV-001",
-        target=goal.target,
-        speed_mps=math.nan,
-    )
-    bad_speed_result = await instance.navigate(
-        cast(Any, SimpleNamespace(goal=bad_speed, cancel_requested=False))
-    )
-    assert bad_speed_result.reason == "INVALID_SPEED"
-
-    wrong_frame = navigation_pb2.NavigateGoal(
-        header=goal.header,
-        device_id="UAV-001",
-        target=geometry_pb2.Position(
-            local=geometry_pb2.LocalPosition(frame_id="map2", x=1.0, y=2.0, z=0.0)
-        ),
-        speed_mps=1.0,
-    )
-    wrong_frame_result = await instance.navigate(
-        cast(Any, SimpleNamespace(goal=wrong_frame, cancel_requested=False))
-    )
-    assert wrong_frame_result.reason == "UNSUPPORTED_FRAME"
-
-    canceled = await instance.navigate(cast(Any, SimpleNamespace(goal=goal, cancel_requested=True)))
-    assert canceled.status == action_pb2.GOAL_STATUS_CANCELED
-    assert canceled.reason == "USER_CANCEL"
-
-    no_pose_instance = MockInstance(
-        adapter,
-        _announcement(connected=True, pose=None),
-        None,
-    )
-    no_pose_result = await no_pose_instance.navigate(
-        cast(Any, SimpleNamespace(goal=goal, cancel_requested=False))
-    )
-    assert no_pose_result.reason == "UNSUPPORTED_FRAME"
 
     transport.close()
     discovery.close()

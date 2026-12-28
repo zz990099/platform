@@ -5,7 +5,9 @@ from __future__ import annotations
 import asyncio
 import math
 import threading
+import time
 from collections import deque
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Protocol, cast
 
@@ -16,6 +18,7 @@ from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform_sdk import ActionSpec, GoalContext, Outcome, ServiceSpec
 from device_devkit import AdapterContext, DeviceAdapter, DeviceInstance
 from mock_adapter.contracts.v1 import diagnostics_pb2
+from mock_adapter.motion import MockNavigationOperation
 from mock_adapter.resources import (
     DiscoveryAnnouncement,
     MockDeviceSession,
@@ -62,6 +65,10 @@ def _copy_pose(pose: geometry_pb2.Pose) -> geometry_pb2.Pose:
     return copied
 
 
+def _valid_frame_id(frame_id: str) -> bool:
+    return bool(frame_id) and frame_id == frame_id.strip()
+
+
 def _timestamp_from_seconds(value: float) -> timestamp_pb2.Timestamp:
     seconds = math.floor(value)
     nanos = round((value - seconds) * 1_000_000_000)
@@ -79,6 +86,9 @@ class MockInstance(DeviceInstance):
         adapter: DeviceAdapter[SimpleNamespace],
         announcement: DiscoveryAnnouncement,
         session: MockDeviceSession | None,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         super().__init__(adapter, announcement.device_id)
         self._name = announcement.name
@@ -88,6 +98,8 @@ class MockInstance(DeviceInstance):
         self._pose = _copy_pose(announcement.pose) if announcement.pose is not None else None
         self._battery_percent = announcement.battery_percent
         self._session = session
+        self.clock = clock
+        self.sleep = sleep
 
     @property
     def name(self) -> str:
@@ -198,7 +210,7 @@ class MockInstance(DeviceInstance):
         self,
         context: GoalContext[navigation_pb2.NavigateGoal, navigation_pb2.NavigateFeedback],
     ) -> Outcome[navigation_pb2.NavigateResult]:
-        """Validate one Phase 2 mock Goal and apply its local target to the snapshot."""
+        """Prepare, synchronously enqueue, and await one independent mock navigation."""
         goal = context.goal
         if not isinstance(goal, navigation_pb2.NavigateGoal):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("mock navigation requires a NavigateGoal")
@@ -222,21 +234,58 @@ class MockInstance(DeviceInstance):
             or goal.speed_mps > _MAX_SPEED_MPS
         ):
             return Outcome.aborted("INVALID_SPEED")
-        if self._pose is None or self._pose.position.local.frame_id != target.frame_id:
-            return Outcome.aborted("UNSUPPORTED_FRAME")
+
+        def frame_failure() -> Outcome[navigation_pb2.NavigateResult] | None:
+            pose = self._pose
+            if pose is None or pose.position.WhichOneof("value") != "local":
+                return Outcome.aborted("UNSUPPORTED_FRAME")
+            current_frame = pose.position.local.frame_id
+            if not _valid_frame_id(current_frame) or current_frame != target.frame_id:
+                return Outcome.aborted("UNSUPPORTED_FRAME")
+            return None
+
+        before_prepare_frame = frame_failure()
+        if before_prepare_frame is not None:
+            return before_prepare_frame
         if context.cancel_requested:
             return Outcome.canceled("USER_CANCEL")
 
-        destination = _copy_pose(self._pose)
-        destination.position.CopyFrom(goal.target)
-        self._pose = destination
-        self.update_state(self.to_device_state())
-        return Outcome.succeeded(
-            navigation_pb2.NavigateResult(
-                final_position=goal.target,
-                remaining_distance_m=0.0,
-            )
+        session = self._session
+        if session is None or session.closed or not session.connected or not self._connected:
+            return Outcome.aborted("DEVICE_OFFLINE")
+
+        await self.sleep(0.0)
+        if context.cancel_requested:
+            return Outcome.canceled("USER_CANCEL")
+        if (
+            self._session is not session
+            or session.closed
+            or not session.connected
+            or not self._connected
+        ):
+            return Outcome.aborted("DEVICE_OFFLINE")
+        after_prepare_frame = frame_failure()
+        if after_prepare_frame is not None:
+            return after_prepare_frame
+        pose = cast(geometry_pb2.Pose, self._pose)
+
+        operation = MockNavigationOperation(
+            goal=goal,
+            target=target,
+            session=session,
+            start_pose=pose,
+            clock=self.clock,
+            sleep=self.sleep,
+            publish_pose=self._apply_navigation_pose,
+            current_session=lambda: self._session,
+            connected=lambda: self._connected,
         )
+        enqueued = session.enqueue_operation(operation)
+        return await enqueued.wait_result(context)
+
+    def _apply_navigation_pose(self, pose: geometry_pb2.Pose) -> None:
+        self._pose = _copy_pose(pose)
+        self.update_state(self.to_device_state())
 
 
 class MockAdapter(DeviceAdapter[SimpleNamespace]):
