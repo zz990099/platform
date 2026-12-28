@@ -14,6 +14,10 @@ def test_task_control_exports_version_and_registry_api() -> None:
     assert task_control.__version__ == "0.1.0"
     assert set(task_control.__all__) == {
         "TASK_PLUGIN_GROUP",
+        "TaskControlError",
+        "TaskControlReason",
+        "TaskExecution",
+        "TaskManager",
         "TaskRegistry",
         "TaskRegistryError",
         "__version__",
