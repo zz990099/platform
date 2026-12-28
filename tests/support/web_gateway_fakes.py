@@ -110,6 +110,47 @@ class FakeSession:
         return self.closed
 
 
+class FakeWebSocket:
+    """In-memory WebSocket test double with optional sender pause and close tracking."""
+
+    def __init__(
+        self,
+        *,
+        pause_after: int | None = None,
+        events: list[str] | None = None,
+    ) -> None:
+        self.pause_after = pause_after
+        self.events = [] if events is None else events
+        self.accepted = False
+        self.sent: list[str] = []
+        self.close_codes: list[int] = []
+        self.send_calls = 0
+        self.send_gate: asyncio.Event = asyncio.Event()
+        self.paused_started: asyncio.Event = asyncio.Event()
+        self.disconnect: asyncio.Event = asyncio.Event()
+
+    async def accept(self) -> None:
+        self.accepted = True
+        self.events.append("websocket.accept")
+
+    async def send_text(self, data: str) -> None:
+        self.send_calls += 1
+        if self.pause_after is not None and self.send_calls > self.pause_after:
+            self.paused_started.set()
+            await self.send_gate.wait()
+        self.sent.append(data)
+
+    async def receive(self) -> object:
+        await self.disconnect.wait()
+        return {"type": "websocket.disconnect", "code": 1000}
+
+    async def close(self, code: int = 1000, reason: str | None = None) -> None:
+        del reason
+        self.close_codes.append(code)
+        self.events.append(f"websocket.close:{code}")
+        self.disconnect.set()
+
+
 @dataclass(slots=True)
 class FakeClient:
     uid: str
@@ -621,6 +662,7 @@ __all__ = [
     "FakeNode",
     "FakeSession",
     "FakeSubscription",
+    "FakeWebSocket",
     "make_device_info",
     "make_device_state",
     "make_task_info",
