@@ -43,6 +43,7 @@ def test_sdk_package_exports_its_version() -> None:
         "ServiceCallError",
         "ServiceClient",
         "ServiceHandler",
+        "ServiceHandlerError",
         "ServiceMultipleRepliesError",
         "ServiceProtocolError",
         "ServiceRejectedError",
