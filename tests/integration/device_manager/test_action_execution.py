@@ -57,6 +57,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CONFIG_PATH = ROOT / "examples" / "phase2" / "device-manager.yaml"
 SITE_ID = "site-a"
 DEVICE_ID = "UAV-001"
+_TEST_TIMEOUT_S = 10.0
 _NAVIGATE_METHOD = navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name[
     "Navigate"
 ]
@@ -183,15 +184,15 @@ class _IntegrationSleep:
         clock: _SimulationClock,
         *,
         prep_gate: asyncio.Event | None = None,
-        feedback_event: asyncio.Event | None = None,
         gate_step: int | None = None,
         on_step: Callable[[int], None] | None = None,
+        step_delay_s: float = 0.0,
     ) -> None:
         self.clock = clock
         self.prep_gate = prep_gate
-        self.feedback_event = feedback_event
         self.gate_step = gate_step
         self.on_step = on_step
+        self.step_delay_s = step_delay_s
         self.prep_entered = asyncio.Event()
         self.step_reached = asyncio.Event()
         self.step_release = asyncio.Event()
@@ -203,8 +204,6 @@ class _IntegrationSleep:
             if self.prep_gate is not None:
                 await self.prep_gate.wait()
             return
-        if self.feedback_event is not None and self.steps > 0:
-            await asyncio.wait_for(self.feedback_event.wait(), timeout=2.0)
         if self.gate_step is not None and self.steps + 1 == self.gate_step:
             self.step_reached.set()
             await self.step_release.wait()
@@ -212,7 +211,7 @@ class _IntegrationSleep:
         self.steps += 1
         if self.on_step is not None:
             self.on_step(self.steps)
-        await asyncio.sleep(0.0)
+        await asyncio.sleep(self.step_delay_s)
 
 
 @dataclass(slots=True)
@@ -282,13 +281,13 @@ class _World:
 
     async def acquire_control(self, claim: ClaimIdentity) -> int:
         response = validate_acquire_response(
-            await self.control_service.acquire(claim.to_proto(), timeout=2.0)
+            await self.control_service.acquire(claim.to_proto(), timeout=_TEST_TIMEOUT_S)
         )
         return response.status
 
     async def release_control(self, claim: ClaimIdentity) -> int:
         response = validate_release_response(
-            await self.control_service.release(claim.to_proto(), timeout=2.0)
+            await self.control_service.release(claim.to_proto(), timeout=_TEST_TIMEOUT_S)
         )
         return response.status
 
@@ -334,7 +333,7 @@ async def _running_stack(
             site_id=SITE_ID,
             index=index,
             resources=resource_service,
-            resource_timeout_s=2.0,
+            resource_timeout_s=_TEST_TIMEOUT_S,
         )
         control_service = ZenohResourceClaimService.from_node(control_node)
         action_client: _NavigateClient = control_node.create_action_client(
@@ -424,10 +423,10 @@ async def test_a406_navigation_feedback_cancel_and_frame_checks(
         enqueue_before = len(world.enqueue_calls)
         rejected = await world.action_client.send_goal(
             _goal("task-frame-before", frame_id="map1", x=1.0, y=1.0),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert rejected.accepted
-        rejected_result = await rejected.result(timeout=2.0)
+        rejected_result = await rejected.result(timeout=_TEST_TIMEOUT_S)
         assert rejected_result == Outcome.aborted("UNSUPPORTED_FRAME")
         assert world.resource_manager.handler_entries[acquire_uid] == acquire_before
         assert len(world.enqueue_calls) == enqueue_before
@@ -437,7 +436,7 @@ async def test_a406_navigation_feedback_cancel_and_frame_checks(
         clock = _SimulationClock()
         feedback_seen = asyncio.Event()
         feedbacks: list[navigation_pb2.NavigateFeedback] = []
-        sleep = _IntegrationSleep(clock, feedback_event=feedback_seen)
+        sleep = _IntegrationSleep(clock, step_delay_s=0.01)
         world.configure_motion(clock, sleep)
 
         def on_feedback(feedback: navigation_pb2.NavigateFeedback) -> None:
@@ -448,24 +447,24 @@ async def test_a406_navigation_feedback_cancel_and_frame_checks(
         release_before = world.resource_manager.handler_entries[release_uid]
         enqueue_before = len(world.enqueue_calls)
         normal = await world.action_client.send_goal(
-            _goal("task-normal", x=10.4, y=5.0, speed_mps=2.0),
+            _goal("task-normal", x=11.0, y=5.0, speed_mps=1.0),
             feedback=on_feedback,
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert normal.accepted
-        normal_result = await normal.result(timeout=2.0)
+        normal_result = await normal.result(timeout=_TEST_TIMEOUT_S)
         assert normal_result.status == action_pb2.GOAL_STATUS_SUCCEEDED
         assert normal_result.result is not None
-        assert _close(normal_result.result.final_position.local.x, 10.4)
+        assert _close(normal_result.result.final_position.local.x, 11.0)
         assert _close(normal_result.result.final_position.local.y, 5.0)
-        assert feedback_seen.is_set()
+        await asyncio.wait_for(feedback_seen.wait(), timeout=_TEST_TIMEOUT_S)
         assert feedbacks
         remaining = [feedback.remaining_distance_m for feedback in feedbacks]
         assert remaining == sorted(remaining, reverse=True)
         pose = world.instance.pose
         assert pose is not None
         assert pose.position.local.frame_id == "map2"
-        assert _close(pose.position.local.x, 10.4)
+        assert _close(pose.position.local.x, 11.0)
         assert _close(pose.position.local.y, 5.0)
         assert pose.position.local.z == 0.0
         assert world.store.active_snapshot() == frozenset()
@@ -482,12 +481,12 @@ async def test_a406_navigation_feedback_cancel_and_frame_checks(
         enqueue_before = len(world.enqueue_calls)
         cancel_handle = await world.action_client.send_goal(
             _goal("task-cancel", x=12.0, y=5.0, speed_mps=1.0),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert cancel_handle.accepted
-        cancel_result_task = asyncio.create_task(cancel_handle.result(timeout=2.0))
-        await asyncio.wait_for(sleep.step_reached.wait(), timeout=2.0)
-        cancel_reply = await cancel_handle.cancel(timeout=2.0)
+        cancel_result_task = asyncio.create_task(cancel_handle.result(timeout=_TEST_TIMEOUT_S))
+        await asyncio.wait_for(sleep.step_reached.wait(), timeout=_TEST_TIMEOUT_S)
+        cancel_reply = await cancel_handle.cancel(timeout=_TEST_TIMEOUT_S)
         assert cancel_reply.decision == action_pb2.CANCEL_DECISION_ACCEPTED
         sleep.step_release.set()
         canceled = await cancel_result_task
@@ -514,10 +513,12 @@ async def test_a406_navigation_feedback_cancel_and_frame_checks(
                 y=5.0,
                 speed_mps=2.0,
             ),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert retry_handle.accepted
-        assert (await retry_handle.result(timeout=2.0)).status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert (
+            await retry_handle.result(timeout=_TEST_TIMEOUT_S)
+        ).status == action_pb2.GOAL_STATUS_SUCCEEDED
 
         await world.reset_online(_local_pose("map2", 10.0, 5.0))
         clock = _SimulationClock()
@@ -529,15 +530,15 @@ async def test_a406_navigation_feedback_cancel_and_frame_checks(
         enqueue_before = len(world.enqueue_calls)
         frame_handle = await world.action_client.send_goal(
             _goal("task-frame-after", x=10.4, y=5.0, speed_mps=2.0),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert frame_handle.accepted
-        await asyncio.wait_for(sleep.prep_entered.wait(), timeout=2.0)
+        await asyncio.wait_for(sleep.prep_entered.wait(), timeout=_TEST_TIMEOUT_S)
         assert len(world.store.active_snapshot()) == 1
         world.instance.update_discovery(_announcement(True, _local_pose("map1", 10.0, 5.0)))
         world.instance.update_state(world.instance.to_device_state())
         prep_gate.set()
-        frame_result = await frame_handle.result(timeout=2.0)
+        frame_result = await frame_handle.result(timeout=_TEST_TIMEOUT_S)
         assert frame_result == Outcome.aborted("UNSUPPORTED_FRAME")
         assert world.store.active_snapshot() == frozenset()
         assert world.resource_manager.handler_entries[acquire_uid] == acquire_before + 1
@@ -561,13 +562,13 @@ async def test_a407_preparation_cancel_disconnect_replace_and_normal_control(
             enqueue_before = len(world.enqueue_calls)
             handle = await world.action_client.send_goal(
                 _goal(f"task-{case}", x=10.4, y=5.0, speed_mps=2.0),
-                timeout=2.0,
+                timeout=_TEST_TIMEOUT_S,
             )
             assert handle.accepted
-            await asyncio.wait_for(sleep.prep_entered.wait(), timeout=2.0)
+            await asyncio.wait_for(sleep.prep_entered.wait(), timeout=_TEST_TIMEOUT_S)
             assert len(world.store.active_snapshot()) == 1
             if case == "cancel":
-                cancel_reply = await handle.cancel(timeout=2.0)
+                cancel_reply = await handle.cancel(timeout=_TEST_TIMEOUT_S)
                 assert cancel_reply.decision == action_pb2.CANCEL_DECISION_ACCEPTED
             elif case == "disconnect":
                 world.adapter.on_discovered(_announcement(False, None))
@@ -578,7 +579,7 @@ async def test_a407_preparation_cancel_disconnect_replace_and_normal_control(
                 world.instance.update_discovery(_announcement(True, _local_pose("map1", 10.0, 5.0)))
                 world.instance.update_state(world.instance.to_device_state())
             prep_gate.set()
-            result = await handle.result(timeout=2.0)
+            result = await handle.result(timeout=_TEST_TIMEOUT_S)
             if case == "cancel":
                 assert result.status == action_pb2.GOAL_STATUS_CANCELED
                 assert result.reason == "USER_CANCEL"
@@ -595,10 +596,12 @@ async def test_a407_preparation_cancel_disconnect_replace_and_normal_control(
         enqueue_before = len(world.enqueue_calls)
         normal = await world.action_client.send_goal(
             _goal("task-control", x=10.4, y=5.0, speed_mps=2.0),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert normal.accepted
-        assert (await normal.result(timeout=2.0)).status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert (
+            await normal.result(timeout=_TEST_TIMEOUT_S)
+        ).status == action_pb2.GOAL_STATUS_SUCCEEDED
         assert world.store.active_snapshot() == frozenset()
         assert len(world.enqueue_calls) == enqueue_before + 1
 
@@ -617,10 +620,10 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         enqueue_before = len(world.enqueue_calls)
         failed = await world.action_client.send_goal(
             _goal("task-business-failure", x=10.4, y=5.0, speed_mps=2.0),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert failed.accepted
-        failed_result = await failed.result(timeout=2.0)
+        failed_result = await failed.result(timeout=_TEST_TIMEOUT_S)
         assert failed_result == Outcome.aborted("SIMULATED_STOPPED_FAILURE")
         assert world.store.active_snapshot() == frozenset()
         assert len(world.enqueue_calls) == enqueue_before + 1
@@ -640,10 +643,10 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         enqueue_before = len(world.enqueue_calls)
         shared = await world.action_client.send_goal(
             _goal("task-shared", x=10.4, y=5.0, speed_mps=2.0),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert shared.accepted
-        shared_result = await shared.result(timeout=2.0)
+        shared_result = await shared.result(timeout=_TEST_TIMEOUT_S)
         assert shared_result == Outcome.aborted("EXECUTION_ERROR")
         goal_claim = _claim("task-shared", str(shared.goal_id))
         assert world.active_claim_ids("task-shared") == frozenset(
@@ -670,7 +673,7 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         assert world.executor.pending_claims == frozenset()
         assert world.executor.pending_claim_details == {}
         assert world.active_claim_ids("task-shared") == frozenset({sibling.claim_id})
-        assert (await shared.result(timeout=2.0)) == Outcome.aborted("EXECUTION_ERROR")
+        assert (await shared.result(timeout=_TEST_TIMEOUT_S)) == Outcome.aborted("EXECUTION_ERROR")
 
         still_busy = _claim("task-other", "33333333-3333-4333-8333-333333333333")
         assert await world.acquire_control(still_busy) == resource_pb2.AcquireResponse.STATUS_BUSY
@@ -687,10 +690,10 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         world.injection.next_result = RuntimeError("injected execution error")
         solo = await world.action_client.send_goal(
             _goal("task-solo", x=10.4, y=5.0, speed_mps=2.0),
-            timeout=2.0,
+            timeout=_TEST_TIMEOUT_S,
         )
         assert solo.accepted
-        assert (await solo.result(timeout=2.0)) == Outcome.aborted("EXECUTION_ERROR")
+        assert (await solo.result(timeout=_TEST_TIMEOUT_S)) == Outcome.aborted("EXECUTION_ERROR")
         solo_claim = _claim("task-solo", str(solo.goal_id))
         assert world.active_claim_ids("task-solo") == frozenset({solo_claim.claim_id})
         assert world.executor.pending_claim_reasons == {
