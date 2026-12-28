@@ -160,6 +160,69 @@ def test_mock_adapter_importing_public_devkit_is_allowed(tmp_path: Path) -> None
     assert result.returncode == 0, result.stderr
 
 
+def test_task_devkit_importing_task_control_is_rejected(tmp_path: Path) -> None:
+    """Public task plugins cannot depend on Task Control internals."""
+    source_file = tmp_path / "task_devkit" / "src" / "task_devkit" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import task_control\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'task_control'" in result.stderr
+
+
+def test_builtin_tasks_importing_task_control_is_rejected(tmp_path: Path) -> None:
+    """Built-in plugins are discovered by Task Control rather than importing it."""
+    source_file = tmp_path / "tasks" / "builtin" / "src" / "builtin_tasks" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import task_control\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'task_control'" in result.stderr
+
+
+def test_task_control_importing_builtin_tasks_is_rejected(tmp_path: Path) -> None:
+    """Task Control discovers plugins through metadata rather than hardcoding builtins."""
+    source_file = tmp_path / "task_control" / "src" / "task_control" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import builtin_tasks\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'builtin_tasks'" in result.stderr
+
+
+def test_builtin_tasks_importing_task_devkit_is_allowed(tmp_path: Path) -> None:
+    """Built-in plugins use the same public development kit as external plugins."""
+    source_file = tmp_path / "tasks" / "builtin" / "src" / "builtin_tasks" / "good.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import task_devkit\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_resource_manager_importing_utils_is_rejected(tmp_path: Path) -> None:
     """Resource Manager cannot depend on platform utility or device packages."""
     source_file = tmp_path / "resource_manager" / "src" / "resource_manager" / "bad.py"

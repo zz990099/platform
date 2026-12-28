@@ -28,6 +28,9 @@ members = [
   "device_manager",
   "resource_manager",
   "sdk",
+  "task_control",
+  "task_devkit",
+  "tasks/builtin",
   "utils",
 ]
 
@@ -42,6 +45,9 @@ src = [
   "examples",
   "resource_manager/src",
   "sdk/src",
+  "task_control/src",
+  "task_devkit/src",
+  "tasks/builtin/src",
   "utils/src",
   "scripts",
   "tests",
@@ -65,10 +71,13 @@ known-first-party = [
   "command_platform_contracts",
   "command_platform_sdk",
   "command_platform_utils",
+  "builtin_tasks",
   "device_devkit",
   "device_manager",
   "mock_adapter",
   "resource_manager",
+  "task_control",
+  "task_devkit",
   "tests",
 ]
 
@@ -89,6 +98,12 @@ include = [
   "resource_manager/tests",
   "sdk/src",
   "sdk/tests",
+  "task_control/src",
+  "task_control/tests",
+  "task_devkit/src",
+  "task_devkit/tests",
+  "tasks/builtin/src",
+  "tasks/builtin/tests",
   "utils/src",
   "utils/tests",
   "scripts",
@@ -111,6 +126,9 @@ testpaths = [
   "device_devkit",
   "device_manager",
   "resource_manager",
+  "task_control",
+  "task_devkit",
+  "tasks/builtin",
   "adapters/mock",
 ]
 norecursedirs = [".artifacts", ".venv", "build", "dist", "node_modules", "web"]

@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-builtin-tasks"
+version = "0.1.0"
+description = "Built-in task definitions for command_platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "command-platform-contracts==0.1.0",
+  "command-platform-sdk==0.1.0",
+  "command-platform-task-devkit==0.1.0",
+]
+
+[project.entry-points."command_platform.tasks"]
+move_to = "builtin_tasks.move_to:MoveToTask"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/builtin_tasks"]
+
+[tool.uv.sources]
+command-platform-contracts = { workspace = true }
+command-platform-sdk = { workspace = true }
+command-platform-task-devkit = { workspace = true }

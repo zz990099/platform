@@ -60,6 +60,27 @@
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
+    },
+    {
+      "name": "task_devkit",
+      "include": ["task_devkit/src/task_devkit/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
+    },
+    {
+      "name": "builtin_tasks",
+      "include": ["tasks/builtin/src/builtin_tasks/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
+    },
+    {
+      "name": "task_control",
+      "include": ["task_control/src/task_control/*"],
+      "line_min": 0.0,
+      "branch_min": 0.0,
+      "required": false
     }
   ],
   "changed_lines_min": 90.0
