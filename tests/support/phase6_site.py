@@ -121,6 +121,51 @@ def _stop_signal_process(worker: ManagedWorker) -> None:
         raise RuntimeError(f"{worker.name} exited with status {returncode}:\n{_log_tail(worker)}")
 
 
+def _start_vite_preview(
+    *,
+    node_binary: str,
+    vite_cli: Path,
+    control_dir: Path,
+    gateway_url: str,
+    max_attempts: int = 5,
+) -> tuple[ManagedWorker, str]:
+    """Start the isolated preview server, retrying a lost ephemeral port race."""
+    last_error = "no start attempt"
+    for _attempt in range(max_attempts):
+        preview_port = reserve_loopback_port()
+        web_url = f"http://127.0.0.1:{preview_port}"
+        preview = start_worker(
+            name="web-preview",
+            command=[
+                node_binary,
+                str(vite_cli),
+                "preview",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(preview_port),
+                "--strictPort",
+            ],
+            control_dir=control_dir,
+            env_overrides={"GATEWAY_ORIGIN": gateway_url},
+            cwd=ROOT / "web",
+        )
+        try:
+            with httpx.Client(base_url=web_url) as preview_client:
+                _wait_http(preview_client, "/", worker=preview)
+                _wait_http(preview_client, "/api/v1/frames", worker=preview)
+        except RuntimeError as exc:
+            log_text = _log_tail(preview).lower()
+            exited = preview.process.poll() is not None
+            force_stop(preview)
+            if exited and ("already in use" in log_text or "eaddrinuse" in log_text):
+                last_error = str(exc)
+                continue
+            raise
+        return preview, web_url
+    raise RuntimeError(f"web-preview could not bind after {max_attempts} fresh ports: {last_error}")
+
+
 @dataclass(slots=True)
 class Phase6Site:
     """Connection details and final reports for one isolated three-device site."""
@@ -332,10 +377,6 @@ def start_phase6_site(
     gateway_metrics_path = (
         control_dir / "gateway-metrics.json" if gateway_metrics or gateway_faults else None
     )
-    gateway_port = reserve_loopback_port()
-    preview_port = reserve_loopback_port()
-    gateway_url = f"http://127.0.0.1:{gateway_port}"
-    web_url = f"http://127.0.0.1:{preview_port}"
 
     workers: list[ManagedWorker] = []
     preview: ManagedWorker | None = None
@@ -438,6 +479,8 @@ def start_phase6_site(
         workers.append(tc_worker)
         wait_for_file(tc_ready, worker=tc_worker)
 
+        gateway_port = reserve_loopback_port()
+        gateway_url = f"http://127.0.0.1:{gateway_port}"
         gateway_command = (
             [
                 sys.executable,
@@ -490,25 +533,12 @@ def start_phase6_site(
         vite_cli = ROOT / "web" / "node_modules" / "vite" / "bin" / "vite.js"
         if not vite_cli.is_file():
             raise RuntimeError(f"Vite CLI is missing: {vite_cli}; run pnpm install first")
-        preview = start_worker(
-            name="web-preview",
-            command=[
-                node_binary,
-                str(vite_cli),
-                "preview",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(preview_port),
-                "--strictPort",
-            ],
+        preview, web_url = _start_vite_preview(
+            node_binary=node_binary,
+            vite_cli=vite_cli,
             control_dir=control_dir,
-            env_overrides={"GATEWAY_ORIGIN": gateway_url},
-            cwd=ROOT / "web",
+            gateway_url=gateway_url,
         )
-        with httpx.Client(base_url=web_url) as preview_client:
-            _wait_http(preview_client, "/", worker=preview)
-            _wait_http(preview_client, "/api/v1/frames", worker=preview)
 
         site = Phase6Site(
             endpoint=endpoint,
