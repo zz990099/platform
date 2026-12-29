@@ -732,6 +732,10 @@ async def test_mock_adapter_seeds_configured_devices_with_capability_subsets() -
             "must be a list",
         ),
         (
+            [_device_profile("ROBOT-001", supported_actions=[123])],
+            "non-empty strings",
+        ),
+        (
             [_device_profile("ROBOT-001", supported_actions=["unknown/action"])],
             "undeclared UID",
         ),
@@ -748,6 +752,8 @@ async def test_mock_adapter_seeds_configured_devices_with_capability_subsets() -
             [{**_device_profile("ROBOT-001"), "device_id": " "}],
             "is invalid",
         ),
+        ([[], _device_profile("ROBOT-001")], "must be a mapping"),
+        ([{1: "not-a-string-key"}], "keys must be strings"),
     ],
 )
 def test_mock_adapter_rejects_invalid_device_seed_config(
