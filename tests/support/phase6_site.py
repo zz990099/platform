@@ -218,6 +218,43 @@ class Phase6Site:
                 sections.append(f"--- {worker.name} ---\n{tail}")
         return "\n".join(sections)
 
+    def _worker(self, worker_name: str) -> ManagedWorker:
+        for worker in self._workers:
+            if worker.name == worker_name:
+                return worker
+        raise KeyError(f"unknown site worker {worker_name!r}")
+
+    def worker_running(self, worker_name: str) -> bool:
+        """Return whether one managed site worker process is still running."""
+        return self._worker(worker_name).process.poll() is None
+
+    def request_worker_shutdown(self, worker_name: str) -> None:
+        """Send SIGTERM to one managed site worker without waiting for exit."""
+        worker = self._worker(worker_name)
+        if worker.process.poll() is not None:
+            raise RuntimeError(
+                f"{worker.name} already exited with status {worker.process.returncode}:\n"
+                f"{_log_tail(worker)}"
+            )
+        worker.process.terminate()
+
+    def wait_worker_exit(self, worker_name: str, *, timeout_s: float = 30.0) -> None:
+        """Wait for one managed site worker and require a zero exit status."""
+        worker = self._worker(worker_name)
+        try:
+            worker.process.wait(timeout=timeout_s)
+        except subprocess.TimeoutExpired:
+            worker.process.kill()
+            worker.process.wait(timeout=5.0)
+            raise RuntimeError(
+                f"{worker.name} did not exit within {timeout_s}s:\n{_log_tail(worker)}"
+            ) from None
+        if worker.process.returncode != 0:
+            raise RuntimeError(
+                f"{worker.name} exited with status {worker.process.returncode}:\n"
+                f"{_log_tail(worker)}"
+            )
+
     def load_reports(self) -> None:
         """Load the final sanitized worker reports after graceful exit."""
         self.resource_report = load_report(self._resource_report_path)

@@ -43,6 +43,13 @@ uv run --locked pytest -q \
   tests/integration/phase7/test_pressure.py -s
 ```
 
+P7-05 的正常关闭与实际角色调用边界入口为：
+
+```bash
+uv run --locked pytest -q \
+  tests/integration/phase7/test_boundaries.py -s
+```
+
 常规覆盖率脚本显式排除 `phase7_soak`。正式 A7-10 长测使用独立选择命令，不进入普通 PR 作业：
 
 ```bash
@@ -59,6 +66,7 @@ uv run --locked pytest -q tests/integration/phase7/test_mixed_run.py \
 - P7-02 的测试专用能力包括 Task Control 手动时钟、ActionServer 虚拟结果时钟与 `TAG_CANCEL_REPLY_UNKNOWN=19`；这些开关只在测试 worker 中启用，生产服务不接受测试参数。
 - `site_driver.py` 统一 P7 HTTP、控制文件和时钟助手；A7-05 复用 Phase 4 三进程夹具，新增 `a7_05_dual_claims` 客户端场景。
 - P7-04 可通过 `phase7_site` 设置 `task_control_max_tasks`、`action_max_goals`、`gateway_metrics`、`gateway_faults` 与 `queue_capacity`；`phase6_site_worker.py --action-max-goals` 只降低测试进程 ActionServer 容量，`phase6_gateway_worker.py --faults` 只提供慢连接发送暂停、漏终态和单次资源查询失败，生产入口不增加调试接口。
+- P7-05 复用 `phase7_site` 和 `Phase6Site` 的测试进程控制方法。`phase6_site_worker.py` 的 `attempt-close` 只在测试进程直接调用真实 `DeviceManagerRuntime.close()` 并记录拒绝或成功；A7-09 使用临时 mTLS CA、角色证书和默认拒绝 ACL，不提交凭据，不改变正式服务入口。
 
 ## P7-01 无故障对照
 
@@ -84,6 +92,11 @@ P7-01 复用既有真实浏览器脚本，先用无故障路径证明观察与�
 - A7-06：三轮各自使用全新站点，仅压满 Task Control 任务表、`navigation/navigate` Goal 表或 UAV-001 资源。压力源由独立 HTTP 客户端持续提交新 request_id；核对 A 可查询、原请求判重、取消受理，前两轮在压力未撤除时观测到停止确认、终态和原 Claim 释放；每轮收尾后新意图可再次完成。
 - A7-07：两个真实页面连接同一 Gateway；只暂停慢连接的发送协程并填满有界队列，核对 1013 关闭、慢连接独立回收、快页面继续收到更新、HTTP 查询可用及 SDK 订阅仍为两项。重连后两页任务、结果和资源快照一致，注入较旧摘要不回退。
 - 漏终态与资源失败：保持页面连接但丢掉目标任务的终态 LIVE，由普通任务列表轮询发现 `SUCCEEDED`，再读取同版本详情补齐结果且不调用 `refresh-result`；`resources/get` 单次失败时 ROBOT-001 显示 UNKNOWN、其他设备保留有效值，下一次成功查询恢复资源权威状态。
+
+## P7-05 正常关闭与服务调用边界
+
+- A7-08 正常关闭：Task Control 在结果等待已中断的活动任务存在时收到 SIGTERM，新意图返回 `SERVER_CLOSING`，原请求判重、GET/list、显式恢复等待仍可用，任务自然完成后完整退出且零取消；任务只剩 `UNKNOWN` 时上游可退出，下游 Device Manager 因活动 Goal 拒绝关闭且实体保持可用，Mock 完成后再次关闭成功并释放引用；真实浏览器退出后 Gateway 连接、发送协程与队列归零，远端任务继续完成。
+- A7-09 实际角色 ACL：临时 mTLS 角色连接真实 Router，默认拒绝规则只允许 Gateway 读取设备与资源摘要并调用任务接口、Task Control 调用已登记设备动作、Device Manager 实际申请/核实/释放 Claim 和发布设备状态，以及受限身份访问隔离测试端点。交叉分支、异站、直接资源写入口、受限读取、无权回复与伪造事件均无业务副作用；合法读取在拒绝路径后仍可用。
 
 ## 失败定位与结果记录
 
