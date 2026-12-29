@@ -3,9 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import cast
 from uuid import uuid4
@@ -13,16 +10,32 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from command_platform.resources.v1 import resource_pb2
-from tests.integration.phase7.observations import (
-    RunObservations,
-    TaskControlObservations,
-    write_json_atomic,
-)
+from tests.integration.phase7.observations import RunObservations, TaskControlObservations
 from tests.integration.phase7.resource_probe import probe_resource_claim
-from tests.support.phase6_site import Phase6Site
+from tests.integration.phase7.site_driver import CLAIM_CLOSED as _CLAIM_CLOSED
+from tests.integration.phase7.site_driver import CLAIM_GRANTED as _CLAIM_GRANTED
+from tests.integration.phase7.site_driver import SUMMARY_FREE as _SUMMARY_FREE
+from tests.integration.phase7.site_driver import SUMMARY_OCCUPIED as _SUMMARY_OCCUPIED
+from tests.integration.phase7.site_driver import SiteFactory
+from tests.integration.phase7.site_driver import advance_device as _advance_device
+from tests.integration.phase7.site_driver import advance_task_clock as _advance_task_clock
+from tests.integration.phase7.site_driver import enqueue_count as _enqueue_count
+from tests.integration.phase7.site_driver import mapping as _mapping
+from tests.integration.phase7.site_driver import move_payload as _move_payload
+from tests.integration.phase7.site_driver import read_json as _read_json
+from tests.integration.phase7.site_driver import require_report as _require_report
+from tests.integration.phase7.site_driver import response_object as _response_object
+from tests.integration.phase7.site_driver import start_task as _start_task
+from tests.integration.phase7.site_driver import submit_payload as _submit_payload
+from tests.integration.phase7.site_driver import task_id as _task_id
+from tests.integration.phase7.site_driver import task_summary as _task_summary
+from tests.integration.phase7.site_driver import wait_file as _wait_file
+from tests.integration.phase7.site_driver import wait_resource as _wait_resource
+from tests.integration.phase7.site_driver import wait_task_not_found as _wait_task_not_found
+from tests.integration.phase7.site_driver import wait_task_status as _wait_task_status
+from tests.integration.phase7.site_driver import wake_device as _wake_device
+from tests.integration.phase7.site_driver import write_signal as _write_signal
 from tests.support.task_control_scenarios import (
-    FILE_CLOCK_REQUEST,
     TAG_CANCEL_DENIED_ACTIVE,
     TAG_CANCEL_REPLY_UNKNOWN,
     TAG_LATE_CANCEL_REPLY,
@@ -32,216 +45,6 @@ from tests.support.task_control_scenarios import (
 )
 
 pytestmark = pytest.mark.integration
-
-type SiteFactory = Callable[..., AbstractContextManager[Phase6Site]]
-
-_SUMMARY_FREE = int(resource_pb2.GetResponse.STATUS_FREE)
-_SUMMARY_OCCUPIED = int(resource_pb2.GetResponse.STATUS_OCCUPIED)
-_CLAIM_GRANTED = int(resource_pb2.GetResponse.STATUS_GRANTED)
-_CLAIM_CLOSED = int(resource_pb2.GetResponse.STATUS_CLOSED)
-
-
-def _read_json(path: Path) -> dict[str, object]:
-    raw: object = json.loads(path.read_text(encoding="utf-8"))
-    assert isinstance(raw, dict)
-    return cast(dict[str, object], raw)
-
-
-def _mapping(value: object, *, label: str) -> dict[str, object]:
-    assert isinstance(value, dict), f"{label} must be a JSON object"
-    return cast(dict[str, object], value)
-
-
-def _require_report(value: dict[str, object] | None, label: str) -> dict[str, object]:
-    assert value is not None, f"{label} report was not written"
-    return value
-
-
-def _response_object(response: httpx.Response) -> dict[str, object]:
-    raw: object = response.json()
-    assert isinstance(raw, dict), response.text
-    return cast(dict[str, object], raw)
-
-
-def _task_summary(task_info: Mapping[str, object]) -> Mapping[str, object]:
-    return _mapping(task_info.get("summary"), label="task summary")
-
-
-def _task_id(task_info: Mapping[str, object]) -> str:
-    return cast(str, _task_summary(task_info)["task_id"])
-
-
-def _move_payload(
-    *,
-    request_id: str,
-    speed_mps: float,
-    frame_id: str = "map2",
-    x: float = 20.0,
-    y: float = 35.0,
-) -> dict[str, object]:
-    return {
-        "request_id": request_id,
-        "task_type": "move_to",
-        "params": {
-            "device_id": "UAV-001",
-            "target": {"local": {"frame_id": frame_id, "x": x, "y": y, "z": 0.0}},
-            "speed_mps": speed_mps,
-        },
-    }
-
-
-async def _wait_file(path: Path, *, timeout: float = 15.0) -> None:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    while not path.is_file():
-        if loop.time() >= deadline:
-            raise TimeoutError(f"timed out waiting for {path.name}")
-        await asyncio.sleep(0.01)
-
-
-def _write_signal(
-    control_dir: Path, name: str, payload: Mapping[str, object] | None = None
-) -> None:
-    write_json_atomic(control_dir / name, {} if payload is None else payload)
-
-
-async def _submit_payload(
-    client: httpx.AsyncClient,
-    payload: Mapping[str, object],
-) -> dict[str, object]:
-    response = await client.post("/api/v1/tasks", json=dict(payload))
-    assert response.status_code == 202, response.text
-    return _response_object(response)
-
-
-async def _wait_task_status(
-    client: httpx.AsyncClient,
-    task_id: str,
-    *,
-    status: str,
-    reason: str | None = None,
-    timeout: float = 15.0,
-) -> dict[str, object]:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    last: tuple[int, object] | None = None
-    while True:
-        response = await client.get(f"/api/v1/tasks/{task_id}")
-        last = (response.status_code, response.text)
-        if response.status_code == 200:
-            task_info = _response_object(response)
-            summary = _task_summary(task_info)
-            if summary.get("status") == status and (
-                reason is None or summary.get("reason") == reason
-            ):
-                return task_info
-        if loop.time() >= deadline:
-            raise AssertionError(f"task {task_id} did not reach {status}/{reason}; last={last!r}")
-        await asyncio.sleep(0.02)
-
-
-async def _wait_task_not_found(
-    client: httpx.AsyncClient,
-    task_id: str,
-    *,
-    timeout: float = 10.0,
-) -> dict[str, object]:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    last: tuple[int, object] | None = None
-    while True:
-        response = await client.get(f"/api/v1/tasks/{task_id}")
-        last = (response.status_code, response.text)
-        if response.status_code == 404:
-            body = _response_object(response)
-            assert body.get("code") == "TASK_NOT_FOUND"
-            return body
-        if loop.time() >= deadline:
-            raise AssertionError(f"task {task_id} was not removed; last={last!r}")
-        await asyncio.sleep(0.02)
-
-
-async def _wait_resource(
-    client: httpx.AsyncClient,
-    device_id: str,
-    *,
-    status: str,
-    owner_task_id: str | None = None,
-    ref_count: int | None = None,
-    timeout: float = 10.0,
-) -> dict[str, object]:
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-    last: dict[str, object] | None = None
-    while True:
-        response = await client.get(f"/api/v1/devices/{device_id}")
-        if response.status_code == 200:
-            resource = _mapping(
-                _response_object(response).get("resource"),
-                label="device resource",
-            )
-            last = resource
-            if (
-                resource.get("status") == status
-                and (owner_task_id is None or resource.get("owner_task_id") == owner_task_id)
-                and (ref_count is None or resource.get("ref_count") == ref_count)
-            ):
-                return resource
-        if loop.time() >= deadline:
-            raise AssertionError(
-                f"device {device_id} resource did not reach {status}; last={last!r}"
-            )
-        await asyncio.sleep(0.02)
-
-
-async def _start_task(site: Phase6Site, task_id: str) -> None:
-    _write_signal(site.control_dir, f"start-{task_id}.json", {"task_id": task_id})
-    await _wait_file(site.control_dir / f"started-{task_id}.json")
-
-
-async def _device_command(
-    site: Phase6Site,
-    payload: Mapping[str, object],
-) -> dict[str, object]:
-    command_id = str(uuid4())
-    write_json_atomic(site.control_dir / f"cmd-{command_id}.json", payload)
-    ack_path = site.control_dir / f"ack-{command_id}.json"
-    await _wait_file(ack_path)
-    return _read_json(ack_path)
-
-
-async def _advance_device(site: Phase6Site, seconds: float) -> dict[str, object]:
-    return await _device_command(site, {"op": "advance", "seconds": seconds})
-
-
-async def _wake_device(site: Phase6Site) -> dict[str, object]:
-    return await _device_command(site, {"op": "wake"})
-
-
-async def _advance_task_clock(
-    site: Phase6Site,
-    *,
-    sequence: int,
-    value: float,
-) -> None:
-    write_json_atomic(
-        site.control_dir / FILE_CLOCK_REQUEST,
-        {"sequence": sequence, "value": value},
-    )
-    ack_path = site.control_dir / f"clock-ack-{sequence}.json"
-    await _wait_file(ack_path)
-    ack = _read_json(ack_path)
-    assert ack["sequence"] == sequence
-    assert isinstance(ack["value"], (int, float))
-    assert not isinstance(ack["value"], bool)
-    assert float(ack["value"]) >= value
-
-
-def _enqueue_count(site: Phase6Site) -> int:
-    path = site.control_dir / "enqueue-count.json"
-    if not path.is_file():
-        return 0
-    return cast(int, _read_json(path)["count"])
 
 
 @pytest.mark.asyncio

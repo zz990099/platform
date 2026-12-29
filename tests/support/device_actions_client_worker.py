@@ -37,7 +37,7 @@ from command_platform_sdk import (
 )
 from command_platform_sdk.platform.contract.v1 import action_pb2
 
-Scenario = Literal["a4_09_a4_10", "a4_03_fault"]
+Scenario = Literal["a4_09_a4_10", "a4_03_fault", "a7_05_dual_claims"]
 
 SITE_ID = "site-a"
 NAVIGATE_UID = "navigation/navigate"
@@ -922,6 +922,181 @@ async def _run_a4_03_fault(
     }
 
 
+async def _run_a7_05_dual_claims(
+    *,
+    control_dir: Path,
+    nav_client: _NavigateClient,
+    alt_client: _NavigateClient,
+    resources: _ResourceClient,
+) -> dict[str, object]:
+    goals: list[dict[str, object]] = []
+    ref_counts: list[int] = []
+    steps: list[str] = []
+    task_id = "t1-a705"
+
+    g1, g1_record, _ = await _send(
+        nav_client,
+        label="g1",
+        endpoint=NAVIGATE_UID,
+        task_id=task_id,
+        device_id=DEVICE_A,
+        x=10.3,
+        y=5.0,
+    )
+    goals.append(g1_record)
+    g2, g2_record, _ = await _send(
+        alt_client,
+        label="g2",
+        endpoint=ALT_NAVIGATE_UID,
+        task_id=task_id,
+        device_id=DEVICE_A,
+        x=10.2,
+        y=5.0,
+    )
+    goals.append(g2_record)
+    g1_result = asyncio.create_task(g1.result(timeout=10.0))
+    g2_result = asyncio.create_task(g2.result(timeout=10.0))
+    await _wait_entered(control_dir, g1)
+    await _wait_entered(control_dir, g2)
+    _require(g1.goal_id != g2.goal_id, "same-task goals reused a UUID")
+    g1_claim = _claim(device_id=DEVICE_A, task_id=task_id, claim_id=str(g1.goal_id))
+    g2_claim = _claim(device_id=DEVICE_A, task_id=task_id, claim_id=str(g2.goal_id))
+    _require(
+        await resources.get_claim(g1_claim) == resource_pb2.GetResponse.STATUS_GRANTED,
+        "G1 claim was not granted",
+    )
+    _require(
+        await resources.get_claim(g2_claim) == resource_pb2.GetResponse.STATUS_GRANTED,
+        "G2 claim was not granted",
+    )
+    occupancy = await resources.get_resource(DEVICE_A)
+    _require(occupancy.get("status") == "OCCUPIED", "dual claims did not occupy the device")
+    _require(occupancy.get("owner_task_id") == task_id, "dual-claim owner mismatch")
+    _require(occupancy.get("ref_count") == 2, "dual claims were not counted as two")
+    ref_counts.append(2)
+    steps.append("a7-05-dual-claims-held")
+
+    conflict_claim = _claim(
+        device_id=DEVICE_A,
+        task_id="t2-a705",
+        claim_id=str(uuid4()),
+    )
+    conflict_status = await resources.acquire(conflict_claim)
+    _require(
+        conflict_status == resource_pb2.AcquireResponse.STATUS_BUSY,
+        "different task was not rejected BUSY",
+    )
+    _require(
+        await resources.get_claim(conflict_claim) == resource_pb2.GetResponse.STATUS_BUSY,
+        "conflict decision was not retained",
+    )
+    occupancy = await resources.get_resource(DEVICE_A)
+    _require(occupancy.get("ref_count") == 2, "conflict changed the owner's ref count")
+    steps.append("a7-05-conflict-busy")
+
+    cancel_reply = await g1.cancel(timeout=3.0)
+    _require(
+        cancel_reply.decision == action_pb2.CANCEL_DECISION_ACCEPTED,
+        "G1 cancel was not accepted",
+    )
+    _release_goal(control_dir, g1)
+    g1_outcome = await g1_result
+    _finish_goal_record(g1_record, g1_outcome)
+    _require(g1_outcome.status == action_pb2.GOAL_STATUS_CANCELED, "G1 was not canceled")
+    _require(
+        await resources.get_claim(g1_claim) == resource_pb2.GetResponse.STATUS_CLOSED,
+        "G1 claim remained active after cancel",
+    )
+    _require(
+        await resources.get_claim(g2_claim) == resource_pb2.GetResponse.STATUS_GRANTED,
+        "G1 cancel removed G2's claim",
+    )
+    _require(not g2_result.done(), "G2 completed while its release barrier was held")
+    occupancy = await resources.get_resource(DEVICE_A)
+    _require(occupancy.get("ref_count") == 1, "G1 release did not leave exactly G2")
+    ref_counts.append(1)
+    steps.append("a7-05-g1-canceled-g2-active")
+
+    _release_goal(control_dir, g2)
+    g2_outcome = await g2_result
+    _finish_goal_record(g2_record, g2_outcome)
+    _require(g2_outcome.status == action_pb2.GOAL_STATUS_SUCCEEDED, "G2 did not succeed")
+    occupancy = await resources.get_resource(DEVICE_A)
+    _require(occupancy.get("status") == "FREE", "device did not become FREE after G2")
+    ref_counts.append(0)
+    steps.append("a7-05-g2-completed-free")
+
+    replay_status = await resources.acquire(conflict_claim)
+    _require(
+        replay_status == resource_pb2.AcquireResponse.STATUS_BUSY,
+        "replayed conflict claim was not retained BUSY",
+    )
+    new_owner_claim = _claim(
+        device_id=DEVICE_A,
+        task_id="t2-a705",
+        claim_id=str(uuid4()),
+    )
+    new_acquire_status = await resources.acquire(new_owner_claim)
+    _require(
+        new_acquire_status == resource_pb2.AcquireResponse.STATUS_GRANTED,
+        "new owner claim was not granted",
+    )
+    _require(
+        await resources.get_claim(new_owner_claim) == resource_pb2.GetResponse.STATUS_GRANTED,
+        "new owner claim was not GRANTED",
+    )
+    occupancy = await resources.get_resource(DEVICE_A)
+    _require(occupancy.get("owner_task_id") == "t2-a705", "new owner task mismatch")
+    _require(occupancy.get("ref_count") == 1, "new owner ref count mismatch")
+    ref_counts.append(1)
+    steps.append("a7-05-new-owner-granted")
+
+    late_release_status = await resources.release(g1_claim)
+    _require(
+        late_release_status == resource_pb2.ReleaseResponse.STATUS_RELEASED,
+        "late G1 release did not return the retained idempotent result",
+    )
+    _require(
+        await resources.get_claim(new_owner_claim) == resource_pb2.GetResponse.STATUS_GRANTED,
+        "late G1 release damaged the new owner claim",
+    )
+    occupancy = await resources.get_resource(DEVICE_A)
+    _require(occupancy.get("owner_task_id") == "t2-a705", "late release changed the new owner")
+    _require(occupancy.get("ref_count") == 1, "late release changed the new owner ref count")
+    ref_counts.append(1)
+    steps.append("a7-05-late-g1-release-preserved-owner")
+
+    new_release_status = await resources.release(new_owner_claim)
+    _require(
+        new_release_status == resource_pb2.ReleaseResponse.STATUS_RELEASED,
+        "new owner claim was not released",
+    )
+    occupancy = await resources.get_resource(DEVICE_A)
+    _require(occupancy.get("status") == "FREE", "new owner release did not leave FREE")
+    ref_counts.append(0)
+    steps.append("a7-05-new-owner-released")
+
+    return {
+        "goals": goals,
+        "ref_counts": ref_counts,
+        "steps": steps,
+        "g2_active_after_g1_cancel": True,
+        "conflict": {
+            "task_id": conflict_claim.task_id,
+            "claim_id": conflict_claim.claim_id,
+            "first_status": _status_name(_ACQUIRE_STATUS, conflict_status),
+            "replay_status": _status_name(_ACQUIRE_STATUS, replay_status),
+        },
+        "new_owner": {
+            "task_id": new_owner_claim.task_id,
+            "claim_id": new_owner_claim.claim_id,
+            "acquire_status": _status_name(_ACQUIRE_STATUS, new_acquire_status),
+            "release_status": _status_name(_RELEASE_STATUS, new_release_status),
+        },
+        "late_g1_release_status": _status_name(_RELEASE_STATUS, late_release_status),
+    }
+
+
 async def _wait_components_ready(
     nav_client: _NavigateClient,
     alt_client: _NavigateClient,
@@ -969,10 +1144,17 @@ async def _run(endpoint: str, scenario: Scenario, control_dir: Path) -> dict[str
                     nav_client=nav_client,
                     resources=resources,
                 )
-            else:
+            elif scenario == "a4_03_fault":
                 result["a4_03_fault"] = await _run_a4_03_fault(
                     control_dir=control_dir,
                     nav_client=nav_client,
+                    resources=resources,
+                )
+            else:
+                result["a7_05"] = await _run_a7_05_dual_claims(
+                    control_dir=control_dir,
+                    nav_client=nav_client,
+                    alt_client=alt_client,
                     resources=resources,
                 )
     finally:
@@ -986,7 +1168,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--endpoint", required=True)
     parser.add_argument(
         "--scenario",
-        choices=("a4_09_a4_10", "a4_03_fault"),
+        choices=("a4_09_a4_10", "a4_03_fault", "a7_05_dual_claims"),
         default="a4_09_a4_10",
     )
     parser.add_argument("--control-dir", type=Path, required=True)
