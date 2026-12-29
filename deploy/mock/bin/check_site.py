@@ -207,6 +207,12 @@ def check_supervisor_config(path: Path) -> None:
         raise SiteCheckError(f"Supervisor config could not be parsed: {exc}") from exc
     if not loaded:
         raise SiteCheckError(f"Supervisor config is empty: {path}")
+    if not parser.has_section("unix_http_server") or not parser.has_section("supervisorctl"):
+        raise SiteCheckError("Supervisor config must define unix_http_server and supervisorctl")
+    socket_file = parser["unix_http_server"].get("file", "").strip()
+    server_url = parser["supervisorctl"].get("serverurl", "").strip()
+    if not socket_file or server_url != f"unix://{socket_file}":
+        raise SiteCheckError("supervisorctl.serverurl must match unix_http_server.file")
     for program in EXPECTED_PROGRAMS:
         section = f"program:{program}"
         if not parser.has_section(section):

@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import configparser
+import contextlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import socket
+import ssl
+import subprocess
 import sys
 import threading
 from collections.abc import Callable
@@ -32,6 +36,7 @@ from command_platform_sdk import action_endpoints
 from device_manager import load_device_manager_process_config
 from resource_manager import load_resource_manager_config
 from task_control import load_task_control_config
+from tests.support.tls_router import generate_tls_material
 from web_gateway import load_gateway_config
 
 pytestmark = pytest.mark.unit
@@ -223,6 +228,12 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
         "program:task-control": "task-control",
         "program:web-gateway": "web-gateway",
     }
+    expected_tls_roles = {
+        "program:resource-manager": "resource-manager",
+        "program:device-manager": "device-manager",
+        "program:task-control": "task-control",
+        "program:web-gateway": "gateway",
+    }
     for section in programs:
         values = supervisor[section]
         assert values["autostart"] == "true"
@@ -232,6 +243,10 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
         assert "/etc/command-platform/site/" in values["command"]
         if section != "program:zenoh-router":
             assert 'ZENOH_CONFIG="/etc/command-platform/site/' in values["environment"]
+            tls_role = expected_tls_roles[section]
+            assert "--tls-ca /run/site-secrets/ca.pem" in values["command"]
+            assert f"--tls-cert /run/site-secrets/{tls_role}/client.pem" in values["command"]
+            assert f"--tls-key /run/site-secrets/{tls_role}/client.key" in values["command"]
         if section in {
             "program:resource-manager",
             "program:device-manager",
@@ -279,6 +294,130 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
     }
     assert 'ENTRYPOINT ["/opt/platform/bin/site-entrypoint"]' in dockerfile
     assert "COPY . " not in dockerfile
+
+
+def test_wait_for_port_execs_after_tcp_and_mtls_readiness(tmp_path: Path) -> None:
+    """The readiness helper supports plain TCP and role-certificate mTLS probes."""
+    helper = DEPLOY / "bin" / "wait_for_port.py"
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    port = int(listener.getsockname()[1])
+    accepted: list[BaseException] = []
+
+    def accept_tcp() -> None:
+        try:
+            connection, _address = listener.accept()
+            connection.close()
+        except BaseException as exc:
+            accepted.append(exc)
+
+    thread = threading.Thread(target=accept_tcp, daemon=True)
+    thread.start()
+    try:
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(helper),
+                "127.0.0.1",
+                str(port),
+                "2",
+                sys.executable,
+                "-c",
+                "print('tcp-ready')",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5.0,
+        )
+    finally:
+        listener.close()
+        thread.join(timeout=5.0)
+    assert result.returncode == 0
+    assert result.stdout.strip() == "tcp-ready"
+    assert accepted == []
+
+    material = generate_tls_material(tmp_path / "tls", client_roles=("gateway",))
+    gateway_certificate, gateway_key = material.client_identities["gateway"]
+    tls_listener = socket.socket()
+    tls_listener.bind(("127.0.0.1", 0))
+    tls_listener.listen(1)
+    tls_port = int(tls_listener.getsockname()[1])
+    server_errors: list[BaseException] = []
+    handshakes: list[bool] = []
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(
+        certfile=str(material.server_certificate),
+        keyfile=str(material.server_private_key),
+    )
+    context.load_verify_locations(cafile=str(material.ca_certificate))
+    context.verify_mode = ssl.CERT_REQUIRED
+
+    def accept_tls() -> None:
+        try:
+            connection, _address = tls_listener.accept()
+            with context.wrap_socket(connection, server_side=True) as secure:
+                handshakes.append(True)
+                with contextlib.suppress(OSError):
+                    secure.recv(1)
+        except BaseException as exc:
+            server_errors.append(exc)
+
+    tls_thread = threading.Thread(target=accept_tls, daemon=True)
+    tls_thread.start()
+    try:
+        tls_result = subprocess.run(
+            [
+                sys.executable,
+                str(helper),
+                "--tls-ca",
+                str(material.ca_certificate),
+                "--tls-cert",
+                str(gateway_certificate),
+                "--tls-key",
+                str(gateway_key),
+                "127.0.0.1",
+                str(tls_port),
+                "2",
+                sys.executable,
+                "-c",
+                "print('mtls-ready')",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5.0,
+        )
+    finally:
+        tls_listener.close()
+        tls_thread.join(timeout=5.0)
+    assert tls_result.returncode == 0
+    assert tls_result.stdout.strip() == "mtls-ready"
+    assert handshakes == [True]
+    assert server_errors == []
+
+    with socket.socket() as unused:
+        unused.bind(("127.0.0.1", 0))
+        unused_port = int(unused.getsockname()[1])
+    timeout_result = subprocess.run(
+        [
+            sys.executable,
+            str(helper),
+            "127.0.0.1",
+            str(unused_port),
+            "0",
+            sys.executable,
+            "-c",
+            "print('unexpected')",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=5.0,
+    )
+    assert timeout_result.returncode == 1
+    assert "was not ready" in timeout_result.stderr
 
 
 def test_deployment_tree_has_no_private_key_or_certificate_material() -> None:
@@ -373,6 +512,19 @@ def test_check_site_secret_and_supervisor_failure_paths(tmp_path: Path) -> None:
             supervisor_config=DEPLOY / "supervisord.conf",
             runner=failing_runner,
         )
+
+    broken_supervisor = tmp_path / "supervisord.conf"
+    broken_supervisor.write_text(
+        (DEPLOY / "supervisord.conf")
+        .read_text(encoding="utf-8")
+        .replace(
+            "serverurl=unix:///run/command-platform/supervisor/supervisor.sock",
+            "serverurl=unix:///run/command-platform/supervisor.sock",
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(check_site.SiteCheckError, match="serverurl"):
+        check_site.check_supervisor_config(broken_supervisor)
 
 
 def test_check_site_ready_records_detect_missing_registration(tmp_path: Path) -> None:
