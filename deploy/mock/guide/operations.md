@@ -7,7 +7,7 @@
 ```bash
 docker compose --env-file .env -f compose.yaml up -d --no-build --pull never
 docker compose --env-file .env -f compose.yaml ps
-docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status
+docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status </dev/null
 bash bin/status --wait 60
 ```
 

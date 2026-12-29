@@ -51,7 +51,7 @@ cp .env.example .env
 ```bash
 bash bin/preflight
 docker compose --env-file .env -f compose.yaml up -d --no-build --pull never
-docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status
+docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status </dev/null
 bash bin/status --wait 60
 ```
 

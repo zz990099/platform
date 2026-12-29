@@ -6,8 +6,8 @@
 
 ```bash
 docker compose --env-file .env -f compose.yaml ps
-docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status
-docker compose --env-file .env -f compose.yaml exec -T command-platform /opt/platform/bin/check-site
+docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status </dev/null
+docker compose --env-file .env -f compose.yaml exec -T command-platform /opt/platform/bin/check-site </dev/null
 bash bin/status --wait 0
 docker compose --env-file .env -f compose.yaml logs --no-color command-platform
 ```
@@ -57,10 +57,10 @@ docker compose --env-file .env -f compose.yaml logs --no-color command-platform
 ```bash
 docker compose --env-file .env -f compose.yaml exec -T command-platform \
   /opt/platform/venv/bin/python -c \
-  "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9104/metrics').read().decode())"
+  "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9104/metrics').read().decode())" </dev/null
 docker compose --env-file .env -f compose.yaml exec -T command-platform \
   /opt/platform/venv/bin/python -c \
-  "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9103/metrics').read().decode())"
+  "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:9103/metrics').read().decode())" </dev/null
 ```
 
 JSON 日志使用固定关联字段 `request_id`、`task_id`、`goal_id`、`claim_id`、`device_id`，并限制任意日志附加字段。日志与报告不得包含私钥、凭据、认证头或原始证书材料。

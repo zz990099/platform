@@ -25,7 +25,7 @@ state="$(docker inspect --format '{{.State.Status}}' "${container_id}")" || \
   die "command-platform container is not running (state=${state})"
 
 if ! timeout -k 10s 120s "${COMPOSE_COMMAND[@]}" exec -T \
-  command-platform /opt/platform/bin/stop-site "$@"; then
+  command-platform /opt/platform/bin/stop-site "$@" </dev/null; then
   die "internal stop-site failed; Supervisor, container, and downstream services remain available"
 fi
 
