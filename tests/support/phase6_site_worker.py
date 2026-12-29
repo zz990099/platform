@@ -310,6 +310,31 @@ class _VirtualScheduler:
         await asyncio.wait_for(wait(), timeout)
 
 
+class _RealTimeScheduler:
+    """Use the process monotonic clock and asyncio sleep for real-time runs."""
+
+    def __init__(self) -> None:
+        self.ticks: list[dict[str, object]] = []
+
+    def now(self) -> float:
+        return time.monotonic()
+
+    @property
+    def waiting(self) -> int:
+        return 0
+
+    def tick(self, seconds: float = 0.0) -> float:
+        del seconds
+        raise RuntimeError("real-time scheduler cannot be advanced")
+
+    async def sleep(self, delay: float) -> None:
+        await asyncio.sleep(delay)
+
+    async def wait_for_waiters(self, minimum: int, *, timeout: float = 10.0) -> None:
+        del minimum, timeout
+        raise RuntimeError("real-time scheduler does not use virtual waiters")
+
+
 class _RecordingStore(MemoryResourceStore):
     """Real memory arbitration store with a read-only event log for test evidence."""
 
@@ -498,10 +523,12 @@ class _CancelGateContext:
         *,
         control_dir: Path,
         stop_requests: list[dict[str, object]],
+        gated: bool,
     ) -> None:
         self._inner = inner
         self._control_dir = control_dir
         self._stop_requests = stop_requests
+        self._gated = gated
 
     @property
     def goal_id(self) -> UUID:
@@ -526,6 +553,8 @@ class _CancelGateContext:
             }
             self._stop_requests.append(entry)
             _atomic_write_json(marker, entry)
+        if not self._gated:
+            return True
         return (self._control_dir / f"release-stop-{task_id}.json").is_file()
 
     async def publish_feedback(self, feedback: navigation_pb2.NavigateFeedback) -> None:
@@ -599,11 +628,13 @@ async def _run_device_manager(
     action_clock: bool,
     action_result_timeout_s: float,
     action_max_goals: int | None,
+    real_time: bool,
 ) -> None:
     device_specs = {spec.device_id: spec for spec in _load_device_specs(devices_path)}
-    scheduler = _VirtualScheduler()
+    scheduler = _RealTimeScheduler() if real_time else _VirtualScheduler()
     commands: list[dict[str, object]] = []
     pose_trace: list[dict[str, object]] = []
+    pose_update_count = [0]
     stop_requests: list[dict[str, object]] = []
     close_attempts: list[dict[str, object]] = []
     fault_state: dict[str, object] = {"hold_navigation": False}
@@ -679,10 +710,15 @@ async def _run_device_manager(
                 context,
                 control_dir=control_dir,
                 stop_requests=stop_requests,
+                gated=not real_time,
             )
             return await base_navigate(self, cast(Any, gated))
 
         def _apply_navigation_pose(self, pose: geometry_pb2.Pose) -> None:
+            if real_time:
+                pose_update_count[0] += 1
+                super()._apply_navigation_pose(pose)
+                return
             local = pose.position.local
             pose_trace.append(
                 {
@@ -749,10 +785,13 @@ async def _run_device_manager(
             },
         )
         _atomic_write_json(control_dir / f"enqueued-{task_id}.json", entry)
-        await _wait_for_file(control_dir / f"start-{task_id}.json", timeout=60.0)
-        waiter_before = scheduler.waiting
-        operation_task = asyncio.create_task(original_wait_result(self, context))
-        await wait_for_waiter_or_completion(operation_task, waiter_before + 1)
+        if real_time:
+            operation_task = asyncio.create_task(original_wait_result(self, context))
+        else:
+            await _wait_for_file(control_dir / f"start-{task_id}.json", timeout=60.0)
+            waiter_before = scheduler.waiting
+            operation_task = asyncio.create_task(original_wait_result(self, context))
+            await wait_for_waiter_or_completion(operation_task, waiter_before + 1)
         _atomic_write_json(
             control_dir / f"started-{task_id}.json",
             {
@@ -800,7 +839,8 @@ async def _run_device_manager(
     mock_adapter_module.MockInstance = SiteMockInstance
     MockNavigationOperation.wait_result = gated_wait_result
     cast(Any, ClaimedActionExecutor).__init__ = capture_executor_init
-    ClaimedActionExecutor.cancel = cancel_and_wake
+    if not real_time:
+        ClaimedActionExecutor.cancel = cancel_and_wake
 
     if action_clock or action_max_goals is not None:
         original_create_action_server = cast(Any, Node).create_action_server
@@ -1056,7 +1096,8 @@ async def _run_device_manager(
                 )
             )
         )
-        command_task = asyncio.create_task(command_loop())
+        if not real_time:
+            command_task = asyncio.create_task(command_loop())
         for sig in (signal.SIGINT, signal.SIGTERM):
             loop.add_signal_handler(sig, stop.set)
             installed.append(sig)
@@ -1070,9 +1111,10 @@ async def _run_device_manager(
             },
         )
         await stop.wait()
-        command_task.cancel()
-        await asyncio.gather(command_task, return_exceptions=True)
-        command_task = None
+        if command_task is not None:
+            command_task.cancel()
+            await asyncio.gather(command_task, return_exceptions=True)
+            command_task = None
         final_states = _site_device_rows(runtime)
         active_operations: dict[str, int | None] = {}
         for device_id in device_specs:
@@ -1117,12 +1159,14 @@ async def _run_device_manager(
                 "stop_requests": stop_requests,
                 "close_attempts": close_attempts,
                 "faults_enabled": faults,
+                "mock_clock_mode": "real" if real_time else "virtual",
                 "action_clock_enabled": action_clock,
                 "action_result_timeout_s": action_result_timeout_s,
                 "action_max_goals": action_max_goals,
                 "action_server_limits": dict(action_server_limits),
                 "ticks": scheduler.ticks,
                 "pose_trace": pose_trace,
+                "pose_update_count": pose_update_count[0],
                 "pending_claims_before_close": pending_claim_rows,
                 "final_states": final_states,
                 "active_operations_before_close": active_operations,
@@ -1160,6 +1204,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--action-clock", action="store_true")
     parser.add_argument("--action-result-timeout", type=float, default=60.0)
     parser.add_argument("--action-max-goals", type=int, default=None)
+    parser.add_argument("--real-clock", action="store_true")
     return parser.parse_args(argv)
 
 
@@ -1198,6 +1243,7 @@ def main(argv: list[str] | None = None) -> int:
             action_clock=bool(args.action_clock),
             action_result_timeout_s=float(args.action_result_timeout),
             action_max_goals=cast(int | None, args.action_max_goals),
+            real_time=bool(args.real_clock),
         )
     )
     return 0

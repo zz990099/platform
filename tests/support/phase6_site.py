@@ -264,10 +264,31 @@ class Phase6Site:
         return "\n".join(sections)
 
     def _worker(self, worker_name: str) -> ManagedWorker:
-        for worker in self._workers:
+        for worker in (*self._workers, self._preview):
             if worker.name == worker_name:
                 return worker
         raise KeyError(f"unknown site worker {worker_name!r}")
+
+    def worker_names(self) -> tuple[str, ...]:
+        """Return the names of every process owned by this isolated site."""
+        return tuple(worker.name for worker in (*self._workers, self._preview))
+
+    def worker_pids(self) -> dict[str, int]:
+        """Return a stable name-to-PID view for resource sampling."""
+        result: dict[str, int] = {}
+        for worker in (*self._workers, self._preview):
+            result[worker.name] = worker.process.pid
+        return result
+
+    def service_log_paths(self) -> dict[str, Path]:
+        """Return captured log paths for copying sanitized failure evidence."""
+        return {worker.name: worker.log_path for worker in (*self._workers, self._preview)}
+
+    def read_gateway_metrics(self) -> dict[str, object] | None:
+        """Read the latest test-only Gateway metrics snapshot while running."""
+        if self._gateway_metrics_path is None or not self._gateway_metrics_path.is_file():
+            return None
+        return load_report(self._gateway_metrics_path)
 
     def worker_running(self, worker_name: str) -> bool:
         """Return whether one managed site worker process is still running."""
@@ -325,8 +346,11 @@ def start_phase6_site(
     gateway_metrics: bool = False,
     gateway_faults: bool = False,
     queue_capacity: int = 128,
+    real_time: bool = False,
 ) -> Generator[Phase6Site, None, None]:
     """Start Router clients, three services, real Gateway, and built Web preview."""
+    if real_time and (device_faults or action_clock or gateway_faults):
+        raise ValueError("real_time cannot be combined with virtual clocks or fault injection")
     runtime_dir = tmp_path / "runtime"
     control_dir = tmp_path / "control"
     runtime_dir.mkdir(parents=True)
@@ -437,6 +461,7 @@ def start_phase6_site(
                     if action_max_goals is not None
                     else []
                 ),
+                *(["--real-clock"] if real_time else []),
             ],
             control_dir=control_dir,
         )
@@ -459,6 +484,7 @@ def start_phase6_site(
                 str(task_control_max_tasks),
                 "--result-timeout",
                 str(task_control_result_timeout_s),
+                *(["--real-clock"] if real_time else []),
             ]
             if task_control_worker and tc_report is not None
             else [
