@@ -36,8 +36,10 @@ def _validated_site_url(site_url: str, access_mode: str) -> str:
     parsed = urlparse(site_url)
     if parsed.scheme not in {"http", "https"}:
         raise BundleAcceptanceError("--site-url must use http or https")
-    if parsed.hostname is None or parsed.port is None:
-        raise BundleAcceptanceError("--site-url must include an explicit host and port")
+    if parsed.hostname is None:
+        raise BundleAcceptanceError("--site-url must include an explicit host")
+    if parsed.username is not None or parsed.password is not None:
+        raise BundleAcceptanceError("--site-url must not contain user credentials")
     if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
         raise BundleAcceptanceError("--site-url must point to the site root without query")
     loopback = _host_is_loopback(parsed.hostname)
