@@ -598,6 +598,7 @@ async def _run_device_manager(
     faults: bool,
     action_clock: bool,
     action_result_timeout_s: float,
+    action_max_goals: int | None,
 ) -> None:
     device_specs = {spec.device_id: spec for spec in _load_device_specs(devices_path)}
     scheduler = _VirtualScheduler()
@@ -610,6 +611,7 @@ async def _run_device_manager(
     original_wait_result = MockNavigationOperation.wait_result
     original_cancel = ClaimedActionExecutor.cancel
     original_executor_init = cast(Any, ClaimedActionExecutor).__init__
+    action_server_limits: dict[str, int] = {}
 
     def capture_executor_init(
         self: ClaimedActionExecutor,
@@ -799,19 +801,31 @@ async def _run_device_manager(
     cast(Any, ClaimedActionExecutor).__init__ = capture_executor_init
     ClaimedActionExecutor.cancel = cancel_and_wake
 
-    if action_clock:
+    if action_clock or action_max_goals is not None:
         original_create_action_server = cast(Any, Node).create_action_server
 
-        def create_action_server_with_scheduler(
+        def create_action_server_with_test_config(
             self: Node,
             *args: Any,
             **kwargs: Any,
         ) -> Any:
-            kwargs["clock"] = scheduler.now
-            kwargs["result_timeout"] = action_result_timeout_s
-            return original_create_action_server(self, *args, **kwargs)
+            if action_clock:
+                kwargs["clock"] = scheduler.now
+                kwargs["result_timeout"] = action_result_timeout_s
+            if action_max_goals is not None:
+                kwargs["max_goals"] = action_max_goals
+            server = original_create_action_server(self, *args, **kwargs)
+            uid = getattr(server, "uid", None)
+            max_goals = getattr(server, "max_goals", None)
+            if (
+                isinstance(uid, str)
+                and isinstance(max_goals, int)
+                and not isinstance(max_goals, bool)
+            ):
+                action_server_limits[uid] = max_goals
+            return server
 
-        cast(Any, Node).create_action_server = create_action_server_with_scheduler
+        cast(Any, Node).create_action_server = create_action_server_with_test_config
 
     session = await open_session(_client_config(endpoint))
     runtime: DeviceManagerRuntime | None = None
@@ -1080,6 +1094,10 @@ async def _run_device_manager(
                 "commands": commands,
                 "stop_requests": stop_requests,
                 "faults_enabled": faults,
+                "action_clock_enabled": action_clock,
+                "action_result_timeout_s": action_result_timeout_s,
+                "action_max_goals": action_max_goals,
+                "action_server_limits": dict(action_server_limits),
                 "ticks": scheduler.ticks,
                 "pose_trace": pose_trace,
                 "pending_claims_before_close": pending_claim_rows,
@@ -1118,6 +1136,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--faults", action="store_true")
     parser.add_argument("--action-clock", action="store_true")
     parser.add_argument("--action-result-timeout", type=float, default=60.0)
+    parser.add_argument("--action-max-goals", type=int, default=None)
     return parser.parse_args(argv)
 
 
@@ -1155,6 +1174,7 @@ def main(argv: list[str] | None = None) -> int:
             faults=bool(args.faults),
             action_clock=bool(args.action_clock),
             action_result_timeout_s=float(args.action_result_timeout),
+            action_max_goals=cast(int | None, args.action_max_goals),
         )
     )
     return 0

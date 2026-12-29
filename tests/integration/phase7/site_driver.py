@@ -59,6 +59,7 @@ def move_payload(
     *,
     request_id: str,
     speed_mps: float,
+    device_id: str = "UAV-001",
     frame_id: str = "map2",
     x: float = 20.0,
     y: float = 35.0,
@@ -67,7 +68,7 @@ def move_payload(
         "request_id": request_id,
         "task_type": "move_to",
         "params": {
-            "device_id": "UAV-001",
+            "device_id": device_id,
             "target": {"local": {"frame_id": frame_id, "x": x, "y": y, "z": 0.0}},
             "speed_mps": speed_mps,
         },

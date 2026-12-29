@@ -239,7 +239,9 @@ def start_phase6_site(
     device_faults: bool = False,
     action_clock: bool = False,
     action_result_timeout_s: float = 60.0,
+    action_max_goals: int | None = None,
     gateway_metrics: bool = False,
+    gateway_faults: bool = False,
     queue_capacity: int = 128,
 ) -> Generator[Phase6Site, None, None]:
     """Start Router clients, three services, real Gateway, and built Web preview."""
@@ -290,7 +292,9 @@ def start_phase6_site(
     rm_report = control_dir / "rm-report.json"
     dm_report = control_dir / "dm-report.json"
     tc_report = control_dir / "tc-report.json" if task_control_worker else None
-    gateway_metrics_path = control_dir / "gateway-metrics.json" if gateway_metrics else None
+    gateway_metrics_path = (
+        control_dir / "gateway-metrics.json" if gateway_metrics or gateway_faults else None
+    )
     gateway_port = reserve_loopback_port()
     preview_port = reserve_loopback_port()
     gateway_url = f"http://127.0.0.1:{gateway_port}"
@@ -350,6 +354,11 @@ def start_phase6_site(
                     if action_clock
                     else []
                 ),
+                *(
+                    ["--action-max-goals", str(action_max_goals)]
+                    if action_max_goals is not None
+                    else []
+                ),
             ],
             control_dir=control_dir,
         )
@@ -404,8 +413,9 @@ def start_phase6_site(
                 str(gateway_port),
                 "--metrics",
                 str(gateway_metrics_path),
+                *(["--faults"] if gateway_faults else []),
             ]
-            if gateway_metrics and gateway_metrics_path is not None
+            if (gateway_metrics or gateway_faults) and gateway_metrics_path is not None
             else [
                 sys.executable,
                 "-m",
