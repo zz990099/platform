@@ -620,6 +620,46 @@ def test_check_site_control_markers_keep_first_fault_and_never_reenable_ready(
     )
 
 
+def test_check_site_startup_supervisor_socket_race_is_not_a_fault(tmp_path: Path) -> None:
+    """An unavailable Supervisor socket is startup, not a process fault."""
+    check_site = _check_site_module()
+    runtime = tmp_path / "runtime"
+    site_dir = runtime / "site"
+    site_dir.mkdir(parents=True)
+    site_dir.chmod(0o755)
+    store = SiteControlStore(runtime)
+
+    with pytest.raises(check_site.SiteCheckError, match="still starting"):
+        check_site.inspect_supervisor_readiness(
+            store,
+            statuses={},
+            exit_code=4,
+        )
+    assert store.read_fault() is None
+
+    assert (
+        store.write_ready(
+            site_id="phase8-site",
+            router_endpoint="tls/127.0.0.1:7447",
+            ttl_s=20.0,
+            programs=tuple(check_site.EXPECTED_PROGRAMS),
+            now=100.0,
+        )
+        is not None
+    )
+    with pytest.raises(check_site.SiteCheckError, match="site fault recorded"):
+        check_site.inspect_supervisor_readiness(
+            store,
+            statuses={},
+            exit_code=4,
+        )
+    fault = store.read_fault()
+    assert fault is not None
+    assert fault["program"] == "zenoh-router"
+    assert fault["reason"] == "PROCESS_NOT_RUNNING"
+    assert "status=MISSING" in cast(str, fault["detail"])
+
+
 def test_check_site_ready_records_detect_missing_registration(tmp_path: Path) -> None:
     """Ready files must describe the exact service and event endpoints."""
     check_site = _check_site_module()

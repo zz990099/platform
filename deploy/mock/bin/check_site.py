@@ -535,6 +535,10 @@ def inspect_supervisor_readiness(
             if program in not_running
         ]
         if not ever_ready:
+            if not statuses and exit_code != 0:
+                raise SiteCheckError(
+                    f"site is still starting: supervisorctl unavailable (exit {exit_code})"
+                )
             failed = [
                 (program, status)
                 for program, status in candidates
