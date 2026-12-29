@@ -36,6 +36,13 @@ uv run --locked pytest -q \
   tests/integration/phase7/test_ownership.py -s
 ```
 
+P7-04 的容量触顶、控制可用性与慢连接隔离入口为：
+
+```bash
+uv run --locked pytest -q \
+  tests/integration/phase7/test_pressure.py -s
+```
+
 常规覆盖率脚本显式排除 `phase7_soak`。正式 A7-10 长测使用独立选择命令，不进入普通 PR 作业：
 
 ```bash
@@ -51,6 +58,7 @@ uv run --locked pytest -q tests/integration/phase7/test_mixed_run.py \
 - `observations.py` 只解析脱敏报告中的本轮入队、资源事件、活动引用、停止请求、待核实 Claim 和关闭状态，并转换为明确断言。
 - P7-02 的测试专用能力包括 Task Control 手动时钟、ActionServer 虚拟结果时钟与 `TAG_CANCEL_REPLY_UNKNOWN=19`；这些开关只在测试 worker 中启用，生产服务不接受测试参数。
 - `site_driver.py` 统一 P7 HTTP、控制文件和时钟助手；A7-05 复用 Phase 4 三进程夹具，新增 `a7_05_dual_claims` 客户端场景。
+- P7-04 可通过 `phase7_site` 设置 `task_control_max_tasks`、`action_max_goals`、`gateway_metrics`、`gateway_faults` 与 `queue_capacity`；`phase6_site_worker.py --action-max-goals` 只降低测试进程 ActionServer 容量，`phase6_gateway_worker.py --faults` 只提供慢连接发送暂停、漏终态和单次资源查询失败，生产入口不增加调试接口。
 
 ## P7-01 无故障对照
 
@@ -70,6 +78,12 @@ P7-01 复用既有真实浏览器脚本，先用无故障路径证明观察与�
 
 - A7-04：复用同候选 P4/P6 的发送前、Acquire 在途、授权后、入队后和自然完成竞争用例；新增真实三设备组合覆盖会话失联后的 `STOP_UNCONFIRMED` 在 Task Control 记录 404 后继续保留、竞争任务 `DEVICE_BUSY` 零入队、独立确认一次释放和替代会话任务成功。
 - A7-05：三进程真实 Resource Manager/Device Manager/SDK 客户端在同一 task_id 上跨 Action UID 提交 G1/G2，核对引用计数 `2→1→0`、冲突 BUSY、后继 Claim 获准及迟到旧 Release 的幂等隔离；同 UID 与 Release 请求/回复丢失路径复用既有真实测试。
+
+## P7-04 容量触顶与慢连接隔离
+
+- A7-06：三轮各自使用全新站点，仅压满 Task Control 任务表、`navigation/navigate` Goal 表或 UAV-001 资源。压力源由独立 HTTP 客户端持续提交新 request_id；核对 A 可查询、原请求判重、取消受理，前两轮在压力未撤除时观测到停止确认、终态和原 Claim 释放；每轮收尾后新意图可再次完成。
+- A7-07：两个真实页面连接同一 Gateway；只暂停慢连接的发送协程并填满有界队列，核对 1013 关闭、慢连接独立回收、快页面继续收到更新、HTTP 查询可用及 SDK 订阅仍为两项。重连后两页任务、结果和资源快照一致，注入较旧摘要不回退。
+- 漏终态与资源失败：保持页面连接但丢掉目标任务的终态 LIVE，由普通任务列表轮询发现 `SUCCEEDED`，再读取同版本详情补齐结果且不调用 `refresh-result`；`resources/get` 单次失败时 ROBOT-001 显示 UNKNOWN、其他设备保留有效值，下一次成功查询恢复资源权威状态。
 
 ## 失败定位与结果记录
 

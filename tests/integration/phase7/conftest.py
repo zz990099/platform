@@ -30,7 +30,9 @@ def phase7_site(
         device_faults: bool = False,
         action_clock: bool = False,
         action_result_timeout_s: float = 60.0,
+        action_max_goals: int | None = None,
         gateway_metrics: bool = False,
+        gateway_faults: bool = False,
         queue_capacity: int = 128,
     ) -> AbstractContextManager[Phase6Site]:
         directory = tmp_path_factory.mktemp("phase7-site")
@@ -45,7 +47,9 @@ def phase7_site(
                     "device_faults": device_faults,
                     "action_clock": action_clock,
                     "action_result_timeout_s": action_result_timeout_s,
+                    "action_max_goals": action_max_goals,
                     "gateway_metrics": gateway_metrics,
+                    "gateway_faults": gateway_faults,
                     "queue_capacity": queue_capacity,
                 },
             ),
@@ -59,7 +63,9 @@ def phase7_site(
             device_faults=device_faults,
             action_clock=action_clock,
             action_result_timeout_s=action_result_timeout_s,
+            action_max_goals=action_max_goals,
             gateway_metrics=gateway_metrics,
+            gateway_faults=gateway_faults,
             queue_capacity=queue_capacity,
         )
 
