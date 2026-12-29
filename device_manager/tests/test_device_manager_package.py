@@ -21,6 +21,7 @@ def test_device_manager_exports_version() -> None:
         "DeviceManagerCloseError",
         "DeviceManagerConfig",
         "DeviceManagerError",
+        "DeviceManagerProcessConfig",
         "DeviceManagerRuntime",
         "DeviceIndex",
         "DeviceIndexError",
@@ -42,6 +43,8 @@ def test_device_manager_exports_version() -> None:
         "StatePublisher",
         "__version__",
         "load_device_manager_config",
+        "load_device_manager_process_config",
         "parse_device_manager_config",
+        "parse_device_manager_process_config",
         "resolve_plugin",
     }

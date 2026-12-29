@@ -5,11 +5,13 @@ from __future__ import annotations
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import cast
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from starlette.responses import JSONResponse, Response
+from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.staticfiles import StaticFiles
 
 from web_gateway.codec import MessageCodec
 from web_gateway.config import GatewayConfig
@@ -18,6 +20,25 @@ from web_gateway.routes import create_router
 from web_gateway.runtime import GatewayRuntime
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _register_static_ui(app: FastAPI, static_dir: Path) -> None:
+    root = static_dir.resolve()
+    index_file = root / "index.html"
+    assets_dir = root / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir, html=False), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    async def frontend(path: str) -> Response:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (root / path).resolve()
+        if not candidate.is_relative_to(root):
+            raise HTTPException(status_code=404, detail="Not Found")
+        if candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index_file)
 
 
 def _error_response(error: GatewayHttpError) -> JSONResponse:
@@ -91,6 +112,8 @@ def create_app(config: GatewayConfig) -> FastAPI:
             return _error_response(exc)
 
     app.include_router(create_router(), prefix="/api/v1")
+    if config.static_dir is not None:
+        _register_static_ui(app, config.static_dir)
     return app
 
 

@@ -46,13 +46,16 @@ class GatewayConfig:
     frames: FrameGraph
     device_queries: DeviceQueryConfig
     websocket: WebSocketConfig
+    static_dir: Path | None = None
 
     def frames_response(self) -> FramesResponse:
         """Build a fresh canonical browser response from the validated graph."""
         return FramesResponse.model_validate(self.frames.to_gateway_dict())
 
 
-_TOP_LEVEL_KEYS = frozenset({"site_id", "router", "frames_file", "device_queries", "websocket"})
+_TOP_LEVEL_KEYS = frozenset(
+    {"site_id", "router", "frames_file", "device_queries", "websocket", "static_dir"}
+)
 _ROUTER_KEYS = frozenset({"endpoint"})
 _DEVICE_QUERY_KEYS = frozenset({"max_concurrency", "single_timeout_ms", "total_timeout_ms"})
 _WEBSOCKET_KEYS = frozenset({"queue_capacity"})
@@ -189,6 +192,15 @@ def parse_gateway_config(
     )
     resolved_frames_file = (Path(base_dir) / frames_file_text).resolve()
     frames = load_frame_graph(resolved_frames_file)
+    static_dir: Path | None = None
+    if "static_dir" in top:
+        static_dir_text = _require_non_blank(top.get("static_dir"), label="static_dir")
+        resolved_static_dir = (Path(base_dir) / static_dir_text).resolve()
+        if not resolved_static_dir.is_dir():
+            raise GatewayConfigError("static_dir must be an existing directory")
+        if not (resolved_static_dir / "index.html").is_file():
+            raise GatewayConfigError("static_dir must contain index.html")
+        static_dir = resolved_static_dir
     return GatewayConfig(
         site_id=site_id,
         router_endpoint=router_endpoint,
@@ -200,6 +212,7 @@ def parse_gateway_config(
             total_timeout_s=total_timeout_ms / 1000.0,
         ),
         websocket=WebSocketConfig(queue_capacity=queue_capacity),
+        static_dir=static_dir,
     )
 
 
