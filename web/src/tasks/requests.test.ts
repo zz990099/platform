@@ -42,6 +42,39 @@ describe('task requests', () => {
     expect(createRequestId()).toBe(REQUEST_ID);
     expect(spy).toHaveBeenCalledTimes(1);
   });
+
+  it('creates an RFC 4122 UUID v4 when randomUUID is unavailable in a LAN HTTP context', () => {
+    const source = Uint8Array.from({ length: 16 }, (_, index) => index);
+    const getRandomValues = vi.fn((target: Uint8Array) => {
+      target.set(source);
+      return target;
+    });
+    vi.stubGlobal('crypto', { getRandomValues, randomUUID: undefined });
+    try {
+      expect(createRequestId()).toBe('00010203-0405-4607-8809-0a0b0c0d0e0f');
+      expect(getRandomValues).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses to create an empty request id without a cryptographic random source', () => {
+    vi.stubGlobal('crypto', { getRandomValues: undefined, randomUUID: undefined });
+    try {
+      expect(() => createRequestId()).toThrow('browser cryptographic random source is unavailable');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('refuses to create an empty request id when the browser crypto object is unavailable', () => {
+    vi.stubGlobal('crypto', undefined);
+    try {
+      expect(() => createRequestId()).toThrow('browser cryptographic random source is unavailable');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('task write failure classification', () => {

@@ -21,9 +21,11 @@
   "include": [
     "src",
     "e2e",
+    "e2e-bundle",
     "e2e-real",
     "vite.config.ts",
     "playwright.config.ts",
+    "playwright.bundle.config.ts",
     "playwright.real.config.ts"
   ]
 }
