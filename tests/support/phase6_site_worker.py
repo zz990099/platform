@@ -27,7 +27,7 @@ import mock_adapter.adapter as mock_adapter_module
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform_sdk import GoalContext, Node, Outcome, open_session
+from command_platform_sdk import ActiveGoalsError, GoalContext, Node, Outcome, open_session
 from device_devkit import DeviceAdapter
 from device_manager import DeviceManagerRuntime, load_device_manager_config
 from device_manager.execution import ClaimedActionExecutor
@@ -605,6 +605,7 @@ async def _run_device_manager(
     commands: list[dict[str, object]] = []
     pose_trace: list[dict[str, object]] = []
     stop_requests: list[dict[str, object]] = []
+    close_attempts: list[dict[str, object]] = []
     fault_state: dict[str, object] = {"hold_navigation": False}
     executor_holder: list[ClaimedActionExecutor] = []
     base_navigate = MockInstance.navigate
@@ -836,6 +837,7 @@ async def _run_device_manager(
     command_task: asyncio.Task[None] | None = None
     processed: set[str] = set()
     current_announcements: dict[str, DiscoveryAnnouncement] = {}
+    transport: MockTransport | None = None
 
     async def command_loop() -> None:
         while not stop.is_set():
@@ -994,6 +996,25 @@ async def _run_device_manager(
                         "pending_before": pending_before_rows,
                         "resolutions": resolutions,
                     }
+                elif operation == "attempt-close":
+                    if runtime is None:
+                        raise ValueError("attempt-close requires an active runtime")
+                    try:
+                        await runtime.close()
+                    except ActiveGoalsError as exc:
+                        attempt: dict[str, object] = {
+                            "closed": False,
+                            "active_goals": dict(exc.active_goals),
+                            "error": "ActiveGoalsError",
+                        }
+                    else:
+                        attempt = {
+                            "closed": True,
+                            "active_goals": {},
+                            "error": None,
+                        }
+                    close_attempts.append(attempt)
+                    command_result = attempt
                 else:
                     raise ValueError(f"unknown control operation {operation!r}")
                 _atomic_write_json(
@@ -1019,6 +1040,7 @@ async def _run_device_manager(
             runtime.manager.resources.get("discovery"),
         )
         discovery = active_discovery
+        transport = cast(MockTransport, runtime.manager.resources.get("bus"))
         current_announcements.update(
             {spec.device_id: spec.announcement() for spec in device_specs.values()}
         )
@@ -1059,7 +1081,7 @@ async def _run_device_manager(
             active_operations[device_id] = (
                 None if device_session is None else device_session.active_operation_count
             )
-        transport = cast(MockTransport, runtime.manager.resources.get("bus"))
+        assert transport is not None
         await runtime.close()
         runtime_closed = runtime.is_closed
         node_closed = runtime.node.is_closed
@@ -1093,6 +1115,7 @@ async def _run_device_manager(
                 "site_id": site_id,
                 "commands": commands,
                 "stop_requests": stop_requests,
+                "close_attempts": close_attempts,
                 "faults_enabled": faults,
                 "action_clock_enabled": action_clock,
                 "action_result_timeout_s": action_result_timeout_s,
