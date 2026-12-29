@@ -9,6 +9,7 @@ import pytest
 
 from command_platform.devices.v1 import device_pb2
 from command_platform.resources.v1 import resource_pb2
+from command_platform_runtime import MetricsRegistry
 from command_platform_sdk import (
     ServiceProtocolError,
     ServiceRejectedError,
@@ -36,6 +37,7 @@ def _service(
     max_concurrency: int = 8,
     single_timeout_s: float = 0.5,
     total_timeout_s: float = 2.0,
+    metrics: MetricsRegistry | None = None,
 ) -> DeviceSnapshotService:
     return DeviceSnapshotService(
         platform,
@@ -46,6 +48,7 @@ def _service(
             single_timeout_s=single_timeout_s,
             total_timeout_s=total_timeout_s,
         ),
+        metrics=metrics,
     )
 
 
@@ -76,6 +79,26 @@ async def test_device_service_rejects_blank_site_id() -> None:
                 total_timeout_s=0.2,
             ),
         )
+
+
+async def test_resource_query_failure_updates_gateway_counter() -> None:
+    """A local resource read failure is counted with the bounded resource operation label."""
+    metrics = MetricsRegistry()
+    info = make_device_info("UAV-001")
+    platform = FakeDevicePlatform(
+        directory=[info],
+        states={"UAV-001": make_device_state("UAV-001")},
+        resources={"UAV-001": ServiceTimeoutError(visible_replies=0)},
+    )
+    device = await _service(platform, metrics=metrics).get_device("UAV-001")
+    assert device.resource.status == "UNKNOWN"
+    assert (
+        metrics.get(
+            "command_platform_gateway_query_failures_total",
+            labels={"operation": "resource"},
+        )
+        == 1.0
+    )
 
 
 async def test_three_devices_use_seven_queries_in_order_and_read_resource_branch() -> None:

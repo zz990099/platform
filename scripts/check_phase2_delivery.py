@@ -37,6 +37,7 @@ from scripts.check_contract_install import (  # noqa: E402
 PHASE2_DISTRIBUTIONS = (
     "command_platform_sdk",
     "command_platform_contracts",
+    "command_platform_runtime",
     "command_platform_device_devkit",
     "command_platform_device_manager",
     "command_platform_mock_adapter",
@@ -64,6 +65,12 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_device_devkit": (
         "device_devkit/py.typed",
         "device_devkit/api.py",
+    ),
+    "command_platform_runtime": (
+        "command_platform_runtime/py.typed",
+        "command_platform_runtime/site_control.py",
+        "command_platform_runtime/metrics.py",
+        "command_platform_runtime/structured_logging.py",
     ),
     "command_platform_device_manager": (
         "device_manager/py.typed",

@@ -29,6 +29,8 @@ class RouterEndpoint:
     host: str
     port: int
     backend: Literal["native", "compose"]
+    pid: int | None = None
+    container_id: str | None = None
 
 
 def reserve_loopback_port() -> int:
@@ -228,6 +230,7 @@ def _compose_router_from_file(
             host="127.0.0.1",
             port=port,
             backend="compose",
+            container_id=container_id,
         )
     except BaseException as exc:
         active_error = exc
@@ -313,6 +316,7 @@ def _native_router_from_config(
                     host="127.0.0.1",
                     port=port,
                     backend="native",
+                    pid=process.pid,
                 )
             finally:
                 if process.poll() is None:

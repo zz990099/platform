@@ -16,7 +16,12 @@ from device_devkit import (
     DeviceInstance,
     EventPublishError,
 )
-from device_manager import DeviceIndex, DeviceManagerConfig, DeviceManagerRuntime, runtime
+from device_manager import (
+    DeviceIndex,
+    DeviceManagerConfig,
+    DeviceManagerRuntime,
+    runtime,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -62,6 +67,11 @@ class _ManagerStub:
         self.close_resources_calls += 1
 
 
+class _PendingExecutor:
+    def __init__(self) -> None:
+        self.pending_claims: frozenset[object] = frozenset()
+
+
 @pytest.mark.asyncio
 async def test_runtime_close_preserves_inflight_goals_before_stopping_adapters() -> None:
     """Active Action Goals reject close without stopping sessions or resource clients."""
@@ -87,6 +97,37 @@ async def test_runtime_close_preserves_inflight_goals_before_stopping_adapters()
     assert node.close_calls == 0
 
     server.unfinished_goal_count = 0
+    await runtime_instance.close()
+    assert runtime_instance.is_closed
+    assert manager.stop_adapters_calls == 1
+    assert node.close_calls == 1
+    assert manager.close_resources_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_runtime_reports_pending_claims_and_goal_gate_stops_synchronously() -> None:
+    """Formal control can inspect unresolved claims after disabling new Goal admission."""
+    node = _NodeStub()
+    manager = _ManagerStub()
+    executor = _PendingExecutor()
+    gate = runtime._GoalAdmissionGate()  # pyright: ignore[reportPrivateUsage]
+    runtime_instance = DeviceManagerRuntime(
+        config=DeviceManagerConfig(resources=(), adapters=()),
+        session=cast(Any, object()),
+        node=cast(Any, node),
+        state_publisher=cast(Any, object()),
+        index=cast(Any, object()),
+        manager=cast(Any, manager),
+        action_servers={},
+        goal_gate=gate,
+        action_executor=cast(Any, executor),
+    )
+    assert runtime_instance.accepting_goals is True
+    executor.pending_claims = frozenset({object()})
+    assert runtime_instance.pending_claim_count == 1
+    runtime_instance.stop_accepting_goals()
+    assert not runtime_instance.accepting_goals
+    assert not runtime_instance.is_closed
     await runtime_instance.close()
     assert runtime_instance.is_closed
     assert manager.stop_adapters_calls == 1

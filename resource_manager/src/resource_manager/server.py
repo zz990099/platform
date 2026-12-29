@@ -16,6 +16,7 @@ from command_platform_contracts.resources.v1.bindings import (
     validate_release_request,
     validate_withdraw_request,
 )
+from command_platform_runtime import PROCESS_METRICS
 from command_platform_sdk import Node
 from resource_manager.config import ResourceManagerConfig
 from resource_manager.store import MemoryResourceStore
@@ -55,6 +56,7 @@ class ResourceManagerRuntime:
             else MemoryResourceStore(
                 site_id=config.site_id,
                 retention_s=config.retention_s,
+                metrics=PROCESS_METRICS,
             )
         )
         node = Node("resource-manager", session)

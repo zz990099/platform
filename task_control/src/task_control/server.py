@@ -9,6 +9,7 @@ import zenoh
 
 from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform_runtime import MetricsRegistry, SiteAdmissionGate
 from command_platform_sdk import Node, ServiceHandlerError
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from task_control.config import TaskControlConfig
@@ -57,12 +58,14 @@ class TaskControlServer:
         node: Node,
         registry: TaskRegistry,
         manager: TaskManager,
+        site_admission: SiteAdmissionGate | None = None,
     ) -> None:
         self._config = config
         self._session = session
         self._node = node
         self._registry = registry
         self._manager = manager
+        self._site_admission = site_admission
         self._closed = False
 
     @classmethod
@@ -72,6 +75,8 @@ class TaskControlServer:
         *,
         session: zenoh.Session,
         registry: TaskRegistry | None = None,
+        site_admission: SiteAdmissionGate | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> Self:
         """Create all communication entities and roll back the Node on failure."""
         active_registry = TaskRegistry.load() if registry is None else registry
@@ -91,6 +96,8 @@ class TaskControlServer:
                 max_tasks=config.max_tasks,
                 result_timeout_s=config.result_timeout_s,
                 publisher=publisher.publish,
+                admission=site_admission,
+                metrics=metrics,
             )
 
             async def submit(
@@ -142,6 +149,7 @@ class TaskControlServer:
             node=node,
             registry=active_registry,
             manager=manager,
+            site_admission=site_admission,
         )
 
     @property
@@ -168,6 +176,11 @@ class TaskControlServer:
     def manager(self) -> TaskManager:
         """Return the single TaskManager shared by all five Services."""
         return self._manager
+
+    @property
+    def site_admission(self) -> SiteAdmissionGate | None:
+        """Return the optional deployment admission gate read by TaskManager."""
+        return self._site_admission
 
     @property
     def active_task_count(self) -> int:

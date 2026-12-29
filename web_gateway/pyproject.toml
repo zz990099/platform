@@ -9,6 +9,7 @@ description = "Web Gateway models, codecs, and static configuration for command_
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "command-platform-contracts==0.1.0",
+  "command-platform-runtime==0.1.0",
   "command-platform-sdk==0.1.0",
   "command-platform-utils==0.1.0",
   "fastapi==0.168.4",
@@ -23,5 +24,6 @@ packages = ["src/web_gateway"]
 
 [tool.uv.sources]
 command-platform-contracts = { workspace = true }
+command-platform-runtime = { workspace = true }
 command-platform-sdk = { workspace = true }
 command-platform-utils = { workspace = true }

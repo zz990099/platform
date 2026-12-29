@@ -12,6 +12,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "sdk/src": frozenset(
         {
             "builtin_tasks",
+            "command_platform_runtime",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -25,6 +26,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "contracts/src": frozenset(
         {
             "builtin_tasks",
+            "command_platform_runtime",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -38,6 +40,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "utils/src": frozenset(
         {
             "builtin_tasks",
+            "command_platform_runtime",
             "device_devkit",
             "device_manager",
             "mock_adapter",
@@ -50,6 +53,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "device_devkit/src": frozenset(
         {
             "builtin_tasks",
+            "command_platform_runtime",
             "device_manager",
             "mock_adapter",
             "resource_manager",
@@ -83,6 +87,8 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "adapters/mock/src": frozenset(
         {
             "builtin_tasks",
+            "command_platform_runtime",
+            "command_platform_utils",
             "device_manager",
             "resource_manager",
             "task_control",
@@ -93,6 +99,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     "task_devkit/src": frozenset(
         {
             "builtin_tasks",
+            "command_platform_runtime",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -104,6 +111,7 @@ FORBIDDEN: dict[str, frozenset[str]] = {
     ),
     "tasks/builtin/src": frozenset(
         {
+            "command_platform_runtime",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -133,6 +141,21 @@ FORBIDDEN: dict[str, frozenset[str]] = {
             "resource_manager",
             "task_control",
             "task_devkit",
+        }
+    ),
+    "runtime_support/src": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_contracts",
+            "command_platform_sdk",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
         }
     ),
 }

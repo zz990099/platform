@@ -15,6 +15,7 @@ from command_platform_contracts.resources.v1.bindings import (
     ResourceValidationError,
     ResourceValidationReason,
 )
+from command_platform_runtime import MetricsRegistry
 from resource_manager import (
     ActiveSnapshot,
     MemoryResourceStore,
@@ -710,4 +711,46 @@ def test_snapshots_are_frozen_defensive_and_do_not_leak_mutable_sets() -> None:
     assert active_row.ref_count == 1
     assert active_row.claim_ids == frozenset({CLAIM_B})
     assert store.recent_snapshot() == recent
+    _assert_invariants(store)
+
+
+def test_resource_store_records_operation_counters_and_active_gauges() -> None:
+    """Bounded Prometheus counters distinguish grants, rejections, and active references."""
+    metrics = MetricsRegistry()
+    store = MemoryResourceStore(
+        site_id=SITE_ID,
+        retention_s=10.0,
+        clock=_ManualClock(),
+        metrics=metrics,
+    )
+    first = _claim(RESOURCE_A, TASK_T1, CLAIM_A)
+    competing = _claim(RESOURCE_A, TASK_T2, CLAIM_T2_BUSY)
+    assert store.acquire(first).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+    assert store.acquire(competing).status == resource_pb2.AcquireResponse.STATUS_BUSY
+    assert (
+        metrics.get(
+            "command_platform_resource_operations_total",
+            labels={"operation": "acquire", "outcome": "GRANTED"},
+        )
+        == 1.0
+    )
+    assert (
+        metrics.get(
+            "command_platform_resource_operations_total",
+            labels={"operation": "acquire", "outcome": "BUSY"},
+        )
+        == 1.0
+    )
+    assert metrics.get("command_platform_active_resources") == 1.0
+    assert metrics.get("command_platform_active_claims") == 1.0
+
+    assert store.get(_resource(RESOURCE_A)).status == resource_pb2.GetResponse.STATUS_OCCUPIED
+    assert store.get(_resource(RESOURCE_B)).status == resource_pb2.GetResponse.STATUS_FREE
+    assert store.get_claim(first).status == resource_pb2.GetResponse.STATUS_GRANTED
+    assert store.get_claim(competing).status == resource_pb2.GetResponse.STATUS_BUSY
+    assert store.release(first).status == resource_pb2.ReleaseResponse.STATUS_RELEASED
+    assert metrics.get("command_platform_active_resources") == 0.0
+    assert metrics.get("command_platform_active_claims") == 0.0
+    assert store.get_claim(first).status == resource_pb2.GetResponse.STATUS_CLOSED
+    assert store.withdraw(competing).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
     _assert_invariants(store)

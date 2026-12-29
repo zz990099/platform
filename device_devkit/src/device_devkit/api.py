@@ -816,6 +816,20 @@ class DeviceAdapter[ConfigT]:
             message_type,
         )
 
+    def report_metric(
+        self,
+        name: str,
+        labels: Mapping[str, str] | None = None,
+    ) -> None:
+        """Report one bounded adapter metric when the Host exposes a recorder."""
+        validated_name = _require_non_blank(name, label="metric name")
+        host = _services_for(self._context).host
+        raw_recorder: object = getattr(host, "record_metric", None)
+        if not callable(raw_recorder):
+            return
+        recorder = cast(Callable[[str, Mapping[str, str] | None], None], raw_recorder)
+        recorder(validated_name, labels)
+
     def get_or_create_instance(
         self,
         device_id: str,

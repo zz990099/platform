@@ -17,6 +17,12 @@ from command_platform.common.v1 import geometry_pb2
 from command_platform.common.v1 import task_pb2 as common_task_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform_runtime import (
+    MetricsRegistry,
+    SiteAdmissionGate,
+    SiteAdmissionSnapshot,
+    SiteState,
+)
 from command_platform_sdk import (
     ActionCallError,
     ActionCancelTimeoutError,
@@ -441,6 +447,8 @@ async def _running_manager(
     publisher: _Publisher | None = None,
     clock: _Clock | None = None,
     uuids: _UuidSequence | None = None,
+    admission: SiteAdmissionGate | None = None,
+    metrics: MetricsRegistry | None = None,
 ) -> AsyncGenerator[_Harness, None]:
     registry = _registry(*definitions)
     clients = _valid_clients(registry)
@@ -458,6 +466,8 @@ async def _running_manager(
         clock=resolved_clock.monotonic,
         wall_clock=resolved_clock.wall,
         uuid_factory=resolved_uuids,
+        admission=admission,
+        metrics=metrics,
     )
     harness = _Harness(
         manager=manager,
@@ -869,6 +879,68 @@ async def test_close_acceptance_allows_replay_and_queries_only() -> None:
         with pytest.raises(TaskControlError) as closed:
             harness.manager.submit(_submit_request("new"))
         assert closed.value.reason is TaskControlReason.SERVER_CLOSING
+        assert len(harness.client.send_calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_site_admission_gate_checks_after_replay_and_records_bounded_metrics() -> None:
+    """Draining rejects new intents only after preserving known request replay."""
+    gate = SiteAdmissionGate(clock=lambda: 100.0)
+    metrics = MetricsRegistry()
+    async with _running_manager(admission=gate, metrics=metrics) as harness:
+        assert not harness.manager.accepting
+        with pytest.raises(TaskControlError) as site_closed:
+            harness.manager.submit(_submit_request("before-ready"))
+        assert site_closed.value.reason is TaskControlReason.SERVER_CLOSING
+        assert (
+            metrics.get(
+                "command_platform_task_submissions_total",
+                labels={"outcome": "site_closing"},
+            )
+            == 1.0
+        )
+
+        gate.apply(
+            SiteAdmissionSnapshot(
+                state=SiteState.READY,
+                reason="READY",
+                generation=None,
+                ready_until=200.0,
+                observed_at=100.0,
+            )
+        )
+        first = harness.manager.submit(_submit_request("known")).task
+        await harness.client.wait_for_send_call(0)
+        assert (
+            metrics.get(
+                "command_platform_task_submissions_total",
+                labels={"outcome": "registered"},
+            )
+            == 1.0
+        )
+        assert metrics.get("command_platform_active_tasks") == 1.0
+
+        gate.apply(
+            SiteAdmissionSnapshot(
+                state=SiteState.DRAINING,
+                reason="NORMAL_STOP",
+                generation="drain-1",
+                ready_until=None,
+                observed_at=100.0,
+            )
+        )
+        assert not harness.manager.accepting
+        assert harness.manager.submit(_submit_request("known")).task == first
+        assert (
+            metrics.get(
+                "command_platform_task_submissions_total",
+                labels={"outcome": "duplicate"},
+            )
+            == 1.0
+        )
+        with pytest.raises(TaskControlError) as drained:
+            harness.manager.submit(_submit_request("new-after-drain"))
+        assert drained.value.reason is TaskControlReason.SERVER_CLOSING
         assert len(harness.client.send_calls) == 1
 
 

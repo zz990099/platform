@@ -46,6 +46,7 @@ class _Resources:
 class _TestHost:
     def __init__(self) -> None:
         self.states: list[tuple[DeviceInstance, device_pb2.DeviceState]] = []
+        self.metrics: list[tuple[str, dict[str, str]]] = []
 
     def get_or_create_instance(
         self,
@@ -73,6 +74,13 @@ class _TestHost:
         state: device_pb2.DeviceState,
     ) -> None:
         self.states.append((instance, state))
+
+    def record_metric(
+        self,
+        name: str,
+        labels: dict[str, str] | None = None,
+    ) -> None:
+        self.metrics.append((name, {} if labels is None else dict(labels)))
 
 
 class _SimulationClock:
@@ -745,5 +753,21 @@ async def test_mock_navigation_operation_guards_and_stalled_progress() -> None:
         assert harness.session.active_operation_count == 0
         with pytest.raises(RuntimeError, match="already finished"):
             await finished.wait_result(cast(GoalContext[Any, Any], zero_context))
+    finally:
+        harness.close()
+
+
+@pytest.mark.asyncio
+async def test_mock_navigation_records_actual_enqueue_and_stop_confirmation_metrics() -> None:
+    """Metrics change at the synchronous enqueue and confirmed stop points only."""
+    harness = _make_instance(pose=_local_pose("map1", 1.0, 2.0))
+    try:
+        context = _context(_goal(x=1.0, y=2.0, speed_mps=1.0))
+        result = await harness.instance.navigate(cast(GoalContext[Any, Any], context))
+        assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert harness.host.metrics == [
+            ("mock_enqueue", {}),
+            ("mock_stop", {"outcome": "succeeded"}),
+        ]
     finally:
         harness.close()

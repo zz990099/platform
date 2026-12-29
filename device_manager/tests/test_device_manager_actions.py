@@ -541,6 +541,24 @@ async def test_bound_action_callbacks_validate_and_stop_before_execution() -> No
     assert len(executor.execute_calls) == 1
 
 
+def test_bound_action_submission_uses_synchronous_goal_acceptance_gate() -> None:
+    """Device Manager can stop admitting new Goals without touching accepted work."""
+    world = _build_world()
+    captured = _CapturedCallbacks()
+    accepting = [True]
+    bind_action_servers(
+        node=cast(Node, _CapturingNode(captured)),
+        index=world.index,
+        declarations=world.declarations,
+        executor=_RecordingExecutor(execute_calls=[], cancel_calls=[]),
+        accepting=lambda: accepting[0],
+    )
+    assert captured.on_submit is not None
+    assert captured.on_submit(_goal("UAV-A"))
+    accepting[0] = False
+    assert not captured.on_submit(_goal("UAV-A"))
+
+
 def test_recheck_action_route_rejects_identity_state_and_support_changes() -> None:
     """Post-acquisition recheck shares the exact route failure contract."""
     world = _build_world()

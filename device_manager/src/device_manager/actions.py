@@ -202,6 +202,7 @@ def bind_action_servers(
     index: DeviceIndex,
     declarations: DeclarationTable,
     executor: ActionExecutor,
+    accepting: Callable[[], bool] | None = None,
 ) -> dict[str, ActionServer[Any, Any, Any]]:
     """Create one ordinary ActionServer per merged Action UID using an explicit executor."""
     servers: dict[str, ActionServer[Any, Any, Any]] = {}
@@ -213,6 +214,7 @@ def bind_action_servers(
             declaration=declaration,
             index=index,
             executor=executor,
+            accepting=accepting,
         )
     return servers
 
@@ -223,11 +225,13 @@ def _bind_action_server(
     declaration: ActionDeclaration,
     index: DeviceIndex,
     executor: ActionExecutor,
+    accepting: Callable[[], bool] | None,
 ) -> ActionServer[Any, Any, Any]:
     uid = declaration.uid
+    can_accept = (lambda: True) if accepting is None else accepting
 
     def on_submit(goal: Any) -> bool:
-        return validate_action_submission(goal)
+        return validate_action_submission(goal) and can_accept()
 
     def on_cancel(context: GoalContext[Any, Any]) -> bool:
         executor.cancel(context)

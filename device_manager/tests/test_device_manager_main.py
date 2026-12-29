@@ -15,6 +15,7 @@ import pytest
 
 import device_manager.__main__ as main_module
 import device_manager.runtime as runtime_module
+from command_platform_runtime import LocalCommand
 from command_platform_sdk import ActiveGoalsError
 from device_manager import (
     DeviceManagerProcessConfig,
@@ -50,6 +51,20 @@ class _FakeRuntime:
         self.close_attempts += 1
         if self.first_close_blocked and self.close_attempts == 1:
             raise ActiveGoalsError({"navigation/navigate": 1})
+        self.is_closed = True
+
+
+class _ControlRuntime:
+    def __init__(self) -> None:
+        self.accepting_goals = True
+        self.active_goal_counts: dict[str, int] = {}
+        self.pending_claim_count = 0
+        self.is_closed = False
+
+    def stop_accepting_goals(self) -> None:
+        self.accepting_goals = False
+
+    async def close(self) -> None:
         self.is_closed = True
 
 
@@ -253,6 +268,57 @@ async def test_serve_propagates_session_open_failure(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(main_module, "open_session", failing_open)
     with pytest.raises(RuntimeError, match="open failed"):
         await main_module._serve(_config(), None)  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.asyncio
+async def test_control_command_refuses_active_or_pending_work_before_close() -> None:
+    """Deployment close waits for active Goals and unverified Claims while closing no handlers."""
+    runtime = _ControlRuntime()
+    handle_control = main_module._handle_control_command  # pyright: ignore[reportPrivateUsage]
+    command = LocalCommand(
+        request_id="drain-1",
+        command="stop_accepting",
+        requested_at_monotonic=1.0,
+    )
+    prepared = await handle_control(runtime, command)
+    assert prepared.accepted is True
+    assert prepared.reason == "STOPPED_ACCEPTING"
+    assert not runtime.accepting_goals
+
+    close_command = LocalCommand(
+        request_id="close-1",
+        command="close",
+        requested_at_monotonic=2.0,
+    )
+    runtime.active_goal_counts = {"navigation/navigate": 1}
+    active = await handle_control(runtime, close_command)
+    assert active.accepted is False
+    assert active.reason == "ACTIVE_GOALS"
+    assert not runtime.is_closed
+
+    runtime.active_goal_counts = {}
+    runtime.pending_claim_count = 1
+    pending = await handle_control(runtime, close_command)
+    assert pending.accepted is False
+    assert pending.reason == "PENDING_CLAIMS"
+    assert not runtime.is_closed
+
+    runtime.pending_claim_count = 0
+    closed = await handle_control(runtime, close_command)
+    assert closed.accepted is True
+    assert closed.reason == "CLOSED"
+    assert runtime.is_closed
+
+    unsupported = await handle_control(
+        runtime,
+        LocalCommand(
+            request_id="bad-1",
+            command="bogus",
+            requested_at_monotonic=3.0,
+        ),
+    )
+    assert unsupported.accepted is False
+    assert unsupported.reason == "UNSUPPORTED_COMMAND"
 
 
 def test_main_returns_controlled_configuration_and_runtime_codes(

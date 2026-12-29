@@ -13,6 +13,12 @@ from google.protobuf import any_pb2
 
 from command_platform.common.v1 import geometry_pb2
 from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform_runtime import (
+    MetricsRegistry,
+    SiteAdmissionGate,
+    SiteAdmissionSnapshot,
+    SiteState,
+)
 from command_platform_sdk import (
     ServiceMultipleRepliesError,
     ServiceProtocolError,
@@ -49,8 +55,16 @@ def _service(
     platform: FakeGatewayPlatform,
     *,
     call_timeout_s: float = TASK_CALL_TIMEOUT_S,
+    admission: SiteAdmissionGate | None = None,
+    metrics: MetricsRegistry | None = None,
 ) -> TaskService:
-    return TaskService(platform, MessageCodec(), call_timeout_s=call_timeout_s)
+    return TaskService(
+        platform,
+        MessageCodec(),
+        call_timeout_s=call_timeout_s,
+        admission=admission,
+        metrics=metrics,
+    )
 
 
 def _rejected(
@@ -129,6 +143,113 @@ async def test_task_types_and_submit_match_fixed_contract_and_call_once() -> Non
         ("list_types", 0.75),
         ("submit", 0.75),
     ]
+
+
+async def test_submit_site_states_preserve_replay_and_submission_unknown_timeout() -> None:
+    """Gateway enriches known 503s from local markers but forwards replay and keeps 504."""
+    gate = SiteAdmissionGate(clock=lambda: 100.0)
+    metrics = MetricsRegistry()
+    platform = FakeGatewayPlatform(
+        submit_error=_rejected(
+            "SERVER_CLOSING",
+            code=error_pb2.ERROR_CODE_SERVER_CLOSING,
+        )
+    )
+    service = _service(platform, admission=gate, metrics=metrics)
+    payload = _submit_request()
+
+    gate.apply(
+        SiteAdmissionSnapshot(
+            state=SiteState.DRAINING,
+            reason="NORMAL_STOP",
+            generation="drain-1",
+            ready_until=None,
+            observed_at=100.0,
+        )
+    )
+    with pytest.raises(GatewayHttpError) as draining:
+        await service.submit_task(payload)
+    assert draining.value.status_code == 503
+    assert draining.value.code == "SERVER_CLOSING"
+    assert "draining" in draining.value.message
+
+    platform.submit_error = None
+    replay = await service.submit_task(payload)
+    assert replay.summary.task_id == TASK_ID
+    assert len(platform.submit_requests) == 2
+
+    platform.submit_error = _rejected(
+        "SERVER_CLOSING",
+        code=error_pb2.ERROR_CODE_SERVER_CLOSING,
+    )
+    gate.apply(
+        SiteAdmissionSnapshot(
+            state=SiteState.FAULT,
+            reason="FAULT_RECORDED",
+            generation="fault-1",
+            ready_until=None,
+            observed_at=100.0,
+        )
+    )
+    with pytest.raises(GatewayHttpError) as fault:
+        await service.submit_task(payload)
+    assert fault.value.status_code == 503
+    assert fault.value.code == "SITE_FAULT"
+
+    platform.submit_error = ServiceUnavailableError()
+    gate.apply(
+        SiteAdmissionSnapshot(
+            state=SiteState.READY,
+            reason="READY",
+            generation=None,
+            ready_until=90.0,
+            observed_at=100.0,
+        )
+    )
+    with pytest.raises(GatewayHttpError) as expired:
+        await service.submit_task(payload)
+    assert expired.value.status_code == 503
+    assert expired.value.code == "SERVER_NOT_READY"
+
+    platform.submit_error = ServiceTimeoutError(visible_replies=0)
+    gate.apply(
+        SiteAdmissionSnapshot(
+            state=SiteState.DRAINING,
+            reason="NORMAL_STOP",
+            generation="drain-2",
+            ready_until=None,
+            observed_at=100.0,
+        )
+    )
+    with pytest.raises(GatewayHttpError) as unknown_timeout:
+        await service.submit_task(payload)
+    assert unknown_timeout.value.status_code == 504
+    assert unknown_timeout.value.code == "TASK_SUBMIT_TIMEOUT"
+    assert "will not retry" in unknown_timeout.value.message
+    assert (
+        metrics.get(
+            "command_platform_gateway_task_operations_total",
+            labels={"operation": "submit", "outcome": "returned"},
+        )
+        == 1.0
+    )
+
+
+async def test_task_query_failures_are_counted_with_bounded_operation_labels() -> None:
+    """Read failures increment the Gateway query failure metric once per failed call."""
+    metrics = MetricsRegistry()
+    platform = FakeGatewayPlatform(list_task_error=ServiceTimeoutError(visible_replies=0))
+    service = _service(platform, metrics=metrics)
+    with pytest.raises(GatewayHttpError) as failed:
+        await service.list_tasks()
+    assert failed.value.status_code == 504
+    assert (
+        metrics.get(
+            "command_platform_gateway_query_failures_total",
+            labels={"operation": "task_list"},
+        )
+        == 1.0
+    )
 
 
 async def test_submit_rejects_unknown_unsupported_and_invalid_params_before_submit() -> None:

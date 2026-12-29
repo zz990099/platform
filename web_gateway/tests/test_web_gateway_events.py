@@ -15,6 +15,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 import web_gateway.platform_client as platform_client_module
+from command_platform_runtime import MetricsRegistry
 from tests.support.web_gateway_fakes import (
     FakeNode,
     FakeSession,
@@ -109,6 +110,21 @@ def test_websocket_hub_requires_positive_queue_capacity() -> None:
     for value in (0, -1, True, "4"):
         with pytest.raises(ValueError, match="queue_capacity"):
             WebSocketHub(queue_capacity=cast(Any, value))
+
+
+@pytest.mark.asyncio
+async def test_websocket_hub_tracks_connection_gauge() -> None:
+    """The internal metric follows accepted, overflowing, and closed connections."""
+    metrics = MetricsRegistry()
+    hub = WebSocketHub(queue_capacity=4, metrics=metrics)
+    assert metrics.get("command_platform_gateway_websocket_connections") is None
+    websocket = FakeWebSocket()
+    task = asyncio.create_task(hub.serve(websocket))
+    await _wait_sent(websocket, 1)
+    assert metrics.get("command_platform_gateway_websocket_connections") == 1.0
+    websocket.disconnect.set()
+    await asyncio.wait_for(task, timeout=2.0)
+    assert metrics.get("command_platform_gateway_websocket_connections") == 0.0
 
 
 @pytest.mark.asyncio

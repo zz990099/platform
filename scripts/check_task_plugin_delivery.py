@@ -39,6 +39,7 @@ PLUGIN_DISTRIBUTIONS = (
 )
 HOST_DISTRIBUTIONS = (
     *PLUGIN_DISTRIBUTIONS,
+    "command_platform_runtime",
     "command_platform_task_control",
 )
 EXAMPLE_PLUGIN_DISTRIBUTION = "command_platform_example_task_plugin"
@@ -55,6 +56,10 @@ REQUIRED_WHEEL_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_builtin_tasks": (
         "builtin_tasks/py.typed",
         "builtin_tasks/move_to.py",
+    ),
+    "command_platform_runtime": (
+        "command_platform_runtime/py.typed",
+        "command_platform_runtime/site_control.py",
     ),
     "command_platform_task_control": (
         "task_control/py.typed",
@@ -103,6 +108,7 @@ assert metadata.version("command-platform-example-task-plugin") == "0.1.0"
 forbidden = ("task_control", "device_manager", "resource_manager", "mock_adapter")
 core_available = {name: find_spec(name) is not None for name in forbidden}
 assert not any(core_available.values()), core_available
+assert find_spec("command_platform_runtime") is None
 
 entries = sorted(
     (entry.name, entry.value)

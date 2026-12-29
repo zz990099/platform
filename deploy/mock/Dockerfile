@@ -52,14 +52,17 @@ RUN chmod 0755 \
         /opt/platform/bin/zenohd \
         /opt/platform/bin/wait-for-port \
         /opt/platform/bin/check-site \
+        /opt/platform/bin/stop-site \
         /opt/platform/bin/site-entrypoint \
     && mkdir -p \
         /run/command-platform/supervisor \
+        /run/command-platform/site \
         /run/command-platform/resource-manager \
         /run/command-platform/device-manager \
         /run/command-platform/task-control \
         /run/command-platform/web-gateway \
     && chmod 0755 /run/command-platform \
+    && chmod 0755 /run/command-platform/site \
     && chmod 0700 \
         /run/command-platform/supervisor \
         /run/command-platform/resource-manager \

@@ -26,6 +26,7 @@ import task_control.server as server_module
 from builtin_tasks import MoveToTask
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform_runtime import MetricsRegistry, SiteAdmissionGate
 from command_platform_sdk import (
     ActionCallError,
     ActionClient,
@@ -146,6 +147,7 @@ class _ManualClock:
 @dataclass(slots=True)
 class _FaultState:
     control_dir: Path
+    delayed_submit: bool = False
     send_calls: dict[str, int] = field(default_factory=dict[str, int])
     result_calls: dict[str, int] = field(default_factory=dict[str, int])
     cancel_calls: dict[str, int] = field(default_factory=dict[str, int])
@@ -155,6 +157,8 @@ class _FaultState:
     snapshots: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     dropped_events: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
     action_client_uids: list[str] = field(default_factory=list[str])
+    delayed_submissions: list[asyncio.Task[None]] = field(default_factory=list[asyncio.Task[None]])
+    delayed_results: list[dict[str, object]] = field(default_factory=list[dict[str, object]])
 
     def bump(self, mapping: dict[str, int], task_id: str) -> int:
         value = mapping.get(task_id, 0) + 1
@@ -340,6 +344,26 @@ class _FaultActionClient:
         if tag in TC_BEFORE_SEND_TAGS:
             await _reach_and_wait(self._state.control_dir, STAGE_TC_BEFORE_SEND, tag)
 
+        if self._state.delayed_submit and tag == TAG_SUBMIT_UNKNOWN:
+            delivery = asyncio.create_task(
+                self._deliver_after_release(
+                    goal=goal,
+                    feedback=feedback,
+                    timeout=timeout,
+                    task_id=task_id,
+                    tag=tag,
+                )
+            )
+            self._state.delayed_submissions.append(delivery)
+            _atomic_write_json(
+                self._state.control_dir / f"delayed-submit-queued-{task_id}.json",
+                {
+                    "task_id": task_id,
+                    "tag": tag,
+                },
+            )
+            raise SubmissionUnknown(reason="INJECTED_DELAYED_DELIVERY")
+
         real_handle = await self._real.send_goal(
             goal,
             feedback=feedback,
@@ -388,6 +412,40 @@ class _FaultActionClient:
             tag=tag,
             task_id=task_id,
             state=self._state,
+        )
+
+    async def _deliver_after_release(
+        self,
+        *,
+        goal: message.Message,
+        feedback: Callable[[message.Message], None] | None,
+        timeout: float,
+        task_id: str,
+        tag: int,
+    ) -> None:
+        release_path = self._state.control_dir / f"release-delayed-submit-{task_id}.json"
+        await _wait_for_file(release_path)
+        real_handle = await self._real.send_goal(
+            goal,
+            feedback=feedback,
+            timeout=max(timeout, 10.0),
+        )
+        entry: dict[str, object] = {
+            "task_id": task_id,
+            "tag": tag,
+            "accepted": real_handle.accepted,
+            "decision": _DECISION_NAMES.get(
+                int(real_handle.decision),
+                f"UNKNOWN_{int(real_handle.decision)}",
+            ),
+            "reason": real_handle.reason,
+            "goal_id": str(real_handle.goal_id),
+        }
+        self._state.task_send_handles.append(entry)
+        self._state.delayed_results.append(entry)
+        _atomic_write_json(
+            self._state.control_dir / f"delayed-submit-result-{task_id}.json",
+            entry,
         )
 
 
@@ -521,7 +579,12 @@ async def _run(args: argparse.Namespace) -> None:
     control_dir.mkdir(parents=True, exist_ok=True)
 
     clock = _ManualClock(1000.0)
-    state = _FaultState(control_dir=control_dir)
+    site_control_dir = cast(Path | None, args.site_control_dir)
+    metrics_port = cast(int | None, args.metrics_port)
+    state = _FaultState(
+        control_dir=control_dir,
+        delayed_submit=bool(args.delay_submit_unknown),
+    )
     _FaultNode.state = state
     cast(Any, server_module).Node = _FaultNode
 
@@ -580,12 +643,16 @@ async def _run(args: argparse.Namespace) -> None:
         *,
         session: zenoh.Session,
         registry: TaskRegistry | None = None,
+        site_admission: SiteAdmissionGate | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> TaskControlServer:
         del registry
         server = await original_start(
             config,
             session=session,
             registry=_registry(),
+            site_admission=site_admission,
+            metrics=metrics,
         )
         captured["server"] = server
         return server
@@ -618,10 +685,18 @@ async def _run(args: argparse.Namespace) -> None:
     clock_task = asyncio.create_task(_clock_control(control_dir=control_dir, clock=clock))
     primary_error: BaseException | None = None
     try:
-        await main_module._serve(  # pyright: ignore[reportPrivateUsage]
-            config,
-            ready_file,
-        )
+        if site_control_dir is None and metrics_port is None:
+            await main_module._serve(  # pyright: ignore[reportPrivateUsage]
+                config,
+                ready_file,
+            )
+        else:
+            await main_module._serve(  # pyright: ignore[reportPrivateUsage]
+                config,
+                ready_file,
+                control_dir=site_control_dir,
+                metrics_port=metrics_port,
+            )
     except BaseException as exc:
         primary_error = exc
         raise
@@ -644,6 +719,11 @@ async def _run(args: argparse.Namespace) -> None:
             background_count = len(
                 cast(set[asyncio.Task[None]], cast(Any, server.manager)._background_tasks)
             )
+        for delivery in state.delayed_submissions:
+            if not delivery.done():
+                delivery.cancel()
+        if state.delayed_submissions:
+            await asyncio.gather(*state.delayed_submissions, return_exceptions=True)
         _atomic_write_json(
             report_path,
             {
@@ -667,6 +747,7 @@ async def _run(args: argparse.Namespace) -> None:
                 "final_tasks": final_summaries,
                 "active_task_count": active_count,
                 "background_task_count": background_count,
+                "delayed_submit_results": list(state.delayed_results),
                 "runtime_closed": server.is_closed if server is not None else None,
                 "node_closed": server.node.is_closed if server is not None else None,
                 "session_closed": (
@@ -690,6 +771,9 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--ready-file", type=Path, default=None)
     parser.add_argument("--max-tasks", type=int, required=True)
     parser.add_argument("--result-timeout", type=float, required=True)
+    parser.add_argument("--site-control-dir", type=Path, default=None)
+    parser.add_argument("--metrics-port", type=int, default=None)
+    parser.add_argument("--delay-submit-unknown", action="store_true")
     return parser.parse_args()
 
 

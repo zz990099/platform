@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 import time
 from collections.abc import Callable, Mapping
@@ -15,6 +16,7 @@ from google.protobuf import any_pb2, message, timestamp_pb2
 
 from command_platform.common.v1 import task_pb2 as common_task_pb2
 from command_platform.tasks.v1 import task_control_pb2, task_pb2
+from command_platform_runtime import MetricsRegistry, SiteAdmissionGate
 from command_platform_sdk import (
     ActionCallError,
     ActionResultTimeoutError,
@@ -30,6 +32,7 @@ from task_devkit import InvalidTaskParams, TaskDefinition
 _DEFAULT_SUBMIT_TIMEOUT_S = 2.0
 _DEFAULT_CANCEL_TIMEOUT_S = 2.0
 _DEFAULT_RESULT_WAIT_TIMEOUT_S = 3600.0
+_LOGGER = logging.getLogger(__name__)
 
 
 class _HeaderCarrier(Protocol):
@@ -77,6 +80,15 @@ _ACTIVE_STATUSES = frozenset(
     }
 )
 _STOP_STATUSES = frozenset[int]({*_TERMINAL_STATUSES, task_pb2.TASK_STATUS_UNKNOWN})
+_STATUS_NAMES = {
+    task_pb2.TASK_STATUS_PENDING: "PENDING",
+    task_pb2.TASK_STATUS_RUNNING: "RUNNING",
+    task_pb2.TASK_STATUS_CANCELING: "CANCELING",
+    task_pb2.TASK_STATUS_SUCCEEDED: "SUCCEEDED",
+    task_pb2.TASK_STATUS_FAILED: "FAILED",
+    task_pb2.TASK_STATUS_CANCELED: "CANCELED",
+    task_pb2.TASK_STATUS_UNKNOWN: "UNKNOWN",
+}
 
 
 def _require_positive_int(value: object, *, label: str) -> int:
@@ -132,6 +144,8 @@ class TaskManager:
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
         uuid_factory: Callable[[], UUID] = uuid4,
+        admission: SiteAdmissionGate | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         if not callable(clock):
             raise TypeError("clock must be callable")
@@ -164,6 +178,8 @@ class TaskManager:
         self._clock = clock
         self._wall_clock = wall_clock
         self._uuid_factory = uuid_factory
+        self._admission = admission
+        self._metrics = metrics
         self._tasks: dict[str, TaskRecord] = {}
         self._requests: dict[str, str] = {}
         self._background_tasks: set[asyncio.Task[None]] = set()
@@ -171,6 +187,7 @@ class TaskManager:
         self._activity_changed.set()
         self._next_order = 0
         self._accepting = True
+        self._refresh_activity_event()
 
     @staticmethod
     def _validate_clients(
@@ -198,16 +215,34 @@ class TaskManager:
     @property
     def accepting(self) -> bool:
         """Return whether new task intents are currently admitted."""
-        return self._accepting
+        return self._accepting and (self._admission is None or self._admission.accepting)
 
     def stop_accepting(self) -> None:
         """Stop admitting new intents while preserving replay and queries."""
+        if self._accepting:
+            _LOGGER.info(
+                "task control stopped accepting new intents",
+                extra={
+                    "event": "task_control_stop_accepting",
+                    "outcome": "closing",
+                },
+            )
         self._accepting = False
 
     @property
     def active_task_count(self) -> int:
         """Return the number of registered tasks still being tracked."""
         return sum(1 for record in self._tasks.values() if record.stopped_at is None)
+
+    @property
+    def retained_task_count(self) -> int:
+        """Return the number of retained task records including stopped ones."""
+        return len(self._tasks)
+
+    @property
+    def site_admission(self) -> SiteAdmissionGate | None:
+        """Return the optional local site admission gate."""
+        return self._admission
 
     async def wait_until_no_active(self) -> None:
         """Wait until no registered task remains under active tracking."""
@@ -251,18 +286,75 @@ class TaskManager:
         if existing_task_id is not None:
             existing = self._tasks[existing_task_id]
             if existing.task_type != task_type or existing.params != params:
+                self._record_submission("conflict")
+                _LOGGER.info(
+                    "task request conflict",
+                    extra={
+                        "event": "task_request_conflict",
+                        "request_id": request_id,
+                        "task_id": existing.task_id,
+                        "outcome": "conflict",
+                    },
+                )
                 raise TaskControlError(
                     TaskControlReason.REQUEST_CONFLICT,
                     f"request_id {request_id!r} was already used with different task input",
                 )
+            self._record_submission("duplicate")
+            _LOGGER.info(
+                "task request deduplicated",
+                extra={
+                    "event": "task_duplicate",
+                    "request_id": request_id,
+                    "task_id": existing.task_id,
+                    "outcome": "duplicate",
+                },
+            )
             return task_control_pb2.SubmitTaskResponse(task=self._task_info(existing))
 
         if not self._accepting:
+            self._record_submission("closing")
+            _LOGGER.info(
+                "task intent rejected while closing",
+                extra={
+                    "event": "task_rejected",
+                    "request_id": request_id,
+                    "outcome": "closing",
+                    "reason": TaskControlReason.SERVER_CLOSING.value,
+                },
+            )
+            raise TaskControlError(
+                TaskControlReason.SERVER_CLOSING,
+                "task control is not accepting new task intents",
+            )
+        if self._admission is not None and not self._admission.accepting:
+            self._record_submission("site_closing")
+            snapshot = self._admission.snapshot
+            reason = "SITE_NOT_READY" if snapshot is None else snapshot.reason
+            _LOGGER.info(
+                "task intent rejected by site admission",
+                extra={
+                    "event": "task_rejected",
+                    "request_id": request_id,
+                    "outcome": "site_closing",
+                    "reason": reason,
+                },
+            )
             raise TaskControlError(
                 TaskControlReason.SERVER_CLOSING,
                 "task control is not accepting new task intents",
             )
         if len(self._tasks) >= self._max_tasks:
+            self._record_submission("busy")
+            _LOGGER.info(
+                "task intent rejected at capacity",
+                extra={
+                    "event": "task_rejected",
+                    "request_id": request_id,
+                    "outcome": "busy",
+                    "reason": TaskControlReason.BUSY.value,
+                },
+            )
             raise TaskControlError(
                 TaskControlReason.BUSY,
                 f"task capacity {self._max_tasks} is exhausted",
@@ -291,6 +383,16 @@ class TaskManager:
         self._start_execution(record, definition, goal)
         self._assert_consistent()
         self._publish(record)
+        self._record_submission("registered")
+        _LOGGER.info(
+            "task intent registered",
+            extra={
+                "event": "task_registered",
+                "request_id": request_id,
+                "task_id": task_id,
+                "outcome": "registered",
+            },
+        )
         return task_control_pb2.SubmitTaskResponse(task=self._task_info(record))
 
     def get(self, request: task_control_pb2.GetTaskRequest) -> task_control_pb2.GetTaskResponse:
@@ -500,6 +602,15 @@ class TaskManager:
                     timeout=self._submit_timeout_s,
                 )
             except SubmissionUnknown:
+                _LOGGER.warning(
+                    "task root submission result unknown",
+                    extra={
+                        "event": "task_submission_unknown",
+                        "task_id": record.task_id,
+                        "outcome": "unknown",
+                        "reason": "SUBMISSION_UNKNOWN",
+                    },
+                )
                 self._commit_stop(
                     record,
                     task_pb2.TASK_STATUS_UNKNOWN,
@@ -507,6 +618,15 @@ class TaskManager:
                 )
                 return
             except Exception:
+                _LOGGER.warning(
+                    "task root submission failed unknown",
+                    extra={
+                        "event": "task_submission_unknown",
+                        "task_id": record.task_id,
+                        "outcome": "unknown",
+                        "reason": "SUBMISSION_UNKNOWN",
+                    },
+                )
                 self._commit_stop(
                     record,
                     task_pb2.TASK_STATUS_UNKNOWN,
@@ -517,6 +637,16 @@ class TaskManager:
             if not self._is_tracking(record):
                 return
             if not handle.accepted:
+                _LOGGER.info(
+                    "task root goal rejected",
+                    extra={
+                        "event": "task_goal_rejected",
+                        "task_id": record.task_id,
+                        "goal_id": str(handle.goal_id),
+                        "outcome": "rejected",
+                        "reason": handle.reason,
+                    },
+                )
                 self._commit_stop(
                     record,
                     task_pb2.TASK_STATUS_FAILED,
@@ -525,6 +655,15 @@ class TaskManager:
                 return
 
             record.goal_handle = handle
+            _LOGGER.info(
+                "task root goal accepted",
+                extra={
+                    "event": "task_goal_accepted",
+                    "task_id": record.task_id,
+                    "goal_id": str(handle.goal_id),
+                    "outcome": "accepted",
+                },
+            )
             record.started_at = self._timestamp()
             record.status = (
                 task_pb2.TASK_STATUS_CANCELING
@@ -598,9 +737,11 @@ class TaskManager:
             try:
                 outcome = await handle.result(timeout=self._result_wait_timeout_s)
             except ActionResultTimeoutError:
+                self._record_result_wait_failure("timeout")
                 self._set_reason(record, "RESULT_TIMEOUT")
                 return
             except ActionUnknownGoalError:
+                self._record_result_wait_failure("unavailable")
                 self._commit_stop(
                     record,
                     task_pb2.TASK_STATUS_UNKNOWN,
@@ -608,9 +749,11 @@ class TaskManager:
                 )
                 return
             except ActionCallError as exc:
+                self._record_result_wait_failure("failed")
                 self._set_reason(record, exc.reason or "RESULT_WAIT_FAILED")
                 return
             except Exception:
+                self._record_result_wait_failure("failed")
                 self._set_reason(record, "RESULT_WAIT_FAILED")
                 return
             if not self._is_tracking(record):
@@ -729,6 +872,7 @@ class TaskManager:
             record.finished_at = self._timestamp()
         if stop_reason is not None:
             record.stop_reason = stop_reason
+        previous_goal_id = None if record.goal_handle is None else str(record.goal_handle.goal_id)
         record.stopped_at = now
         record.goal_handle = None
         record.result_wait_task = None
@@ -739,6 +883,18 @@ class TaskManager:
         self._refresh_activity_event()
         self._assert_consistent()
         self._publish(record)
+        _LOGGER.info(
+            "task tracking stopped",
+            extra={
+                "event": "task_terminal",
+                "request_id": record.request_id,
+                "task_id": record.task_id,
+                "goal_id": previous_goal_id,
+                "status": _STATUS_NAMES.get(record.status, str(record.status)),
+                "outcome": _STATUS_NAMES.get(record.status, str(record.status)).lower(),
+                "reason": record.reason,
+            },
+        )
         return True
 
     def _track_task(self, task: asyncio.Task[None]) -> None:
@@ -768,10 +924,35 @@ class TaskManager:
         self._refresh_activity_event()
 
     def _refresh_activity_event(self) -> None:
-        if self.active_task_count == 0:
+        active = self.active_task_count
+        if self._metrics is not None:
+            self._metrics.set(
+                "command_platform_active_tasks",
+                active,
+                help="Tasks under active Task Control tracking",
+            )
+        if active == 0:
             self._activity_changed.set()
         else:
             self._activity_changed.clear()
+
+    def _record_submission(self, outcome: str) -> None:
+        if self._metrics is None:
+            return
+        self._metrics.inc(
+            "command_platform_task_submissions_total",
+            help="Task Control submission decisions by bounded outcome",
+            labels={"outcome": outcome},
+        )
+
+    def _record_result_wait_failure(self, reason: str) -> None:
+        if self._metrics is None:
+            return
+        self._metrics.inc(
+            "command_platform_task_result_wait_failures_total",
+            help="Task result wait interruptions by bounded reason",
+            labels={"reason": reason},
+        )
 
     def _assert_consistent(self) -> None:
         if len(self._tasks) != len(self._requests):

@@ -23,6 +23,7 @@ services:
     tmpfs:
       - /tmp:mode=1777
       - /run/command-platform/supervisor:mode=0700,uid=0,gid=0
+      - /run/command-platform/site:mode=0755,uid=0,gid=0
       - /run/command-platform/resource-manager:mode=0700,uid=10002,gid=10002
       - /run/command-platform/device-manager:mode=0700,uid=10003,gid=10003
       - /run/command-platform/task-control:mode=0700,uid=10004,gid=10004

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
+import time
 from collections.abc import Awaitable, Callable
 from typing import Protocol, TypeVar
 
 from command_platform.tasks.v1 import task_control_pb2, task_pb2
+from command_platform_runtime import MetricsRegistry, SiteAdmissionGate, SiteState
 from command_platform_sdk import ServiceCallError
 from web_gateway.codec import (
     CodecError,
@@ -46,6 +49,7 @@ _TASK_REASON_HTTP: ServiceReasonMap = {
     "SERVER_CLOSING": (503, "SERVER_CLOSING"),
     "INTERNAL_ERROR": (500, "INTERNAL_ERROR"),
 }
+_LOGGER = logging.getLogger(__name__)
 
 
 def _require_positive_timeout(value: object) -> float:
@@ -125,10 +129,14 @@ class TaskService:
         codec: MessageCodec,
         *,
         call_timeout_s: float = TASK_CALL_TIMEOUT_S,
+        admission: SiteAdmissionGate | None = None,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self._platform = platform
         self._codec = codec
         self._call_timeout_s = _require_positive_timeout(call_timeout_s)
+        self._admission = admission
+        self._metrics = metrics
 
     async def list_task_types(self) -> TaskTypesResponse:
         """Read and encode the Task Control registry in server order."""
@@ -156,18 +164,45 @@ class TaskService:
         except (InvalidTaskParamsError, UnsupportedTaskTypeError) as exc:
             raise GatewayHttpError(422, exc.code, str(exc), field="params") from None
 
-        response = await self._invoke(
-            lambda timeout: self._platform.submit_task(proto_request, timeout=timeout),
-            timeout_code="TASK_SUBMIT_TIMEOUT",
-            unavailable_code="TASK_SUBMIT_UNAVAILABLE",
-            failed_code="TASK_SUBMIT_FAILED",
-            result_unknown_note=_SUBMIT_UNKNOWN_NOTE,
-        )
-        return self._encode_task_info(
+        try:
+            response = await self._invoke(
+                lambda timeout: self._platform.submit_task(proto_request, timeout=timeout),
+                timeout_code="TASK_SUBMIT_TIMEOUT",
+                unavailable_code="TASK_SUBMIT_UNAVAILABLE",
+                failed_code="TASK_SUBMIT_FAILED",
+                operation_name="task_submit",
+                result_unknown_note=_SUBMIT_UNKNOWN_NOTE,
+            )
+        except GatewayHttpError as exc:
+            mapped = self._site_submission_error(exc)
+            self._record_task_operation("submit", "rejected", mapped.code)
+            _LOGGER.info(
+                "task submission rejected by gateway",
+                extra={
+                    "event": "gateway_task_submit",
+                    "request_id": proto_request.request_id,
+                    "outcome": "rejected",
+                    "reason": mapped.code,
+                    "status_code": mapped.status_code,
+                },
+            )
+            raise mapped from None
+        encoded = self._encode_task_info(
             response.task,
             expected_task_type=request.task_type,
             invalid_code="INVALID_TASK_SUBMIT_RESPONSE",
         )
+        self._record_task_operation("submit", "returned", "")
+        _LOGGER.info(
+            "task submission returned",
+            extra={
+                "event": "gateway_task_submit",
+                "request_id": proto_request.request_id,
+                "task_id": encoded.summary.task_id,
+                "outcome": "returned",
+            },
+        )
+        return encoded
 
     async def get_task(self, task_id: str, *, refresh_result: bool) -> TaskInfoJson:
         """Read one task snapshot, optionally requesting one explicit result-wait refresh."""
@@ -189,6 +224,7 @@ class TaskService:
             timeout_code=timeout_code,
             unavailable_code=unavailable_code,
             failed_code=failed_code,
+            operation_name="task_get",
             not_found_reason="TASK_NOT_FOUND",
         )
         return self._encode_task_info(
@@ -230,6 +266,7 @@ class TaskService:
             timeout_code="TASK_LIST_TIMEOUT",
             unavailable_code="TASK_LIST_UNAVAILABLE",
             failed_code="TASK_LIST_FAILED",
+            operation_name="task_list",
         )
         try:
             return self._codec.encode_task_list(response)
@@ -248,13 +285,25 @@ class TaskService:
             unavailable_code="TASK_CANCEL_UNAVAILABLE",
             failed_code="TASK_CANCEL_FAILED",
             not_found_reason="TASK_NOT_FOUND",
+            operation_name="task_cancel",
             result_unknown_note=_CANCEL_UNKNOWN_NOTE,
         )
-        return self._encode_task_info(
+        encoded = self._encode_task_info(
             response.task,
             expected_task_id=normalized_task_id,
             invalid_code="INVALID_TASK_CANCEL_RESPONSE",
         )
+        _LOGGER.info(
+            "task cancellation request returned",
+            extra={
+                "event": "gateway_task_cancel",
+                "task_id": encoded.summary.task_id,
+                "status": encoded.summary.status,
+                "operation": "cancel",
+                "outcome": "returned",
+            },
+        )
+        return encoded
 
     async def _read_task_types_response(
         self,
@@ -264,6 +313,7 @@ class TaskService:
             timeout_code="TASK_TYPES_TIMEOUT",
             unavailable_code="TASK_TYPES_UNAVAILABLE",
             failed_code="TASK_TYPES_FAILED",
+            operation_name="task_types",
         )
 
     async def _invoke(
@@ -273,6 +323,7 @@ class TaskService:
         timeout_code: str,
         unavailable_code: str,
         failed_code: str,
+        operation_name: str,
         not_found_reason: str | None = None,
         result_unknown_note: str | None = None,
     ) -> ResponseT:
@@ -283,7 +334,11 @@ class TaskService:
             message = f"task service call exceeded {self._call_timeout_s:g}s"
             if result_unknown_note is not None:
                 message = f"{message}; {result_unknown_note}"
-            raise GatewayHttpError(504, timeout_code, message) from None
+            error = GatewayHttpError(504, timeout_code, message)
+            self._record_task_operation(operation_name, "failed", timeout_code)
+            if operation_name in {"task_types", "task_get", "task_list"}:
+                self._record_query_failure(operation_name)
+            raise error from None
         except ServiceCallError as exc:
             mapped = service_http_error(
                 exc,
@@ -300,6 +355,9 @@ class TaskService:
                     f"{mapped.message}; {result_unknown_note}",
                     field=mapped.field,
                 )
+            self._record_task_operation(operation_name, "failed", mapped.code)
+            if operation_name in {"task_types", "task_get", "task_list"}:
+                self._record_query_failure(operation_name)
             raise mapped from None
 
     def _encode_task_info(
@@ -343,6 +401,65 @@ class TaskService:
                 f"task_id: {exc}",
                 field="task_id",
             ) from None
+
+    def _site_submission_error(self, error: GatewayHttpError) -> GatewayHttpError:
+        admission = self._admission
+        if admission is None or error.status_code != 503:
+            return error
+        if error.code not in {
+            "NO_MATCHING_SERVICE",
+            "SERVER_CLOSING",
+            "SERVER_NOT_READY",
+            "TASK_SUBMIT_UNAVAILABLE",
+        }:
+            return error
+        snapshot = admission.snapshot
+        if snapshot is None or not snapshot.accepting_at(time.monotonic()):
+            if snapshot is not None and snapshot.state is SiteState.DRAINING:
+                return GatewayHttpError(
+                    503,
+                    "SERVER_CLOSING",
+                    "site is draining; new task intents are disabled",
+                )
+            if snapshot is not None and snapshot.state is SiteState.FAULT:
+                return GatewayHttpError(
+                    503,
+                    "SITE_FAULT",
+                    "site fault recorded; new task intents are disabled",
+                    field=None,
+                )
+            return GatewayHttpError(
+                503,
+                "SERVER_NOT_READY",
+                "site readiness is missing or expired; new task intents are disabled",
+            )
+        return error
+
+    def _record_task_operation(self, operation: str, outcome: str, reason: str) -> None:
+        if self._metrics is None:
+            return
+        self._metrics.inc(
+            "command_platform_gateway_task_operations_total",
+            help="Gateway Task Control calls by operation and outcome",
+            labels={"operation": operation, "outcome": outcome},
+        )
+        _LOGGER.info(
+            "gateway task operation completed",
+            extra={
+                "event": "gateway_task_operation",
+                "operation": operation,
+                "outcome": outcome,
+                "reason": reason,
+            },
+        )
+
+    def _record_query_failure(self, operation: str) -> None:
+        if self._metrics is not None:
+            self._metrics.inc(
+                "command_platform_gateway_query_failures_total",
+                help="Web Gateway read-only query failures by operation",
+                labels={"operation": operation},
+            )
 
 
 __all__ = [

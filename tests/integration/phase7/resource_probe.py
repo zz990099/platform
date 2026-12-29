@@ -55,6 +55,7 @@ async def probe_resource_claim(
     device_id: str,
     task_id: str,
     claim_id: str,
+    site_id: str = SITE_ID,
 ) -> ResourceProbeResult:
     """Read resources/get and resources/get_claim through public SDK clients."""
     session = await open_session(_client_config(endpoint))
@@ -76,7 +77,7 @@ async def probe_resource_claim(
             )
             await _wait_matching(summary_client, claim_client)
             resource = resource_pb2.ResourceKey(
-                site_id=SITE_ID,
+                site_id=site_id,
                 resource_id=device_id,
             )
             summary = await summary_client.call(
@@ -96,6 +97,50 @@ async def probe_resource_claim(
             return ResourceProbeResult(
                 summary_status=int(summary.status),
                 claim_status=int(claim.status),
+                owner_task_id=(
+                    summary.owner_task_id if summary.HasField("owner_task_id") else None
+                ),
+                ref_count=summary.ref_count if summary.HasField("ref_count") else None,
+            )
+    finally:
+        session.close()  # pyright: ignore[reportUnknownMemberType]
+
+
+async def probe_resource_summary(
+    *,
+    endpoint: str,
+    device_id: str,
+    site_id: str = SITE_ID,
+) -> ResourceProbeResult:
+    """Read only the read-authorized resource summary through the public SDK."""
+    session = await open_session(_client_config(endpoint))
+    try:
+        async with Node("phase8-resource-probe", session) as probe:
+            summary_client: ServiceClient[
+                resource_pb2.GetRequest,
+                resource_pb2.GetResponse,
+            ] = probe.create_client(
+                RESOURCE_SERVICE_BINDINGS.get.uid,
+                RESOURCE_SERVICE_BINDINGS.get.spec,
+            )
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 8.0
+            while not bool(summary_client.is_matching):
+                if loop.time() >= deadline:
+                    raise TimeoutError("resource summary service did not become matchable")
+                await asyncio.sleep(0.01)
+            summary = await summary_client.call(
+                resource_pb2.GetRequest(
+                    resource=resource_pb2.ResourceKey(
+                        site_id=site_id,
+                        resource_id=device_id,
+                    )
+                ),
+                timeout=2.0,
+            )
+            return ResourceProbeResult(
+                summary_status=int(summary.status),
+                claim_status=0,
                 owner_task_id=(
                     summary.owner_task_id if summary.HasField("owner_task_id") else None
                 ),

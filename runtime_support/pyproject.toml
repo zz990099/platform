@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-runtime"
+version = "0.1.0"
+description = "Dependency-free local site control, metrics, and JSON logging helpers"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/command_platform_runtime"]

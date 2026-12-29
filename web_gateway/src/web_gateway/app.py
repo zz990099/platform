@@ -13,6 +13,11 @@ from fastapi.exceptions import RequestValidationError
 from starlette.responses import FileResponse, JSONResponse, Response
 from starlette.staticfiles import StaticFiles
 
+from command_platform_runtime import (
+    MetricsRegistry,
+    SiteAdmissionGate,
+    SiteControlStore,
+)
 from web_gateway.codec import MessageCodec
 from web_gateway.config import GatewayConfig
 from web_gateway.errors import GatewayHttpError, validation_http_error
@@ -77,10 +82,28 @@ async def _unexpected_error_handler(
     return _error_response(GatewayHttpError(500, "INTERNAL_ERROR", "gateway internal error"))
 
 
-def create_app(config: GatewayConfig) -> FastAPI:
+def create_app(
+    config: GatewayConfig,
+    *,
+    site_control: SiteControlStore | None = None,
+    site_admission: SiteAdmissionGate | None = None,
+    metrics: MetricsRegistry | None = None,
+    metrics_port: int | None = None,
+    on_control_shutdown: Callable[[], None] | None = None,
+) -> FastAPI:
     """Create one single-worker Web Gateway application from validated config."""
     codec = MessageCodec()
-    runtime = GatewayRuntime(config, codec)
+    if site_control is not None and site_admission is None:
+        site_admission = SiteAdmissionGate(enabled=True)
+    runtime = GatewayRuntime(
+        config,
+        codec,
+        site_admission=site_admission,
+        site_control=site_control,
+        metrics=metrics,
+        metrics_port=metrics_port,
+        on_control_shutdown=on_control_shutdown,
+    )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
