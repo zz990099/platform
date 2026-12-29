@@ -108,9 +108,10 @@ const CANCEL_OFFSET_MS = 60_000;
 const HOLDER_OFFSET_MS = 120_000;
 const CONFLICT_OFFSET_MS = 180_000;
 const REACQUIRE_OFFSET_MS = 240_000;
-const HOLDER_TARGET_DURATION_S = 75.0;
-const HOLDER_MIN_SPEED_MPS = 0.1;
-const HOLDER_MAX_SPEED_MPS = 0.5;
+const HOLDER_DISTANCE_M = 42.0;
+const HOLDER_SPEED_MPS = 0.5;
+const FIRST_FAULT_TAG = 1;
+const LAST_FAULT_TAG = 19;
 const SECOND_PAGE_MODES: readonly SecondPageMode[] = ['normal', 'delayed', 'reconnect'];
 const ACTIVE_TASK_STATUSES = new Set<TaskSummary['status']>(['PENDING', 'RUNNING', 'CANCELING']);
 const TERMINAL_TASK_STATUSES = new Set<TaskSummary['status']>([
@@ -145,6 +146,14 @@ function createBuckets(): TaskCategoryBuckets {
 
 function distance(left: Target, right: Target): number {
   return Math.hypot(left.x - right.x, left.y - right.y);
+}
+
+function requireNormalSoakSpeed(speedMps: number): number {
+  const tag = Math.round((speedMps - 0.1) * 100);
+  if (tag >= FIRST_FAULT_TAG && tag <= LAST_FAULT_TAG) {
+    throw new Error(`speed ${speedMps} m/s collides with Phase 7 test-worker fault tag ${tag}`);
+  }
+  return speedMps;
 }
 
 function revisionValue(revision: string): bigint {
@@ -336,6 +345,7 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
     target: Target,
     speedMps: number,
   ): Promise<Submission> {
+    requireNormalSoakSpeed(speedMps);
     const prepareStartedAt = performance.now();
     await beginUavNavigation(targetPage);
     await targetPage.getByRole('button', { name: '显示全部' }).click();
@@ -403,7 +413,7 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
             z: 0,
           },
         },
-        speed_mps: 1,
+        speed_mps: requireNormalSoakSpeed(1),
       },
     };
     const startedAt = performance.now();
@@ -724,18 +734,15 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
         break;
       }
       const holderPose = await readUavPose(page);
-      const holderTarget = await chooseTarget(page, cancelTarget);
-      const holderDistance = distance(holderPose, holderTarget);
-      if (holderDistance < 10) {
-        throw new Error(`holder target is too close: ${holderDistance.toFixed(2)}m`);
+      const holderAngle = (cycleIndex * Math.PI) / 3;
+      const holderTarget = {
+        x: Number((holderPose.x + Math.cos(holderAngle) * HOLDER_DISTANCE_M).toFixed(2)),
+        y: Number((holderPose.y + Math.sin(holderAngle) * HOLDER_DISTANCE_M).toFixed(2)),
+      };
+      if (distance(holderPose, holderTarget) < 40) {
+        throw new Error('holder target is shorter than the required 40m path');
       }
-      const holderSpeed = Number(
-        Math.min(
-          HOLDER_MAX_SPEED_MPS,
-          Math.max(HOLDER_MIN_SPEED_MPS, holderDistance / HOLDER_TARGET_DURATION_S),
-        ).toFixed(2),
-      );
-      const holder = await submitUiMove(page, 'conflict_holder', holderTarget, holderSpeed);
+      const holder = await submitUiMove(page, 'conflict_holder', holderTarget, HOLDER_SPEED_MPS);
       await waitTaskState(page, holder.taskId, 'RUNNING', undefined, 30_000);
       await waitResourceState(page, 'UAV-001', {
         status: 'OCCUPIED',
