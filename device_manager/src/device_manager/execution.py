@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import math
 from collections import deque
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from command_platform_contracts.resources.v1.bindings import (
     validate_release_response,
     validate_withdraw_response,
 )
+from command_platform_runtime import MetricsRegistry
 from command_platform_sdk import (
     GoalContext,
     Node,
@@ -38,6 +40,7 @@ from device_manager.index import DeviceIndex
 
 _DEFAULT_RESOURCE_TIMEOUT_S = 2.0
 _MAX_DIAGNOSTICS = 32
+_LOGGER = logging.getLogger(__name__)
 
 
 class _TaskGoal(Protocol):
@@ -236,6 +239,7 @@ class ClaimedActionExecutor:
         index: DeviceIndex,
         resources: ResourceClaimService,
         resource_timeout_s: float = _DEFAULT_RESOURCE_TIMEOUT_S,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         if not site_id.strip():
             raise ValueError("site_id must be a non-empty string")
@@ -245,11 +249,13 @@ class ClaimedActionExecutor:
         self._index = index
         self._resources = resources
         self._resource_timeout_s = float(resource_timeout_s)
+        self._metrics = metrics
         self._cancel_events: dict[UUID, asyncio.Event] = {}
         self._pending_claims: dict[ClaimIdentity, PendingClaimReason] = {}
         self._pending_details: dict[ClaimIdentity, str] = {}
         self._releasing: set[ClaimIdentity] = set()
         self._diagnostics: deque[str] = deque(maxlen=_MAX_DIAGNOSTICS)
+        self._update_pending_gauge()
 
     @property
     def pending_claims(self) -> frozenset[ClaimIdentity]:
@@ -297,9 +303,29 @@ class ClaimedActionExecutor:
                 resource_id=route.instance.device_id,
                 context=context,
             )
+            _LOGGER.info(
+                "device action goal started",
+                extra={
+                    "event": "device_goal_started",
+                    "task_id": claim.task_id,
+                    "goal_id": claim.claim_id,
+                    "claim_id": claim.claim_id,
+                    "device_id": claim.resource_id,
+                },
+            )
             acquire_outcome = await self._acquire_claim(claim, cancel_event)
             if acquire_outcome is not None:
                 return acquire_outcome
+            _LOGGER.info(
+                "device resource claim acquired",
+                extra={
+                    "event": "resource_claim_acquired",
+                    "task_id": claim.task_id,
+                    "goal_id": claim.claim_id,
+                    "claim_id": claim.claim_id,
+                    "device_id": claim.resource_id,
+                },
+            )
 
             if cancel_event.is_set() or context.cancel_requested:
                 await self._release_claim(claim)
@@ -362,6 +388,7 @@ class ClaimedActionExecutor:
         ):
             self._pending_claims.pop(claim, None)
             self._pending_details.pop(claim, None)
+            self._update_pending_gauge()
         else:
             self._pending_claims.setdefault(
                 claim,
@@ -386,6 +413,7 @@ class ClaimedActionExecutor:
         ):
             self._pending_claims.pop(claim, None)
             self._pending_details.pop(claim, None)
+            self._update_pending_gauge()
         return resolution
 
     async def _acquire_claim(
@@ -463,6 +491,7 @@ class ClaimedActionExecutor:
         ):
             self._pending_claims.pop(claim, None)
             self._pending_details.pop(claim, None)
+            self._update_pending_gauge()
         else:
             self._record_pending(
                 claim,
@@ -516,12 +545,35 @@ class ClaimedActionExecutor:
     ) -> None:
         self._pending_claims.setdefault(claim, reason)
         self._pending_details.setdefault(claim, detail)
+        self._update_pending_gauge()
         self._diagnose(claim, reason.value, detail)
 
     def _diagnose(self, claim: ClaimIdentity, operation: str, detail: str) -> None:
-        self._diagnostics.append(
+        rendered = (
             f"{claim.site_id}/{claim.resource_id}/{claim.task_id}/{claim.claim_id} "
             f"{operation}: {detail}"
+        )
+        self._diagnostics.append(rendered)
+        _LOGGER.warning(
+            "device claim lifecycle operation failed",
+            extra={
+                "event": "device_claim_operation_failed",
+                "operation": operation,
+                "reason": detail,
+                "task_id": claim.task_id,
+                "goal_id": claim.claim_id,
+                "claim_id": claim.claim_id,
+                "device_id": claim.resource_id,
+            },
+        )
+
+    def _update_pending_gauge(self) -> None:
+        if self._metrics is None:
+            return
+        self._metrics.set(
+            "command_platform_device_manager_pending_claims",
+            len(self._pending_claims),
+            help="Device Manager claims awaiting explicit cleanup verification",
         )
 
 

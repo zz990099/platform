@@ -32,6 +32,7 @@ from command_platform_contracts.resources.v1.bindings import (
 from command_platform_contracts.tasks.v1.bindings import (
     TASK_CONTROL_SERVICE_BINDINGS as tasks,
 )
+from command_platform_runtime import SiteControlStore, SiteState
 from command_platform_sdk import action_endpoints
 from device_manager import load_device_manager_process_config
 from resource_manager import load_resource_manager_config
@@ -234,6 +235,12 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
         "program:task-control": "task-control",
         "program:web-gateway": "gateway",
     }
+    expected_metrics_ports = {
+        "program:resource-manager": "9102",
+        "program:device-manager": "9103",
+        "program:task-control": "9104",
+        "program:web-gateway": "9105",
+    }
     for section in programs:
         values = supervisor[section]
         assert values["autostart"] == "true"
@@ -247,6 +254,8 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
             assert "--tls-ca /run/site-secrets/ca.pem" in values["command"]
             assert f"--tls-cert /run/site-secrets/{tls_role}/client.pem" in values["command"]
             assert f"--tls-key /run/site-secrets/{tls_role}/client.key" in values["command"]
+            assert "--control-dir /run/command-platform" in values["command"]
+            assert f"--metrics-port {expected_metrics_ports[section]}" in values["command"]
         if section in {
             "program:resource-manager",
             "program:device-manager",
@@ -270,6 +279,7 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
     assert any(
         item.startswith("/run/command-platform/resource-manager:") for item in service["tmpfs"]
     )
+    assert any(item.startswith("/run/command-platform/site:") for item in service["tmpfs"])
     assert not any(item.startswith("/run/command-platform:") for item in service["tmpfs"])
 
     env_example = (DEPLOY / ".env.example").read_text(encoding="utf-8")
@@ -293,6 +303,8 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
         "web-gateway": 10005,
     }
     assert 'ENTRYPOINT ["/opt/platform/bin/site-entrypoint"]' in dockerfile
+    assert "/opt/platform/bin/stop-site" in dockerfile
+    assert "/run/command-platform/site" in dockerfile
     assert "COPY . " not in dockerfile
 
 
@@ -525,6 +537,87 @@ def test_check_site_secret_and_supervisor_failure_paths(tmp_path: Path) -> None:
     )
     with pytest.raises(check_site.SiteCheckError, match="serverurl"):
         check_site.check_supervisor_config(broken_supervisor)
+
+
+def test_check_site_control_markers_keep_first_fault_and_never_reenable_ready(
+    tmp_path: Path,
+) -> None:
+    """Supervisor failure records one durable fault while startup waits do not fault."""
+    check_site = _check_site_module()
+    runtime = tmp_path / "runtime"
+    site_dir = runtime / "site"
+    site_dir.mkdir(parents=True)
+    site_dir.chmod(0o775)
+    with pytest.raises(check_site.SiteCheckError, match="mode"):
+        check_site.check_control_directory(runtime)
+    site_dir.chmod(0o755)
+    check_site.check_control_directory(runtime)
+
+    store = SiteControlStore(runtime)
+    programs = tuple(check_site.EXPECTED_PROGRAMS)
+    initial_statuses = {name: "STOPPED" for name in programs}
+    with pytest.raises(check_site.SiteCheckError, match="still starting"):
+        check_site.inspect_supervisor_readiness(
+            store,
+            statuses=initial_statuses,
+            exit_code=3,
+        )
+    assert store.read_fault() is None
+
+    assert (
+        store.write_ready(
+            site_id="phase8-site",
+            router_endpoint="tls/127.0.0.1:7447",
+            ttl_s=20.0,
+            programs=programs,
+            now=100.0,
+        )
+        is not None
+    )
+    running = {name: "RUNNING" for name in programs}
+    assert (
+        check_site.inspect_supervisor_readiness(
+            store,
+            statuses=running,
+            exit_code=0,
+        )
+        == running
+    )
+    assert store.snapshot(now=101.0).state is SiteState.READY
+
+    first_failure = {**running, "device-manager": "FATAL"}
+    with pytest.raises(check_site.SiteCheckError, match="site fault recorded"):
+        check_site.inspect_supervisor_readiness(
+            store,
+            statuses=first_failure,
+            exit_code=3,
+            stderr="exited",
+        )
+    fault = store.read_fault()
+    assert fault is not None
+    assert fault["program"] == "device-manager"
+    assert fault["reason"] == "PROCESS_NOT_RUNNING"
+    assert "status=FATAL" in cast(str, fault["detail"])
+
+    second_failure = {**running, "resource-manager": "EXITED"}
+    with pytest.raises(check_site.SiteCheckError, match="site fault recorded"):
+        check_site.inspect_supervisor_readiness(
+            store,
+            statuses=second_failure,
+            exit_code=3,
+        )
+    assert store.read_fault() == fault
+    assert store.snapshot(now=102.0).state is SiteState.FAULT
+    assert (
+        store.write_ready(
+            site_id="phase8-site",
+            router_endpoint="tls/127.0.0.1:7447",
+            ttl_s=20.0,
+            programs=programs,
+            now=103.0,
+        )
+        is None
+    )
 
 
 def test_check_site_ready_records_detect_missing_registration(tmp_path: Path) -> None:

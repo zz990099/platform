@@ -239,6 +239,43 @@ def test_resource_manager_importing_utils_is_rejected(tmp_path: Path) -> None:
     assert "forbidden import root 'command_platform_utils'" in result.stderr
 
 
+def test_service_runtime_support_package_is_allowed(tmp_path: Path) -> None:
+    """Deployment services share dependency-free local control, metrics, and logging helpers."""
+    source_file = tmp_path / "task_control" / "src" / "task_control" / "good.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform_runtime import MetricsRegistry, SiteControlStore\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_sdk_importing_runtime_support_is_rejected(tmp_path: Path) -> None:
+    """The public SDK remains independent from deployment-only runtime support."""
+    source_file = tmp_path / "sdk" / "src" / "command_platform_sdk" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform_runtime import MetricsRegistry\n",
+        encoding="utf-8",
+    )
+
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform_runtime'" in result.stderr
+
+
 def test_resource_manager_importing_contracts_and_sdk_is_allowed(tmp_path: Path) -> None:
     """Resource Manager may depend only on public contracts and the SDK."""
     source_file = tmp_path / "resource_manager" / "src" / "resource_manager" / "good.py"

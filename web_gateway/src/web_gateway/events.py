@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol, cast
 
+from command_platform_runtime import MetricsRegistry
 from web_gateway.models import DeviceStateEvent, ReadyData, ReadyEvent, TaskStateEvent
 
 _LOGGER = logging.getLogger(__name__)
@@ -64,8 +65,14 @@ class _Connection:
 class WebSocketHub:
     """Broadcast strict events to per-connection bounded queues without history."""
 
-    def __init__(self, *, queue_capacity: int) -> None:
+    def __init__(
+        self,
+        *,
+        queue_capacity: int,
+        metrics: MetricsRegistry | None = None,
+    ) -> None:
         self._queue_capacity = _require_queue_capacity(queue_capacity)
+        self._metrics = metrics
         self._loop = asyncio.get_running_loop()
         self._loop_thread_id = threading.get_ident()
         self._connections: set[_Connection] = set()
@@ -112,6 +119,7 @@ class WebSocketHub:
         connection = _Connection(websocket=websocket, queue=queue)
         connection.serve_task = asyncio.current_task()
         self._connections.add(connection)
+        self._update_connection_gauge()
         sender_task = asyncio.create_task(
             self._sender_loop(connection),
             name="gateway-ws-sender",
@@ -137,6 +145,7 @@ class WebSocketHub:
         finally:
             connection.closed = True
             self._connections.discard(connection)
+            self._update_connection_gauge()
             await self._stop_task(sender_task)
             await self._stop_task(receiver_task)
 
@@ -147,6 +156,7 @@ class WebSocketHub:
         self._closed = True
         connections = list(self._connections)
         self._connections.clear()
+        self._update_connection_gauge()
         current = asyncio.current_task()
         tasks: list[asyncio.Task[None]] = []
         for connection in connections:
@@ -185,6 +195,7 @@ class WebSocketHub:
         if connection.closing_code is None:
             connection.closing_code = _TRY_AGAIN_CODE
         self._connections.discard(connection)
+        self._update_connection_gauge()
         sender = connection.sender_task
         current = asyncio.current_task()
         if sender is not None and sender is not current and not sender.done():
@@ -235,6 +246,14 @@ class WebSocketHub:
             await websocket.close(code=code)
         except Exception as exc:
             _LOGGER.debug("WebSocket close failed: %s", exc)
+
+    def _update_connection_gauge(self) -> None:
+        if self._metrics is not None:
+            self._metrics.set(
+                "command_platform_gateway_websocket_connections",
+                len(self._connections),
+                help="Current WebSocket connections held by the Web Gateway",
+            )
 
 
 __all__ = ["PublishedEvent", "WebSocketHub", "WebSocketLike"]

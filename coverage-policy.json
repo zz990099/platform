@@ -20,6 +20,13 @@
       "required": true
     },
     {
+      "name": "runtime_support",
+      "include": ["runtime_support/src/command_platform_runtime/*"],
+      "line_min": 90.0,
+      "branch_min": 85.0,
+      "required": true
+    },
+    {
       "name": "state_machine",
       "include": ["sdk/src/command_platform_sdk/*state_machine*.py"],
       "line_min": 95.0,

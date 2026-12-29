@@ -3,6 +3,7 @@ branch = True
 parallel = True
 relative_files = True
 source =
+    command_platform_runtime
     command_platform_sdk
     command_platform_utils
     device_devkit

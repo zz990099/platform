@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from google.protobuf import message
 
 from command_platform.devices.v1 import device_pb2
+from command_platform_runtime import MetricsRegistry
 from device_devkit import DeviceAdapter, DeviceInstance
 from device_manager.errors import (
     DeviceIndexError,
@@ -28,11 +29,13 @@ class DeviceIndex:
         *,
         event_publisher: EventPublisher,
         state_publisher: StatePublisher,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         self._devices: dict[str, DeviceInstance] = {}
         self._states: dict[str, device_pb2.DeviceState] = {}
         self._event_publisher = event_publisher
         self._state_publisher = state_publisher
+        self._metrics = metrics
 
     @property
     def devices(self) -> tuple[DeviceInstance, ...]:
@@ -123,6 +126,34 @@ class DeviceIndex:
         published = device_pb2.DeviceState()
         published.CopyFrom(snapshot)
         self._state_publisher(instance, published)
+
+    def record_metric(
+        self,
+        name: str,
+        labels: Mapping[str, str] | None = None,
+    ) -> None:
+        """Record bounded adapter-side lifecycle counters on the host process registry."""
+        if self._metrics is None:
+            return
+        if name == "mock_enqueue":
+            self._metrics.inc(
+                "command_platform_mock_enqueues_total",
+                help="Mock operations synchronously enqueued",
+            )
+            return
+        if name != "mock_stop":
+            return
+        raw_outcome = "" if labels is None else labels.get("outcome", "")
+        outcome = (
+            raw_outcome
+            if raw_outcome in {"aborted", "canceled", "succeeded", "unconfirmed", "unknown"}
+            else "unknown"
+        )
+        self._metrics.inc(
+            "command_platform_mock_stops_total",
+            help="Mock operation stop confirmation outcomes",
+            labels={"outcome": outcome},
+        )
 
 
 __all__ = ["DeviceIndex", "EventPublisher", "StatePublisher"]

@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import configparser
 import json
+import math
 import stat
 import subprocess
 import sys
@@ -23,6 +24,11 @@ from command_platform_contracts.devices.v1.bindings import (
 )
 from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform_runtime.site_control import (
+    SiteControlError,
+    SiteControlStore,
+    SiteState,
+)
 from device_manager.config import load_device_manager_process_config
 from resource_manager.config import load_resource_manager_config
 from task_control.config import load_task_control_config
@@ -35,6 +41,7 @@ DEFAULT_SUPERVISOR_CONFIG = Path("/etc/command-platform/supervisord.conf")
 DEFAULT_SUPERVISORCTL = Path("/usr/bin/supervisorctl")
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8080"
 CONFIG_SECRETS_DIR = Path("/run/site-secrets")
+DEFAULT_READY_TTL_S = 20.0
 
 EXPECTED_PROGRAMS = (
     "zenoh-router",
@@ -226,6 +233,18 @@ def check_supervisor_config(path: Path) -> None:
             raise SiteCheckError(f"{section} must set startretries=0")
         if values.get("user", "").strip() != PROGRAM_USERS[program]:
             raise SiteCheckError(f"{section} user must be {PROGRAM_USERS[program]!r}")
+
+
+def check_control_directory(runtime_dir: Path) -> None:
+    """Verify the shared root-only marker directory is readable by service UIDs."""
+    site_dir = runtime_dir / "site"
+    _require_directory(site_dir, label="site control directory")
+    actual_mode = _mode(site_dir)
+    if (actual_mode & 0o022) != 0 or (actual_mode & 0o005) != 0o005:
+        raise SiteCheckError(
+            f"site control directory mode is {actual_mode:04o}, "
+            "expected 0755 with no group/other write access"
+        )
 
 
 def _config_file(config_dir: Path, name: str) -> Path:
@@ -471,6 +490,90 @@ def check_supervisor_running(
     return statuses
 
 
+def read_supervisor_statuses(
+    *,
+    supervisorctl: Path,
+    supervisor_config: Path,
+    runner: Any = subprocess.run,
+) -> tuple[dict[str, str], int, str]:
+    """Return parsed program states, exit status, and bounded stderr."""
+    try:
+        result = runner(
+            [str(supervisorctl), "-c", str(supervisor_config), "status"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise SiteCheckError(f"supervisorctl could not run: {exc}") from exc
+    return (
+        parse_supervisor_status(result.stdout),
+        int(result.returncode),
+        result.stderr.strip()[:500],
+    )
+
+
+def inspect_supervisor_readiness(
+    store: SiteControlStore,
+    *,
+    statuses: Mapping[str, str],
+    exit_code: int,
+    stderr: str = "",
+) -> dict[str, str]:
+    """Require all programs RUNNING; record a durable fault for exit or startup failure."""
+    not_running = {
+        program: statuses.get(program, "MISSING")
+        for program in EXPECTED_PROGRAMS
+        if statuses.get(program) != "RUNNING"
+    }
+    if not_running:
+        ever_ready = store.read_ready() is not None
+        candidates = [
+            (program, not_running[program])
+            for program in EXPECTED_PROGRAMS
+            if program in not_running
+        ]
+        if not ever_ready:
+            failed = [
+                (program, status)
+                for program, status in candidates
+                if status not in {"BACKOFF", "STARTING", "STOPPED"}
+            ]
+            if not failed:
+                rendered = ", ".join(f"{program}={status}" for program, status in candidates)
+                raise SiteCheckError(f"site is still starting: {rendered}")
+            program, status = failed[0]
+        else:
+            program, status = candidates[0]
+        detail = f"status={status}; supervisorctl_exit={exit_code}"
+        if stderr:
+            detail = f"{detail}; stderr={stderr}"
+        try:
+            store.record_fault(
+                program=program,
+                reason="PROCESS_NOT_RUNNING",
+                detail=detail,
+            )
+        except SiteControlError as exc:
+            raise SiteCheckError(
+                f"Supervisor program {program}={status}; fault marker not written: {exc}"
+            ) from None
+        except OSError as exc:
+            raise SiteCheckError(
+                f"Supervisor program {program}={status}; fault write failed: {exc}"
+            ) from None
+        raise SiteCheckError(
+            f"site fault recorded: {program}={status} (supervisorctl exit {exit_code})"
+        )
+    if exit_code != 0:
+        detail = f"supervisorctl exited {exit_code}"
+        if stderr:
+            detail = f"{detail}; {stderr}"
+        raise SiteCheckError(f"Supervisor status failed despite RUNNING programs: {detail}")
+    return {program: statuses.get(program, "RUNNING") for program in EXPECTED_PROGRAMS}
+
+
 def _get_json(
     base_url: str,
     path: str,
@@ -568,6 +671,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--supervisor-config", type=Path, default=DEFAULT_SUPERVISOR_CONFIG)
     parser.add_argument("--supervisorctl", type=Path, default=DEFAULT_SUPERVISORCTL)
     parser.add_argument("--gateway-url", default=DEFAULT_GATEWAY_URL)
+    parser.add_argument("--ready-ttl-s", type=float, default=DEFAULT_READY_TTL_S)
     return parser.parse_args(argv)
 
 
@@ -575,18 +679,54 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Run preflight or complete read-only readiness checks."""
     args = parse_args(argv)
     try:
+        if not math.isfinite(args.ready_ttl_s) or args.ready_ttl_s <= 0.0:
+            raise SiteCheckError("--ready-ttl-s must be a positive finite number")
         check_secrets(args.secrets_dir)
         check_supervisor_config(args.supervisor_config)
+        check_control_directory(args.runtime_dir)
         site_id, endpoint = check_site_configs(args.config_dir)
         if args.preflight:
             print("site preflight passed")
             return 0
-        check_supervisor_running(
+        store = SiteControlStore(args.runtime_dir)
+        try:
+            snapshot = store.snapshot(
+                expected_site_id=site_id,
+                expected_router_endpoint=endpoint,
+            )
+        except SiteControlError as exc:
+            raise SiteCheckError(f"site control markers are invalid: {exc}") from None
+        if snapshot.state is SiteState.FAULT:
+            fault = store.read_fault()
+            detail = (
+                f"{fault.get('program', 'unknown')}: {fault.get('reason', 'FAULT')}"
+                if fault is not None
+                else snapshot.reason
+            )
+            raise SiteCheckError(f"site fault already recorded: {detail}")
+        if snapshot.state is SiteState.DRAINING:
+            raise SiteCheckError("site is draining; readiness cannot be renewed")
+
+        statuses, exit_code, stderr = read_supervisor_statuses(
             supervisorctl=args.supervisorctl,
             supervisor_config=args.supervisor_config,
         )
+        inspect_supervisor_readiness(
+            store,
+            statuses=statuses,
+            exit_code=exit_code,
+            stderr=stderr,
+        )
         check_ready_files(args.runtime_dir, site_id=site_id, endpoint=endpoint)
         device_count = check_read_only_http(args.gateway_url)
+        ready = store.write_ready(
+            site_id=site_id,
+            router_endpoint=endpoint,
+            ttl_s=args.ready_ttl_s,
+            programs=EXPECTED_PROGRAMS,
+        )
+        if ready is None:
+            raise SiteCheckError("site admission closed while readiness checks were running")
         print(f"site ready: {len(EXPECTED_PROGRAMS)} processes, {device_count} devices")
     except SiteCheckError as exc:
         print(f"site check failed: {exc}", file=sys.stderr)

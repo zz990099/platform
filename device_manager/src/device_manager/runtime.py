@@ -13,6 +13,7 @@ from google.protobuf import message
 
 from command_platform.devices.v1 import device_pb2
 from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
+from command_platform_runtime import PROCESS_METRICS
 from command_platform_sdk import ActionServer, ActiveGoalsError, Node, Publisher
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from device_devkit import (
@@ -60,6 +61,22 @@ class _RuntimeBindings:
     event_publishers: dict[str, Publisher[message.Message]] = field(
         default_factory=_new_event_publishers
     )
+
+
+class _GoalAdmissionGate:
+    """Synchronous Goal admission switch owned by the Device Manager event loop."""
+
+    def __init__(self) -> None:
+        self._accepting = True
+
+    @property
+    def accepting(self) -> bool:
+        """Return whether new Action Goals may enter ordinary ActionServers."""
+        return self._accepting
+
+    def stop_accepting(self) -> None:
+        """Atomically stop admitting new Goals while preserving accepted work."""
+        self._accepting = False
 
 
 def _typed_message_class(value: type[message.Message]) -> type[_MessageType]:
@@ -275,6 +292,8 @@ class DeviceManagerRuntime:
         index: DeviceIndex,
         manager: DeviceManager,
         action_servers: dict[str, ActionServer[Any, Any, Any]],
+        goal_gate: _GoalAdmissionGate | None = None,
+        action_executor: ClaimedActionExecutor | None = None,
     ) -> None:
         self._config = config
         self._session = session
@@ -283,6 +302,8 @@ class DeviceManagerRuntime:
         self._index = index
         self._manager = manager
         self._action_servers = dict(action_servers)
+        self._goal_gate = goal_gate
+        self._action_executor = action_executor
         self._closed = False
 
     @classmethod
@@ -304,6 +325,7 @@ class DeviceManagerRuntime:
         bindings = _RuntimeBindings()
         action_servers: dict[str, ActionServer[Any, Any, Any]] = {}
         action_executor: ClaimedActionExecutor | None = None
+        goal_gate = _GoalAdmissionGate()
         try:
             state_publisher = node.create_publisher(
                 "devices/state",
@@ -326,6 +348,7 @@ class DeviceManagerRuntime:
             index = DeviceIndex(
                 event_publisher=publish_event,
                 state_publisher=publish_state,
+                metrics=PROCESS_METRICS if site_id is not None else None,
             )
             if site_id is not None:
                 resource_claims = ZenohResourceClaimService.from_node(node)
@@ -333,6 +356,7 @@ class DeviceManagerRuntime:
                     site_id=site_id,
                     index=index,
                     resources=resource_claims,
+                    metrics=PROCESS_METRICS,
                 )
 
             async def startup_hook(
@@ -352,6 +376,7 @@ class DeviceManagerRuntime:
                             index=index,
                             declarations=declarations,
                             executor=action_executor,
+                            accepting=lambda: goal_gate.accepting,
                         )
                     )
 
@@ -378,6 +403,8 @@ class DeviceManagerRuntime:
             index=index,
             manager=manager,
             action_servers=action_servers,
+            goal_gate=goal_gate,
+            action_executor=action_executor,
         )
 
     @property
@@ -415,15 +442,38 @@ class DeviceManagerRuntime:
         """Return whether runtime cleanup has started."""
         return self._closed
 
+    @property
+    def accepting_goals(self) -> bool:
+        """Return whether ordinary ActionServers still admit new Goals."""
+        return self._goal_gate.accepting if self._goal_gate is not None else True
+
+    @property
+    def active_goal_counts(self) -> dict[str, int]:
+        """Return non-zero unfinished Goal counts by Action UID."""
+        counts: dict[str, int] = {}
+        for uid, server in self._action_servers.items():
+            unfinished = server.unfinished_goal_count
+            if unfinished:
+                counts[uid] = unfinished
+        return counts
+
+    @property
+    def pending_claim_count(self) -> int:
+        """Return exact claims retained for explicit cleanup verification."""
+        executor = self._action_executor
+        return 0 if executor is None else len(executor.pending_claims)
+
+    def stop_accepting_goals(self) -> None:
+        """Stop admitting new Goals without disturbing accepted operations."""
+        if self._goal_gate is not None:
+            self._goal_gate.stop_accepting()
+
     async def close(self) -> None:
         """Refuse active Goals, then stop Adapters, Node, and resources; keep Session open."""
         if self._closed:
             return
-        active_goals: dict[str, int] = {}
-        for uid, server in self._action_servers.items():
-            unfinished = server.unfinished_goal_count
-            if unfinished:
-                active_goals[uid] = unfinished
+        self.stop_accepting_goals()
+        active_goals = self.active_goal_counts
         if active_goals:
             raise ActiveGoalsError(active_goals)
         self._closed = True

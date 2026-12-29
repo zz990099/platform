@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import math
 import threading
 import time
@@ -18,6 +19,7 @@ from google.protobuf import timestamp_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform_sdk import ActionSpec, GoalContext, Outcome, ServiceSpec
+from command_platform_sdk.platform.contract.v1 import action_pb2
 from device_devkit import AdapterContext, DeviceAdapter, DeviceInstance
 from mock_adapter.contracts.v1 import diagnostics_pb2
 from mock_adapter.motion import MockNavigationOperation
@@ -74,6 +76,7 @@ _SUPPORT_FIELDS = frozenset(
     }
 )
 _DEVICE_FIELDS = _DISCOVERY_FIELDS | _SUPPORT_FIELDS
+_LOGGER = logging.getLogger(__name__)
 
 
 class _AdapterSettings(Protocol):
@@ -407,7 +410,59 @@ class MockInstance(DeviceInstance):
             connected=lambda: self._connected,
         )
         enqueued = session.enqueue_operation(operation)
-        return await enqueued.wait_result(context)
+        raw_goal_id = getattr(context, "goal_id", None)
+        goal_id = "" if raw_goal_id is None else str(raw_goal_id)
+        correlation: dict[str, object] = {
+            "task_id": goal.header.task_id,
+            "device_id": self.device_id,
+        }
+        if goal_id:
+            correlation["goal_id"] = goal_id
+            correlation["claim_id"] = goal_id
+        self._record_mock_metric("mock_enqueue")
+        _LOGGER.info(
+            "mock navigation enqueued",
+            extra={"event": "mock_enqueued", **correlation},
+        )
+        try:
+            outcome = await enqueued.wait_result(context)
+        except Exception as exc:
+            self._record_mock_metric("mock_stop", {"outcome": "unconfirmed"})
+            _LOGGER.warning(
+                "mock navigation stop was not confirmed",
+                extra={
+                    "event": "mock_stop_unconfirmed",
+                    "operation": "navigate",
+                    "outcome": "unconfirmed",
+                    "reason": type(exc).__name__,
+                    **correlation,
+                },
+            )
+            raise
+        outcome_name = {
+            action_pb2.GOAL_STATUS_SUCCEEDED: "succeeded",
+            action_pb2.GOAL_STATUS_CANCELED: "canceled",
+            action_pb2.GOAL_STATUS_ABORTED: "aborted",
+        }.get(outcome.status, "unknown")
+        self._record_mock_metric("mock_stop", {"outcome": outcome_name})
+        _LOGGER.info(
+            "mock navigation stopped",
+            extra={
+                "event": "mock_stop_confirmed",
+                "operation": "navigate",
+                "outcome": outcome_name,
+                "reason": outcome.reason,
+                **correlation,
+            },
+        )
+        return outcome
+
+    def _record_mock_metric(
+        self,
+        name: str,
+        labels: Mapping[str, str] | None = None,
+    ) -> None:
+        self.adapter.report_metric(name, labels)
 
     def _apply_navigation_pose(self, pose: geometry_pb2.Pose) -> None:
         now = self.clock()

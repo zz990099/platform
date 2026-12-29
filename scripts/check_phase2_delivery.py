@@ -37,6 +37,7 @@ from scripts.check_contract_install import (  # noqa: E402
 PHASE2_DISTRIBUTIONS = (
     "command_platform_sdk",
     "command_platform_contracts",
+    "command_platform_runtime",
     "command_platform_device_devkit",
     "command_platform_device_manager",
     "command_platform_mock_adapter",
@@ -64,6 +65,12 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_device_devkit": (
         "device_devkit/py.typed",
         "device_devkit/api.py",
+    ),
+    "command_platform_runtime": (
+        "command_platform_runtime/py.typed",
+        "command_platform_runtime/site_control.py",
+        "command_platform_runtime/metrics.py",
+        "command_platform_runtime/structured_logging.py",
     ),
     "command_platform_device_manager": (
         "device_manager/py.typed",
@@ -199,6 +206,7 @@ def require_bool(value: object, label: str, *, expected: bool) -> None:
 
 def validate_plugin_probe_result(summary: dict[str, object]) -> None:
     require_bool(summary.get("core_available"), "plugin core_available", expected=False)
+    require_bool(summary.get("runtime_available"), "plugin runtime_available", expected=False)
     require_bool(summary.get("utils_available"), "plugin utils_available", expected=False)
     if summary.get("active_session_count_after_close") != 0:
         raise RuntimeError("plugin probe retained an active Mock session after close")

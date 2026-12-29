@@ -9,6 +9,7 @@ from typing import Protocol, TypeVar
 
 from command_platform.devices.v1 import device_pb2
 from command_platform.resources.v1 import resource_pb2
+from command_platform_runtime import MetricsRegistry
 from command_platform_sdk import (
     ServiceCallError,
     ServiceTimeoutError,
@@ -91,6 +92,7 @@ class DeviceSnapshotService:
         *,
         site_id: str,
         config: DeviceQueryConfig,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         if not site_id.strip():
             raise ValueError("site_id must be non-empty")
@@ -98,13 +100,18 @@ class DeviceSnapshotService:
         self._codec = codec
         self._site_id = site_id
         self._config = config
+        self._metrics = metrics
         self._semaphore = asyncio.Semaphore(config.max_concurrency)
 
     async def list_devices(self) -> list[DeviceJson]:
         """Return every directory entry with partial state/resource diagnostics."""
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._config.total_timeout_s
-        directory = await self._read_directory(deadline)
+        try:
+            directory = await self._read_directory(deadline)
+        except GatewayHttpError as exc:
+            self._record_query_failure("directory", reason=exc.code)
+            raise
         infos = list(directory.devices)
         if not infos:
             return []
@@ -150,7 +157,15 @@ class DeviceSnapshotService:
             raise GatewayHttpError(400, "INVALID_DEVICE_ID", "device_id must be non-empty")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self._config.total_timeout_s
-        record = await self._get_device_record(device_id, deadline)
+        try:
+            record = await self._get_device_record(device_id, deadline)
+        except GatewayHttpError as exc:
+            self._record_query_failure(
+                "device_lookup",
+                device_id=device_id,
+                reason=exc.code,
+            )
+            raise
         state, state_error = self._state_from_record(record)
         resource, resource_error = await self._read_resource(device_id, deadline)
         try:
@@ -295,8 +310,18 @@ class DeviceSnapshotService:
             record = await self._get_device_record(info.device_id, deadline)
             return self._state_from_record(record)
         except GatewayHttpError as exc:
+            self._record_query_failure(
+                "device_state",
+                device_id=info.device_id,
+                reason=exc.code,
+            )
             return None, _error_detail_from_http(exc)
         except Exception as exc:
+            self._record_query_failure(
+                "device_state",
+                device_id=info.device_id,
+                reason=type(exc).__name__,
+            )
             _LOGGER.warning(
                 "device state read failed for %s: %s: %s",
                 info.device_id,
@@ -322,19 +347,28 @@ class DeviceSnapshotService:
             )
             return self._codec.encode_resource_summary(response), None
         except TimeoutError as exc:
+            self._record_query_failure("resource", device_id=device_id, reason="TIMEOUT")
             return unknown, ErrorDetail(
                 code="TIMEOUT",
                 message=str(exc) or "resource summary read timed out",
             )
         except ServiceCallError as exc:
-            return unknown, _service_error_detail(exc, fallback_code="RESOURCE_READ_FAILED")
+            detail = _service_error_detail(exc, fallback_code="RESOURCE_READ_FAILED")
+            self._record_query_failure("resource", device_id=device_id, reason=detail.code)
+            return unknown, detail
         except ValueError as exc:
             code = exc.code if isinstance(exc, CodecError) else "INVALID_RESOURCE_RESPONSE"
+            self._record_query_failure("resource", device_id=device_id, reason=code)
             return unknown, ErrorDetail(
                 code=stable_error_code(code, "INVALID_RESOURCE_RESPONSE"),
                 message=str(exc) or "resource summary response is invalid",
             )
         except Exception as exc:
+            self._record_query_failure(
+                "resource",
+                device_id=device_id,
+                reason=type(exc).__name__,
+            )
             _LOGGER.warning(
                 "resource read failed for %s: %s: %s",
                 device_id,
@@ -345,6 +379,29 @@ class DeviceSnapshotService:
                 code="RESOURCE_READ_FAILED",
                 message=f"{type(exc).__name__}: {exc}",
             )
+
+    def _record_query_failure(
+        self,
+        operation: str,
+        *,
+        device_id: str | None = None,
+        reason: str = "",
+    ) -> None:
+        if self._metrics is not None:
+            self._metrics.inc(
+                "command_platform_gateway_query_failures_total",
+                help="Web Gateway read-only query failures by operation",
+                labels={"operation": operation},
+            )
+        extras: dict[str, object] = {
+            "event": "gateway_query_failure",
+            "operation": operation,
+            "outcome": "failed",
+            "reason": reason,
+        }
+        if device_id is not None:
+            extras["device_id"] = device_id
+        _LOGGER.warning("gateway device query failed", extra=extras)
 
 
 __all__ = ["DeviceQueryPlatform", "DeviceSnapshotService"]

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import time
 from collections.abc import Callable
@@ -18,9 +19,11 @@ from command_platform_contracts.resources.v1.bindings import (
     validate_resource_key,
     validate_withdraw_response,
 )
+from command_platform_runtime import MetricsRegistry
 
 type _ResourceKey = tuple[str, str]
 type _ClaimKey = tuple[str, str, str, str]
+_LOGGER = logging.getLogger(__name__)
 
 
 class RecentDecision(StrEnum):
@@ -79,6 +82,7 @@ class MemoryResourceStore:
         site_id: str,
         retention_s: float,
         clock: Callable[[], float] = time.monotonic,
+        metrics: MetricsRegistry | None = None,
     ) -> None:
         if not site_id.strip():
             raise ValueError("site_id must be a non-empty string")
@@ -91,8 +95,10 @@ class MemoryResourceStore:
         self._site_id = site_id
         self._retention_s = retention
         self._clock = clock
+        self._metrics = metrics
         self._active: dict[_ResourceKey, _ActiveOccupancy] = {}
         self._recent: dict[_ClaimKey, _RecentEntry] = {}
+        self._update_gauges()
 
     def acquire(self, claim: resource_pb2.Claim) -> resource_pb2.AcquireResponse:
         """Acquire one claim according to retained decisions and ownership."""
@@ -106,7 +112,10 @@ class MemoryResourceStore:
                 if recent.decision is RecentDecision.BUSY
                 else resource_pb2.AcquireResponse.STATUS_CLOSED
             )
-            return validate_acquire_response(resource_pb2.AcquireResponse(status=status))
+            outcome = "BUSY" if status == resource_pb2.AcquireResponse.STATUS_BUSY else "CLOSED"
+            response = validate_acquire_response(resource_pb2.AcquireResponse(status=status))
+            self._observe("acquire", outcome, validated)
+            return response
 
         resource_key = _resource_key(validated.resource)
         occupancy = self._active.get(resource_key)
@@ -115,19 +124,25 @@ class MemoryResourceStore:
                 task_id=validated.task_id,
                 claim_ids={validated.claim_id},
             )
-            return validate_acquire_response(
+            response = validate_acquire_response(
                 resource_pb2.AcquireResponse(status=resource_pb2.AcquireResponse.STATUS_GRANTED)
             )
+            self._observe("acquire", "GRANTED", validated, active_changed=True)
+            return response
         if occupancy.task_id == validated.task_id:
             occupancy.claim_ids.add(validated.claim_id)
-            return validate_acquire_response(
+            response = validate_acquire_response(
                 resource_pb2.AcquireResponse(status=resource_pb2.AcquireResponse.STATUS_GRANTED)
             )
+            self._observe("acquire", "GRANTED", validated, active_changed=True)
+            return response
 
         self._record_recent(claim_key, RecentDecision.BUSY, now)
-        return validate_acquire_response(
+        response = validate_acquire_response(
             resource_pb2.AcquireResponse(status=resource_pb2.AcquireResponse.STATUS_BUSY)
         )
+        self._observe("acquire", "BUSY", validated)
+        return response
 
     def release(self, claim: resource_pb2.Claim) -> resource_pb2.ReleaseResponse:
         """Release one exact active claim or replay an already released result."""
@@ -136,19 +151,25 @@ class MemoryResourceStore:
         claim_key = _claim_key(validated)
         recent = self._recent.get(claim_key)
         if recent is not None and recent.decision is RecentDecision.RELEASED:
-            return validate_release_response(
+            response = validate_release_response(
                 resource_pb2.ReleaseResponse(status=resource_pb2.ReleaseResponse.STATUS_RELEASED)
             )
+            self._observe("release", "RELEASED", validated)
+            return response
 
         if not self._remove_active_claim(validated):
-            return validate_release_response(
+            response = validate_release_response(
                 resource_pb2.ReleaseResponse(status=resource_pb2.ReleaseResponse.STATUS_MISMATCH)
             )
+            self._observe("release", "MISMATCH", validated)
+            return response
 
         self._record_recent(claim_key, RecentDecision.RELEASED, now)
-        return validate_release_response(
+        response = validate_release_response(
             resource_pb2.ReleaseResponse(status=resource_pb2.ReleaseResponse.STATUS_RELEASED)
         )
+        self._observe("release", "RELEASED", validated, active_changed=True)
+        return response
 
     def withdraw(self, claim: resource_pb2.Claim) -> resource_pb2.WithdrawResponse:
         """Close one claim, removing its exact active reference if still held."""
@@ -156,9 +177,11 @@ class MemoryResourceStore:
         now = self._begin_operation()
         self._remove_active_claim(validated)
         self._record_recent(_claim_key(validated), RecentDecision.WITHDRAWN, now)
-        return validate_withdraw_response(
+        response = validate_withdraw_response(
             resource_pb2.WithdrawResponse(status=resource_pb2.WithdrawResponse.STATUS_CLOSED)
         )
+        self._observe("withdraw", "CLOSED", validated, active_changed=True)
+        return response
 
     def get(self, resource: resource_pb2.ResourceKey) -> resource_pb2.GetResponse:
         """Return the current FREE or OCCUPIED summary for one resource."""
@@ -166,16 +189,20 @@ class MemoryResourceStore:
         self._begin_operation()
         occupancy = self._active.get(_resource_key(validated))
         if occupancy is None:
-            return validate_get_resource_response(
+            response = validate_get_resource_response(
                 resource_pb2.GetResponse(status=resource_pb2.GetResponse.STATUS_FREE)
             )
-        return validate_get_resource_response(
+            self._observe_resource("get", "FREE", validated.resource_id)
+            return response
+        response = validate_get_resource_response(
             resource_pb2.GetResponse(
                 status=resource_pb2.GetResponse.STATUS_OCCUPIED,
                 owner_task_id=occupancy.task_id,
                 ref_count=len(occupancy.claim_ids),
             )
         )
+        self._observe_resource("get", "OCCUPIED", validated.resource_id)
+        return response
 
     def get_claim(self, claim: resource_pb2.Claim) -> resource_pb2.GetResponse:
         """Return one exact active claim state or its retained decision."""
@@ -187,20 +214,27 @@ class MemoryResourceStore:
             and occupancy.task_id == validated.task_id
             and validated.claim_id in occupancy.claim_ids
         ):
-            return validate_get_claim_response(
+            response = validate_get_claim_response(
                 resource_pb2.GetResponse(status=resource_pb2.GetResponse.STATUS_GRANTED)
             )
+            self._observe("get_claim", "GRANTED", validated)
+            return response
         recent = self._recent.get(_claim_key(validated))
         if recent is None:
-            return validate_get_claim_response(
+            response = validate_get_claim_response(
                 resource_pb2.GetResponse(status=resource_pb2.GetResponse.STATUS_NOT_FOUND)
             )
+            self._observe("get_claim", "NOT_FOUND", validated)
+            return response
         status = (
             resource_pb2.GetResponse.STATUS_BUSY
             if recent.decision is RecentDecision.BUSY
             else resource_pb2.GetResponse.STATUS_CLOSED
         )
-        return validate_get_claim_response(resource_pb2.GetResponse(status=status))
+        outcome = "BUSY" if status == resource_pb2.GetResponse.STATUS_BUSY else "CLOSED"
+        response = validate_get_claim_response(resource_pb2.GetResponse(status=status))
+        self._observe("get_claim", outcome, validated)
+        return response
 
     def active_snapshot(self) -> frozenset[ActiveSnapshot]:
         """Return an immutable defensive snapshot of active occupancies."""
@@ -269,6 +303,66 @@ class MemoryResourceStore:
                 decision=decision,
                 expires_at=now + self._retention_s,
             ),
+        )
+
+    def _observe(
+        self,
+        operation: str,
+        outcome: str,
+        claim: resource_pb2.Claim,
+        *,
+        active_changed: bool = False,
+    ) -> None:
+        self._observe_resource(
+            operation,
+            outcome,
+            claim.resource.resource_id,
+            task_id=claim.task_id,
+            claim_id=claim.claim_id,
+        )
+        if active_changed:
+            self._update_gauges()
+
+    def _observe_resource(
+        self,
+        operation: str,
+        outcome: str,
+        resource_id: str,
+        *,
+        task_id: str | None = None,
+        claim_id: str | None = None,
+    ) -> None:
+        if self._metrics is not None:
+            self._metrics.inc(
+                "command_platform_resource_operations_total",
+                help="Resource manager operations by operation and outcome",
+                labels={"operation": operation, "outcome": outcome},
+            )
+        extras: dict[str, object] = {
+            "event": "resource_operation",
+            "operation": operation,
+            "outcome": outcome,
+            "device_id": resource_id,
+        }
+        if task_id is not None:
+            extras["task_id"] = task_id
+        if claim_id is not None:
+            extras["claim_id"] = claim_id
+        _LOGGER.info("resource operation completed", extra=extras)
+
+    def _update_gauges(self) -> None:
+        if self._metrics is None:
+            return
+        snapshots = self.active_snapshot()
+        self._metrics.set(
+            "command_platform_active_resources",
+            len(snapshots),
+            help="Resources with at least one active claim",
+        )
+        self._metrics.set(
+            "command_platform_active_claims",
+            sum(item.ref_count for item in snapshots),
+            help="Active resource claims across all resources",
         )
 
 
