@@ -37,6 +37,7 @@ import {
   applyTaskList,
   applyTaskStateEvent,
   beginTaskGeneration,
+  compareRevisions,
   createTaskCache,
   hasActiveTask,
   isTerminalTaskStatus,
@@ -106,6 +107,24 @@ interface TaskDetailOptions {
   revision?: string;
 }
 
+function mergePendingTaskDetail(
+  current: TaskDetailOptions,
+  incoming: TaskDetailOptions,
+): TaskDetailOptions {
+  if (current.force === true || incoming.force === true) {
+    return { force: true };
+  }
+  const currentRevision = current.revision;
+  const incomingRevision = incoming.revision;
+  if (currentRevision === undefined) {
+    return incoming;
+  }
+  if (incomingRevision === undefined) {
+    return current;
+  }
+  return compareRevisions(incomingRevision, currentRevision) > 0 ? incoming : current;
+}
+
 function errorDetail(error: unknown): ErrorDetail {
   if (error instanceof ApiError) {
     return {
@@ -159,8 +178,10 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
   const tasksFetchingRef = useRef(false);
   const deviceDetailsInFlightRef = useRef(new Set<string>());
   const taskDetailsInFlightRef = useRef(new Set<string>());
+  const pendingTaskDetailsRef = useRef(new Map<string, TaskDetailOptions>());
   const requestedDetailRevisionRef = useRef(new Map<string, string>());
   const manualControllersRef = useRef(new Set<AbortController>());
+  const refreshActionsRef = useRef<RefreshActions | null>(null);
   const mountedRef = useRef(true);
   const [taskDetailError, setTaskDetailError] = useState<string | null>(null);
 
@@ -183,6 +204,7 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
       manualControllersRef.current.clear();
       deviceDetailsInFlightRef.current.clear();
       taskDetailsInFlightRef.current.clear();
+      pendingTaskDetailsRef.current.clear();
       queryClient.setQueryData<DeviceCache>(gatewayQueryKeys.devices, (current) =>
         beginDeviceGeneration(current ?? createDeviceCache(generation), generation),
       );
@@ -296,6 +318,11 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
   const fetchTaskDetail = useCallback(
     async (taskId: string, detailOptions: TaskDetailOptions = {}): Promise<void> => {
       if (taskDetailsInFlightRef.current.has(taskId)) {
+        const pending = pendingTaskDetailsRef.current.get(taskId);
+        pendingTaskDetailsRef.current.set(
+          taskId,
+          pending === undefined ? detailOptions : mergePendingTaskDetail(pending, detailOptions),
+        );
         return;
       }
       const requestedRevision = detailOptions.revision;
@@ -336,6 +363,13 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
       } finally {
         taskDetailsInFlightRef.current.delete(taskId);
         manualControllersRef.current.delete(controller);
+        const pending = pendingTaskDetailsRef.current.get(taskId);
+        if (pending !== undefined) {
+          pendingTaskDetailsRef.current.delete(taskId);
+          if (mountedRef.current) {
+            void refreshActionsRef.current?.taskDetail(taskId, pending);
+          }
+        }
       }
     },
     [api, markTaskUnavailable, queryClient],
@@ -435,7 +469,6 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
     }
   }, [tasksQuery]);
 
-  const refreshActionsRef = useRef<RefreshActions | null>(null);
   const refreshReadOnly = useCallback(() => {
     const actions = refreshActionsRef.current;
     if (actions === null) {
@@ -541,6 +574,7 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
         controller.abort();
       }
       manualControllersRef.current.clear();
+      pendingTaskDetailsRef.current.clear();
       void queryClient.cancelQueries({ queryKey: gatewayQueryKeys.frames });
       void queryClient.cancelQueries({ queryKey: gatewayQueryKeys.devices });
       void queryClient.cancelQueries({ queryKey: gatewayQueryKeys.taskTypes });

@@ -9,7 +9,9 @@ import { useWorkbenchStore } from '../state/store';
 import { FakeGatewayApi, FakeSocketFactory } from '../test/fakes';
 import {
   devicesFixture,
+  finishedTaskFixture,
   makeDeviceState,
+  runningTaskFixture,
   taskRunningEventFixture,
   taskTerminalEventFixture,
 } from '../test/fixtures';
@@ -284,6 +286,101 @@ describe('useGatewayWorkbench synchronization', () => {
     expect(context.sockets.activeSockets()).toHaveLength(0);
     expect(signal?.aborted).toBe(true);
     inFlight.resolve(devicesFixture);
+  });
+
+  it('queues a newer task detail refresh when a terminal event arrives in flight', async () => {
+    const context = setupHook();
+    const socket = context.sockets.sockets[0];
+    if (socket === undefined) {
+      throw new Error('socket missing');
+    }
+    await act(async () => {
+      socket.emitReady();
+      await flushMicrotasks();
+    });
+
+    const taskId = '11111111-1111-4111-8111-111111111111';
+    await act(async () => {
+      socket.emitMessage(
+        JSON.stringify({
+          type: 'task.state',
+          data: {
+            ...taskRunningEventFixture.data,
+            task_id: taskId,
+            revision: '2',
+          },
+        }),
+      );
+      await flushMicrotasks();
+    });
+
+    const firstDetail = context.api.deferNext('getTask');
+    const secondDetail = context.api.deferNext('getTask');
+    await act(async () => {
+      context.result.current.selectTask(taskId);
+      await flushMicrotasks();
+    });
+    await waitFor(() => expect(context.api.calls.getTask).toBe(1));
+
+    await act(async () => {
+      socket.emitMessage(
+        JSON.stringify({
+          type: 'task.state',
+          data: {
+            ...taskRunningEventFixture.data,
+            task_id: taskId,
+            revision: '3',
+          },
+        }),
+      );
+      socket.emitMessage(
+        JSON.stringify({
+          type: 'task.state',
+          data: {
+            ...taskTerminalEventFixture.data,
+            task_id: taskId,
+            revision: '4',
+          },
+        }),
+      );
+      await flushMicrotasks();
+    });
+    await waitFor(() =>
+      expect(context.result.current.selectedTask?.summary.status).toBe('SUCCEEDED'),
+    );
+    expect(context.result.current.selectedTask?.result).toBeNull();
+
+    await act(async () => {
+      firstDetail.resolve({
+        ...runningTaskFixture,
+        summary: {
+          ...runningTaskFixture.summary,
+          task_id: taskId,
+          status: 'RUNNING',
+          revision: '3',
+        },
+      });
+      await flushMicrotasks(24);
+    });
+    await waitFor(() => expect(context.api.calls.getTask).toBe(2));
+
+    await act(async () => {
+      secondDetail.resolve({
+        ...finishedTaskFixture,
+        summary: {
+          ...finishedTaskFixture.summary,
+          task_id: taskId,
+          status: 'SUCCEEDED',
+          revision: '4',
+        },
+      });
+      await flushMicrotasks(24);
+    });
+    await waitFor(() => expect(context.result.current.selectedTask?.detailRevision).toBe('4'));
+    expect(context.result.current.selectedTask?.summary.status).toBe('SUCCEEDED');
+    expect(context.result.current.selectedTask?.result).not.toBeNull();
+    expect(context.api.calls.refreshTaskResult).toBe(0);
+    context.unmount();
   });
 
   it('removes a selected task when detail lookup returns 404', async () => {
