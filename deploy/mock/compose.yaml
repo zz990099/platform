@@ -9,8 +9,8 @@ services:
       - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-8080}:8080"
     volumes:
       - type: bind
-        source: ./config
-        target: /etc/command-platform
+        source: "${SITE_CONFIG_DIR:-./config}"
+        target: /etc/command-platform/site
         read_only: true
         bind:
           create_host_path: false

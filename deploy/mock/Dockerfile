@@ -45,7 +45,7 @@ RUN /opt/platform/venv/bin/pip install --no-cache-dir --no-deps --no-compile /tm
 COPY router/zenohd /opt/platform/bin/zenohd
 COPY bin/ /opt/platform/bin/
 COPY web/ /opt/platform/web/
-COPY config/ /etc/command-platform/
+COPY config/ /etc/command-platform/site/
 COPY supervisord.conf /etc/command-platform/supervisord.conf
 
 RUN chmod 0755 \

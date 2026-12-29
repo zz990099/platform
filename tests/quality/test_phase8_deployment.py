@@ -229,8 +229,9 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
         assert values["autorestart"] == "false"
         assert values["startretries"] == "0"
         assert values["user"] == expected_users[section]
+        assert "/etc/command-platform/site/" in values["command"]
         if section != "program:zenoh-router":
-            assert "ZENOH_CONFIG=" in values["environment"]
+            assert 'ZENOH_CONFIG="/etc/command-platform/site/' in values["environment"]
         if section in {
             "program:resource-manager",
             "program:device-manager",
@@ -250,6 +251,7 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
     assert len(service["volumes"]) == 2
     assert all(item["read_only"] is True for item in service["volumes"])
     assert all(item["bind"]["create_host_path"] is False for item in service["volumes"])
+    assert any(item["target"] == "/etc/command-platform/site" for item in service["volumes"])
     assert any(
         item.startswith("/run/command-platform/resource-manager:") for item in service["tmpfs"]
     )
@@ -257,6 +259,7 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
 
     env_example = (DEPLOY / ".env.example").read_text(encoding="utf-8")
     assert "WEB_BIND_IP=127.0.0.1" in env_example
+    assert "SITE_CONFIG_DIR=./config" in env_example
     assert "SITE_SECRETS_DIR=/absolute/path/to/site-secrets" in env_example
 
     dockerfile = (DEPLOY / "Dockerfile").read_text(encoding="utf-8")

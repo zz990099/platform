@@ -28,10 +28,10 @@ from resource_manager.config import load_resource_manager_config
 from task_control.config import load_task_control_config
 from web_gateway.config import load_gateway_config
 
-DEFAULT_CONFIG_DIR = Path("/etc/command-platform")
+DEFAULT_CONFIG_DIR = Path("/etc/command-platform/site")
 DEFAULT_SECRETS_DIR = Path("/run/site-secrets")
 DEFAULT_RUNTIME_DIR = Path("/run/command-platform")
-DEFAULT_SUPERVISOR_CONFIG = DEFAULT_CONFIG_DIR / "supervisord.conf"
+DEFAULT_SUPERVISOR_CONFIG = Path("/etc/command-platform/supervisord.conf")
 DEFAULT_SUPERVISORCTL = Path("/usr/bin/supervisorctl")
 DEFAULT_GATEWAY_URL = "http://127.0.0.1:8080"
 CONFIG_SECRETS_DIR = Path("/run/site-secrets")
