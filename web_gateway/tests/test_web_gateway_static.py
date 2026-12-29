@@ -63,6 +63,7 @@ def _static_app(tmp_path: Path) -> Any:
     (web / "index.html").write_text("<!doctype html><div id='root'></div>\n", encoding="utf-8")
     (web / "assets" / "app.js").write_text("console.log('ok');\n", encoding="utf-8")
     (web / "favicon.svg").write_text("<svg></svg>\n", encoding="utf-8")
+    (tmp_path / "outside.txt").write_text("outside\n", encoding="utf-8")
     config = parse_gateway_config(
         {
             "site_id": "site-a",
@@ -113,6 +114,10 @@ async def test_gateway_serves_static_ui_and_preserves_api_json(
         missing_asset = await client.get("/assets/missing.js")
         assert missing_asset.status_code == 404
         assert missing_asset.text != root.text
+
+        traversal = await client.get("/..%2Foutside.txt")
+        assert traversal.status_code == 404
+        assert traversal.text != "outside\n"
 
         missing_api = await client.get("/api/v1/not-a-route")
         assert missing_api.status_code == 404
