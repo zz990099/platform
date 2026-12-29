@@ -1,4 +1,4 @@
-"""Draft A7-09 actual-role TLS ACL integration test."""
+"""Phase 7 A7-08 shutdown and A7-09 actual-role ACL integration tests."""
 
 from __future__ import annotations
 
