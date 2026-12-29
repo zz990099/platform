@@ -103,8 +103,22 @@ const TARGETS: readonly Target[] = [
   { x: 30, y: 45 },
 ];
 const SOAK_DURATION_MS = 3_600_000;
+const SEGMENT_DURATION_MS = 300_000;
+const CANCEL_OFFSET_MS = 60_000;
+const HOLDER_OFFSET_MS = 120_000;
+const CONFLICT_OFFSET_MS = 180_000;
+const REACQUIRE_OFFSET_MS = 240_000;
+const HOLDER_TARGET_DURATION_S = 75.0;
+const HOLDER_MIN_SPEED_MPS = 0.1;
+const HOLDER_MAX_SPEED_MPS = 0.5;
 const SECOND_PAGE_MODES: readonly SecondPageMode[] = ['normal', 'delayed', 'reconnect'];
 const ACTIVE_TASK_STATUSES = new Set<TaskSummary['status']>(['PENDING', 'RUNNING', 'CANCELING']);
+const TERMINAL_TASK_STATUSES = new Set<TaskSummary['status']>([
+  'SUCCEEDED',
+  'FAILED',
+  'CANCELED',
+  'UNKNOWN',
+]);
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
@@ -174,9 +188,18 @@ async function waitTaskState(
           return `HTTP_${response.status}`;
         }
         const summary = response.body.summary;
-        return expectedReason === undefined
-          ? summary.status
-          : `${summary.status}:${summary.reason ?? ''}`;
+        const actual =
+          expectedReason === undefined
+            ? summary.status
+            : `${summary.status}:${summary.reason ?? ''}`;
+        if (
+          TERMINAL_TASK_STATUSES.has(expectedStatus) &&
+          TERMINAL_TASK_STATUSES.has(summary.status) &&
+          actual !== expected
+        ) {
+          throw new Error(`task ${taskId} reached ${actual}, expected ${expected}`);
+        }
+        return actual;
       },
       { timeout, message: `waiting for task ${taskId} to reach ${expected}` },
     )
@@ -233,6 +256,13 @@ async function chooseTarget(page: Page, avoid?: Target): Promise<Target> {
     );
   }
   return selected;
+}
+
+async function paceUntil(page: Page, targetMonotonicMs: number): Promise<void> {
+  const remainingMs = targetMonotonicMs - performance.now();
+  if (remainingMs > 0) {
+    await page.waitForTimeout(Math.ceil(remainingMs));
+  }
 }
 
 test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
@@ -598,11 +628,20 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
     });
 
     while (performance.now() < deadline) {
+      const cycleStart = observationStartedAt + cyclesStarted * SEGMENT_DURATION_MS;
+      if (cycleStart >= deadline) {
+        await paceUntil(page, deadline);
+        break;
+      }
       const cycleIndex = cyclesStarted;
       cyclesStarted += 1;
+      await paceUntil(page, cycleStart);
       emit('cycle_started', {
         operation: 'mixed_cycle',
-        detail: { cycle: cycleIndex },
+        detail: {
+          cycle: cycleIndex,
+          scheduled_start_s: (cycleIndex * SEGMENT_DURATION_MS) / 1000,
+        },
       });
 
       await switchFrame(page, 'map1');
@@ -638,6 +677,7 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
       expect(normalPose.y).toBeCloseTo(normalTarget.y, 5);
       emitTaskCompleted('normal', normal, normalInfo);
 
+      await paceUntil(page, cycleStart + CANCEL_OFFSET_MS);
       if (performance.now() >= deadline) {
         break;
       }
@@ -679,11 +719,23 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
         duration_ms: cancelCompletedAt - cancelStartedAt,
       });
 
+      await paceUntil(page, cycleStart + HOLDER_OFFSET_MS);
       if (performance.now() >= deadline) {
         break;
       }
+      const holderPose = await readUavPose(page);
       const holderTarget = await chooseTarget(page, cancelTarget);
-      const holder = await submitUiMove(page, 'conflict_holder', holderTarget, 1);
+      const holderDistance = distance(holderPose, holderTarget);
+      if (holderDistance < 10) {
+        throw new Error(`holder target is too close: ${holderDistance.toFixed(2)}m`);
+      }
+      const holderSpeed = Number(
+        Math.min(
+          HOLDER_MAX_SPEED_MPS,
+          Math.max(HOLDER_MIN_SPEED_MPS, holderDistance / HOLDER_TARGET_DURATION_S),
+        ).toFixed(2),
+      );
+      const holder = await submitUiMove(page, 'conflict_holder', holderTarget, holderSpeed);
       await waitTaskState(page, holder.taskId, 'RUNNING', undefined, 30_000);
       await waitResourceState(page, 'UAV-001', {
         status: 'OCCUPIED',
@@ -696,6 +748,9 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
       }
       secondPageOperationIndex += 1;
       await secondPageController.runOperation(holderMode, holder.taskId);
+      await paceUntil(page, cycleStart + CONFLICT_OFFSET_MS);
+      const holderBeforeConflict = await getTask(page, holder.taskId);
+      expect(holderBeforeConflict.summary.status).toBe('RUNNING');
       const conflictTarget = await chooseTarget(page, holderTarget);
       const conflict = await submitConflict(page, conflictTarget, holder.taskId);
       const conflictInfo = await waitTaskState(
@@ -715,6 +770,7 @@ test('A7-10 real-time 3600-second three-Mock two-page mixed run', async ({
       await waitResourceState(page, 'UAV-001', { status: 'FREE' }, 60_000);
       emitTaskCompleted('conflict_holder', holder, holderInfo);
 
+      await paceUntil(page, cycleStart + REACQUIRE_OFFSET_MS);
       if (performance.now() >= deadline) {
         break;
       }
