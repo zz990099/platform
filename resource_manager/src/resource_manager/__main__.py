@@ -11,28 +11,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import zenoh
-
 from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
-from command_platform_sdk import open_session
+from command_platform_sdk import client_session_config, open_session
 from resource_manager.config import (
     ResourceManagerConfig,
     ResourceManagerConfigError,
     load_resource_manager_config,
 )
 from resource_manager.server import ResourceManagerRuntime
-
-
-def _client_config(endpoint: str) -> zenoh.Config:
-    config: dict[str, object] = {
-        "mode": "client",
-        "connect": {"endpoints": [endpoint]},
-        "scouting": {
-            "multicast": {"enabled": False},
-            "gossip": {"enabled": False},
-        },
-    }
-    return zenoh.Config.from_json5(json.dumps(config))
 
 
 def _ready_payload(config: ResourceManagerConfig) -> dict[str, object]:
@@ -61,7 +47,7 @@ def _write_ready_file(path: Path, config: ResourceManagerConfig) -> None:
 
 
 async def _serve(config: ResourceManagerConfig, ready_file: Path | None) -> None:
-    session = await open_session(_client_config(config.router_endpoint))
+    session = await open_session(client_session_config(config.router_endpoint))
     runtime: ResourceManagerRuntime | None = None
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

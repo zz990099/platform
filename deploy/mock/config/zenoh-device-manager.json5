@@ -1,0 +1,18 @@
+{
+  "mode": "client",
+  "connect": {"endpoints": ["tls/127.0.0.1:7447"]},
+  "scouting": {"multicast": {"enabled": false}, "gossip": {"enabled": false}},
+  "queries_default_timeout": 1900000,
+  "transport": {
+    "link": {
+      "protocols": ["tls"],
+      "tls": {
+        "enable_mtls": true,
+        "verify_name_on_connect": true,
+        "root_ca_certificate": "/run/site-secrets/ca.pem",
+        "connect_certificate": "/run/site-secrets/device-manager/client.pem",
+        "connect_private_key": "/run/site-secrets/device-manager/client.key"
+      }
+    }
+  }
+}

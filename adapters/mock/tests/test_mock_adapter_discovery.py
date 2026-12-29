@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import math
 from collections.abc import Callable
@@ -75,6 +76,27 @@ class _TestHost:
         self.states.append((instance, state))
 
 
+class _IndexingHost(_TestHost):
+    def __init__(self) -> None:
+        super().__init__()
+        self.instances: dict[str, DeviceInstance] = {}
+
+    def get_or_create_instance(
+        self,
+        *,
+        adapter: DeviceAdapter[Any],
+        device_id: str,
+        factory: Callable[[], DeviceInstance],
+    ) -> DeviceInstance:
+        del adapter
+        existing = self.instances.get(device_id)
+        if existing is not None:
+            return existing
+        created = factory()
+        self.instances[device_id] = created
+        return created
+
+
 def _local_pose(
     frame_id: str,
     x: float,
@@ -130,6 +152,7 @@ def _make_adapter(
     *,
     group: str = "a",
     host: _TestHost | None = None,
+    devices: object = None,
 ) -> MockAdapter:
     context = AdapterContext(
         config_name="fleet_a",
@@ -143,8 +166,36 @@ def _make_adapter(
             discovery="discovery",
             transport="bus",
             group=group,
+            devices=devices,
         ),
     )
+
+
+def _device_profile(
+    device_id: str,
+    *,
+    supported_actions: object = None,
+    supported_services: object = None,
+    supported_events: object = None,
+) -> dict[str, object]:
+    return {
+        "device_id": device_id,
+        "name": f"device {device_id}",
+        "device_type": "robot",
+        "connected": True,
+        "observed_at": 100.0,
+        "battery_percent": 80.0,
+        "pose": {
+            "frame_id": "map1",
+            "x": 1.0,
+            "y": 2.0,
+            "z": 0.0,
+            "orientation": {"x": 0.0, "y": 0.0, "z": 0.0, "w": 1.0},
+        },
+        "supported_actions": supported_actions,
+        "supported_services": supported_services,
+        "supported_events": supported_events,
+    }
 
 
 def test_discovery_codec_round_trips_optional_pose_and_battery() -> None:
@@ -617,6 +668,100 @@ def test_mock_adapter_validates_configuration_and_start_outside_loop() -> None:
             wrong_discovery,
             SimpleNamespace(discovery="discovery", transport="bus", group="a"),
         )
+
+
+@pytest.mark.asyncio
+async def test_mock_adapter_seeds_configured_devices_with_capability_subsets() -> None:
+    """Configured discovery seeds use the shared bus and preserve per-device subsets."""
+    transport, discovery, resources = _make_resources()
+    host = _IndexingHost()
+    adapter = _make_adapter(
+        resources,
+        group="site",
+        host=host,
+        devices=[
+            _device_profile(
+                "ROBOT-001",
+                supported_actions=["navigation/navigate"],
+                supported_services=["navigation/get_limits"],
+                supported_events=["mock/diagnostics"],
+            ),
+            _device_profile(
+                "DOG-001",
+                supported_actions=[],
+                supported_services=[],
+                supported_events=[],
+            ),
+        ],
+    )
+
+    adapter.start()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    assert set(host.instances) == {"ROBOT-001", "DOG-001"}
+    robot = cast(MockInstance, host.instances["ROBOT-001"])
+    dog = cast(MockInstance, host.instances["DOG-001"])
+    assert robot.supported_actions == ("navigation/navigate",)
+    assert robot.supported_services == ("navigation/get_limits",)
+    assert robot.supported_events == ("mock/diagnostics",)
+    assert dog.supported_actions == ()
+    assert dog.supported_services == ()
+    assert dog.supported_events == ()
+    assert robot.connected
+    assert robot.pose is not None
+    assert robot.pose.position.local.frame_id == "map1"
+    assert transport.active_session_count == 2
+
+    adapter.close()
+    discovery.close()
+    transport.close()
+
+
+@pytest.mark.parametrize(
+    ("devices", "fragment"),
+    [
+        ("not-a-list", "devices must be a list"),
+        ([{**_device_profile("ROBOT-001"), "extra": True}], "unknown fields"),
+        (
+            [_device_profile("ROBOT-001"), _device_profile("ROBOT-001")],
+            "duplicates device_id",
+        ),
+        (
+            [_device_profile("ROBOT-001", supported_actions="navigation/navigate")],
+            "must be a list",
+        ),
+        (
+            [_device_profile("ROBOT-001", supported_actions=["unknown/action"])],
+            "undeclared UID",
+        ),
+        (
+            [
+                _device_profile(
+                    "ROBOT-001",
+                    supported_actions=["navigation/navigate", "navigation/navigate"],
+                )
+            ],
+            "duplicate UID",
+        ),
+        (
+            [{**_device_profile("ROBOT-001"), "device_id": " "}],
+            "is invalid",
+        ),
+    ],
+)
+def test_mock_adapter_rejects_invalid_device_seed_config(
+    devices: object,
+    fragment: str,
+) -> None:
+    """Invalid seed inventory fails during Adapter construction."""
+    transport, discovery, resources = _make_resources()
+    try:
+        with pytest.raises(ValueError, match=fragment):
+            _make_adapter(resources, devices=devices)
+    finally:
+        discovery.close()
+        transport.close()
 
     wrong_transport = AdapterContext(
         config_name="fleet_a",

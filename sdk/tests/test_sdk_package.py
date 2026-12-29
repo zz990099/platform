@@ -57,6 +57,7 @@ def test_sdk_package_exports_its_version() -> None:
         "UidConflictError",
         "__version__",
         "action_endpoints",
+        "client_session_config",
         "open_session",
         "validate_uid",
     }

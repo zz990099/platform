@@ -17,8 +17,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends supervisor=4.2.5-1 \
     && rm -rf /var/lib/apt/lists/* \
-    && groupadd --system --gid 10001 platform \
-    && useradd --system --uid 10001 --gid platform --home-dir /opt/platform --shell /usr/sbin/nologin platform
+    && groupadd --system --gid 10001 router \
+    && groupadd --system --gid 10002 resource-manager \
+    && groupadd --system --gid 10003 device-manager \
+    && groupadd --system --gid 10004 task-control \
+    && groupadd --system --gid 10005 web-gateway \
+    && useradd --system --uid 10001 --gid router --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin router \
+    && useradd --system --uid 10002 --gid resource-manager --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin resource-manager \
+    && useradd --system --uid 10003 --gid device-manager --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin device-manager \
+    && useradd --system --uid 10004 --gid task-control --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin task-control \
+    && useradd --system --uid 10005 --gid web-gateway --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin web-gateway
 
 COPY requirements.txt /tmp/requirements.txt
 RUN python -m venv /opt/platform/venv \
@@ -40,11 +48,31 @@ COPY web/ /opt/platform/web/
 COPY config/ /etc/command-platform/
 COPY supervisord.conf /etc/command-platform/supervisord.conf
 
-RUN chmod 0755 /opt/platform/bin/zenohd /opt/platform/bin/wait-for-port \
-    && mkdir -p /run/command-platform \
-    && chown platform:platform /run/command-platform
+RUN chmod 0755 \
+        /opt/platform/bin/zenohd \
+        /opt/platform/bin/wait-for-port \
+        /opt/platform/bin/check-site \
+        /opt/platform/bin/site-entrypoint \
+    && mkdir -p \
+        /run/command-platform/supervisor \
+        /run/command-platform/resource-manager \
+        /run/command-platform/device-manager \
+        /run/command-platform/task-control \
+        /run/command-platform/web-gateway \
+    && chmod 0755 /run/command-platform \
+    && chmod 0700 \
+        /run/command-platform/supervisor \
+        /run/command-platform/resource-manager \
+        /run/command-platform/device-manager \
+        /run/command-platform/task-control \
+        /run/command-platform/web-gateway \
+    && chown 10002:10002 /run/command-platform/resource-manager \
+    && chown 10003:10003 /run/command-platform/device-manager \
+    && chown 10004:10004 /run/command-platform/task-control \
+    && chown 10005:10005 /run/command-platform/web-gateway
 
 WORKDIR /opt/platform
 EXPOSE 8080
 
+ENTRYPOINT ["/opt/platform/bin/site-entrypoint"]
 CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/command-platform/supervisord.conf"]

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,7 +15,13 @@ from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
 from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
-from command_platform_sdk import Node, ServiceClient, Subscription, open_session
+from command_platform_sdk import (
+    Node,
+    ServiceClient,
+    Subscription,
+    client_session_config,
+    open_session,
+)
 from web_gateway.codec import MessageCodec
 from web_gateway.config import GatewayConfig
 from web_gateway.events import PublishedEvent
@@ -25,23 +30,6 @@ from web_gateway.models import DeviceStateEvent, TaskStateEvent
 type EventConsumer = Callable[[PublishedEvent], None]
 
 _LOGGER = logging.getLogger(__name__)
-
-
-def _client_config(endpoint: str) -> zenoh.Config:
-    """Connect directly to the configured Router without scouting."""
-    return zenoh.Config.from_json5(
-        json.dumps(
-            {
-                "mode": "client",
-                "connect": {"endpoints": [endpoint]},
-                "scouting": {
-                    "multicast": {"enabled": False},
-                    "gossip": {"enabled": False},
-                },
-            },
-            sort_keys=True,
-        )
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -175,7 +163,7 @@ class PlatformClient:
         active_codec = codec if codec is not None else MessageCodec()
         owns_session = session is None
         active_session = (
-            await open_session(_client_config(config.router_endpoint))
+            await open_session(client_session_config(config.router_endpoint))
             if session is None
             else session
         )

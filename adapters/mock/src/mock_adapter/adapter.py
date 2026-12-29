@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import math
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Protocol, cast
 
@@ -24,6 +26,7 @@ from mock_adapter.resources import (
     MockDeviceSession,
     MockDiscovery,
     MockTransport,
+    decode_discovery,
 )
 
 _MAX_DIAGNOSTICS = 32
@@ -52,11 +55,119 @@ GET_LIMITS_SPEC: ServiceSpec[
     navigation_pb2.GetLimitsReply,
 )
 
+_DISCOVERY_FIELDS = frozenset(
+    {
+        "battery_percent",
+        "connected",
+        "device_id",
+        "device_type",
+        "name",
+        "observed_at",
+        "pose",
+    }
+)
+_SUPPORT_FIELDS = frozenset(
+    {
+        "supported_actions",
+        "supported_events",
+        "supported_services",
+    }
+)
+_DEVICE_FIELDS = _DISCOVERY_FIELDS | _SUPPORT_FIELDS
+
 
 class _AdapterSettings(Protocol):
+    devices: object
     discovery: str
     transport: str
-    group: str
+    group: object
+
+
+@dataclass(frozen=True, slots=True)
+class _DeviceProfile:
+    announcement: DiscoveryAnnouncement
+    supported_actions: tuple[str, ...] | None
+    supported_services: tuple[str, ...] | None
+    supported_events: tuple[str, ...] | None
+
+
+def _parse_supported_uids(
+    raw: object,
+    *,
+    allowed: frozenset[str],
+    label: str,
+) -> tuple[str, ...] | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, (list, tuple)):
+        raise ValueError(f"{label} must be a list of UID strings")
+    values = cast(list[object] | tuple[object, ...], raw)
+    selected: list[str] = []
+    seen: set[str] = set()
+    for value in values:
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"{label} entries must be non-empty strings")
+        if value in seen:
+            raise ValueError(f"{label} contains duplicate UID {value!r}")
+        if value not in allowed:
+            raise ValueError(f"{label} contains undeclared UID {value!r}")
+        seen.add(value)
+        selected.append(value)
+    return tuple(selected)
+
+
+def _parse_device_profiles(
+    raw_devices: object,
+    *,
+    group: str,
+) -> dict[str, _DeviceProfile]:
+    if raw_devices is None:
+        return {}
+    if not isinstance(raw_devices, (list, tuple)):
+        raise ValueError("mock Adapter devices must be a list")
+    device_items = cast(list[object] | tuple[object, ...], raw_devices)
+    profiles: dict[str, _DeviceProfile] = {}
+    for index, raw_item in enumerate(device_items):
+        label = f"devices[{index}]"
+        if not isinstance(raw_item, Mapping):
+            raise ValueError(f"{label} must be a mapping")
+        item = cast(Mapping[object, object], raw_item)
+        mapping: dict[str, object] = {}
+        for key, value in item.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{label} keys must be strings")
+            mapping[key] = value
+        unknown = sorted(set(mapping) - _DEVICE_FIELDS)
+        if unknown:
+            raise ValueError(f"{label} contains unknown fields: {unknown!r}")
+        payload: dict[str, object] = {"group": group}
+        payload.update({key: value for key, value in mapping.items() if key in _DISCOVERY_FIELDS})
+        try:
+            encoded = json.dumps(payload, allow_nan=False).encode("utf-8")
+            announcement = decode_discovery(encoded)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{label} is invalid: {exc}") from exc
+        if announcement.device_id in profiles:
+            raise ValueError(f"{label} duplicates device_id {announcement.device_id!r}")
+        profiles[announcement.device_id] = _DeviceProfile(
+            announcement=announcement,
+            supported_actions=_parse_supported_uids(
+                mapping.get("supported_actions"),
+                allowed=frozenset({NAVIGATE_UID}),
+                label=f"{label}.supported_actions",
+            ),
+            supported_services=_parse_supported_uids(
+                mapping.get("supported_services"),
+                allowed=frozenset({GET_LIMITS_UID}),
+                label=f"{label}.supported_services",
+            ),
+            supported_events=_parse_supported_uids(
+                mapping.get("supported_events"),
+                allowed=frozenset({DIAGNOSTICS_UID}),
+                label=f"{label}.supported_events",
+            ),
+        )
+    return profiles
 
 
 def _copy_pose(pose: geometry_pb2.Pose) -> geometry_pb2.Pose:
@@ -87,10 +198,19 @@ class MockInstance(DeviceInstance):
         announcement: DiscoveryAnnouncement,
         session: MockDeviceSession | None,
         *,
+        supported_actions: tuple[str, ...] | None = None,
+        supported_services: tuple[str, ...] | None = None,
+        supported_events: tuple[str, ...] | None = None,
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
-        super().__init__(adapter, announcement.device_id)
+        super().__init__(
+            adapter,
+            announcement.device_id,
+            supported_actions=supported_actions,
+            supported_services=supported_services,
+            supported_events=supported_events,
+        )
         self._name = announcement.name
         self._device_type = announcement.device_type
         self._connected = announcement.connected
@@ -306,7 +426,7 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
         super().__init__(context, config)
         settings = cast(_AdapterSettings, config)
         group = settings.group
-        if not group.strip():
+        if not isinstance(group, str) or not group.strip():
             raise ValueError("mock Adapter group must be a non-empty string")
         discovery_value = context.resources.get(settings.discovery)
         transport_value = context.resources.get(settings.transport)
@@ -317,6 +437,10 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
         self._discovery = discovery_value
         self._transport = transport_value
         self._group = group
+        self._profiles = _parse_device_profiles(
+            getattr(settings, "devices", None),
+            group=group,
+        )
         self._loop: asyncio.AbstractEventLoop | None = None
         self._discovery_token: int | None = None
         self._sessions: set[MockDeviceSession] = set()
@@ -356,6 +480,8 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
                 self._group,
                 self._schedule_discovery,
             )
+            for profile in self._profiles.values():
+                self._discovery.publish(profile.announcement)
 
     def _schedule_discovery(self, announcement: DiscoveryAnnouncement) -> None:
         loop = self._loop
@@ -391,7 +517,18 @@ class MockAdapter(DeviceAdapter[SimpleNamespace]):
             )
             if session is not None:
                 opened_sessions.append(session)
-            instance = MockInstance(self, announcement, session)
+            profile = self._profiles.get(announcement.device_id)
+            if profile is None:
+                instance = MockInstance(self, announcement, session)
+            else:
+                instance = MockInstance(
+                    self,
+                    announcement,
+                    session,
+                    supported_actions=profile.supported_actions,
+                    supported_services=profile.supported_services,
+                    supported_events=profile.supported_events,
+                )
             created[0] = True
             if session is not None:
                 self._sessions.add(session)
