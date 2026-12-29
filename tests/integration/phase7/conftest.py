@@ -34,6 +34,7 @@ def phase7_site(
         gateway_metrics: bool = False,
         gateway_faults: bool = False,
         queue_capacity: int = 128,
+        real_time: bool = False,
     ) -> AbstractContextManager[Phase6Site]:
         directory = tmp_path_factory.mktemp("phase7-site")
         write_json_atomic(
@@ -51,6 +52,7 @@ def phase7_site(
                     "gateway_metrics": gateway_metrics,
                     "gateway_faults": gateway_faults,
                     "queue_capacity": queue_capacity,
+                    "real_time": real_time,
                 },
             ),
         )
@@ -67,6 +69,7 @@ def phase7_site(
             gateway_metrics=gateway_metrics,
             gateway_faults=gateway_faults,
             queue_capacity=queue_capacity,
+            real_time=real_time,
         )
 
     return start

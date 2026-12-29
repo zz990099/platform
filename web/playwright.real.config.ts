@@ -7,6 +7,7 @@ if (baseURL === undefined || baseURL.length === 0) {
 
 export default defineConfig({
   testDir: './e2e-real',
+  outputDir: process.env.PLAYWRIGHT_OUTPUT_DIR ?? './test-results',
   fullyParallel: false,
   workers: 1,
   forbidOnly: Boolean(process.env.CI),

@@ -578,7 +578,8 @@ async def _run(args: argparse.Namespace) -> None:
     result_timeout_s = float(args.result_timeout)
     control_dir.mkdir(parents=True, exist_ok=True)
 
-    clock = _ManualClock(1000.0)
+    manual_clock = None if bool(args.real_clock) else _ManualClock(1000.0)
+    clock: Callable[[], float] = time.monotonic if manual_clock is None else manual_clock.now
     site_control_dir = cast(Path | None, args.site_control_dir)
     metrics_port = cast(int | None, args.metrics_port)
     state = _FaultState(
@@ -591,7 +592,7 @@ async def _run(args: argparse.Namespace) -> None:
     original_manager = cast(Any, server_module).TaskManager
 
     def manager_factory(*manager_args: Any, **manager_kwargs: Any) -> Any:
-        manager_kwargs["clock"] = clock.now
+        manager_kwargs["clock"] = clock
         return original_manager(*manager_args, **manager_kwargs)
 
     cast(Any, server_module).TaskManager = manager_factory
@@ -682,7 +683,11 @@ async def _run(args: argparse.Namespace) -> None:
         result_timeout_s=result_timeout_s,
         router_endpoint=endpoint,
     )
-    clock_task = asyncio.create_task(_clock_control(control_dir=control_dir, clock=clock))
+    clock_task = (
+        None
+        if manual_clock is None
+        else asyncio.create_task(_clock_control(control_dir=control_dir, clock=manual_clock))
+    )
     primary_error: BaseException | None = None
     try:
         if site_control_dir is None and metrics_port is None:
@@ -701,8 +706,9 @@ async def _run(args: argparse.Namespace) -> None:
         primary_error = exc
         raise
     finally:
-        clock_task.cancel()
-        await asyncio.gather(clock_task, return_exceptions=True)
+        if clock_task is not None:
+            clock_task.cancel()
+            await asyncio.gather(clock_task, return_exceptions=True)
         server_value = captured.get("server")
         session_value = captured.get("session")
         server = server_value if isinstance(server_value, TaskControlServer) else None
@@ -734,7 +740,8 @@ async def _run(args: argparse.Namespace) -> None:
                     if primary_error is None
                     else f"{type(primary_error).__name__}: {primary_error}"
                 ),
-                "clock_value": clock.now(),
+                "clock_value": clock(),
+                "clock_mode": "real" if manual_clock is None else "manual",
                 "send_calls": dict(state.send_calls),
                 "action_client_uids": list(state.action_client_uids),
                 "result_calls": dict(state.result_calls),
@@ -774,6 +781,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--site-control-dir", type=Path, default=None)
     parser.add_argument("--metrics-port", type=int, default=None)
     parser.add_argument("--delay-submit-unknown", action="store_true")
+    parser.add_argument("--real-clock", action="store_true")
     return parser.parse_args()
 
 
