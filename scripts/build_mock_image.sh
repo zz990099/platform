@@ -144,7 +144,7 @@ cp -R "${repo_root}/web/dist/." "${context}/web/"
 cp "${repo_root}/deploy/mock/Dockerfile" "${context}/Dockerfile"
 cp "${repo_root}/deploy/mock/.dockerignore" "${context}/.dockerignore"
 cp "${repo_root}/deploy/mock/supervisord.conf" "${context}/supervisord.conf"
-cp "${repo_root}/deploy/mock/bin/"* "${context}/bin/"
+find "${repo_root}/deploy/mock/bin" -maxdepth 1 -type f -exec cp {} "${context}/bin/" \;
 cp "${repo_root}/deploy/mock/config/"* "${context}/config/"
 cp "${repo_root}/configs/frames.yaml" "${context}/config/frames.yaml"
 cp "$zenohd_bin" "${context}/router/zenohd"
