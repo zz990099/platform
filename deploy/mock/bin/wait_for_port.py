@@ -26,8 +26,11 @@ def _ssl_context(
     ):
         if not path.is_file():
             raise ValueError(f"{label} does not exist: {path}")
-    context = ssl.create_default_context(cafile=str(ca))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
+    context.check_hostname = True
+    context.verify_mode = ssl.CERT_REQUIRED
+    context.load_verify_locations(cafile=str(ca))
     context.load_cert_chain(certfile=str(certificate), keyfile=str(private_key))
     return context
 
