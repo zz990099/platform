@@ -48,11 +48,11 @@ chown root:root "$SITE_SECRETS_DIR"
 chmod 0755 "$SITE_SECRETS_DIR"
 chown root:root "$SITE_SECRETS_DIR/ca.pem"
 chmod 0444 "$SITE_SECRETS_DIR/ca.pem"
-chown 10001:10001 "$SITE_SECRETS_DIR/router"
-chown 10002:10002 "$SITE_SECRETS_DIR/resource-manager"
-chown 10003:10003 "$SITE_SECRETS_DIR/device-manager"
-chown 10004:10004 "$SITE_SECRETS_DIR/task-control"
-chown 10005:10005 "$SITE_SECRETS_DIR/gateway"
+chown -R 10001:10001 "$SITE_SECRETS_DIR/router"
+chown -R 10002:10002 "$SITE_SECRETS_DIR/resource-manager"
+chown -R 10003:10003 "$SITE_SECRETS_DIR/device-manager"
+chown -R 10004:10004 "$SITE_SECRETS_DIR/task-control"
+chown -R 10005:10005 "$SITE_SECRETS_DIR/gateway"
 chmod 0700 \
   "$SITE_SECRETS_DIR/router" \
   "$SITE_SECRETS_DIR/resource-manager" \
