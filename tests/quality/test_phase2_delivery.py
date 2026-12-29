@@ -54,6 +54,7 @@ def _plugin_probe_summary() -> dict[str, object]:
             "device_devkit": "site-packages/device_devkit/__init__.py",
             "mock_adapter": "site-packages/mock_adapter/__init__.py",
         },
+        "runtime_available": False,
         "state_update_count": 1,
         "utils_available": False,
         "versions": {
@@ -147,6 +148,11 @@ def test_plugin_probe_validator_accepts_public_deps_and_rejects_core() -> None:
     with_core["core_available"] = True
     with pytest.raises(RuntimeError, match="core_available"):
         validate_plugin_probe_result(with_core)
+
+    with_runtime = dict(summary)
+    with_runtime["runtime_available"] = True
+    with pytest.raises(RuntimeError, match="runtime_available"):
+        validate_plugin_probe_result(with_runtime)
 
     wrong_capability: dict[str, Any] = dict(summary)
     wrong_capability["device_info"] = {

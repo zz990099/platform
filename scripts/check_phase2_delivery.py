@@ -206,6 +206,7 @@ def require_bool(value: object, label: str, *, expected: bool) -> None:
 
 def validate_plugin_probe_result(summary: dict[str, object]) -> None:
     require_bool(summary.get("core_available"), "plugin core_available", expected=False)
+    require_bool(summary.get("runtime_available"), "plugin runtime_available", expected=False)
     require_bool(summary.get("utils_available"), "plugin utils_available", expected=False)
     if summary.get("active_session_count_after_close") != 0:
         raise RuntimeError("plugin probe retained an active Mock session after close")

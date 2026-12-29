@@ -429,3 +429,36 @@ async def test_watcher_handles_unsupported_and_failing_commands(
     finally:
         unsupported_task.cancel()
         await asyncio.gather(unsupported_task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_watcher_finishes_accepted_close_when_result_write_fails(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An executed close must exit even when its receipt cannot be persisted."""
+    store = _store(tmp_path)
+
+    async def accept_close(_command: LocalCommand) -> ControlDecision:
+        return ControlDecision(True, "CLOSED")
+
+    def fail_write(*_args: object, **_kwargs: object) -> dict[str, object]:
+        raise OSError("receipt storage unavailable")
+
+    monkeypatch.setattr(store, "write_command_result", fail_write)
+    watcher = SiteControlWatcher(
+        store,
+        "device-manager",
+        command_handler=accept_close,
+        poll_interval_s=0.01,
+    )
+    task = asyncio.create_task(watcher.run())
+    try:
+        command = store.write_command("device-manager", "close", request_id="close-1")
+        completed = await asyncio.wait_for(task, timeout=2.0)
+        assert completed == command
+        assert store.read_command_result("device-manager", request_id="close-1") is None
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

@@ -107,6 +107,10 @@ def _run() -> dict[str, object]:
         raise RuntimeError(
             "command_platform_utils must not be installed in the plugin-only environment"
         )
+    if find_spec("command_platform_runtime") is not None:
+        raise RuntimeError(
+            "command_platform_runtime must not be installed in the plugin-only environment"
+        )
 
     transport_entry = _load_entry_point("command_platform.resources", "mock_transport")
     discovery_entry = _load_entry_point("command_platform.resources", "mock_discovery")
@@ -194,6 +198,7 @@ def _run() -> dict[str, object]:
             "mock_adapter": _site_relative(mock_adapter.__file__),
         },
         "python_version": platform.python_version(),
+        "runtime_available": False,
         "state_update_count": state_update_count,
         "utils_available": False,
         "versions": {

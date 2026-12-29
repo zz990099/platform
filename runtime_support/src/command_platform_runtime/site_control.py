@@ -823,7 +823,6 @@ class SiteControlWatcher:
                                 "reason": type(exc).__name__,
                             },
                         )
-                        decision = ControlDecision(False, "RESULT_WRITE_FAILED")
                 _LOGGER.info(
                     "local command handled",
                     extra={
