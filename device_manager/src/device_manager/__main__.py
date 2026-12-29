@@ -11,28 +11,14 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-import zenoh
-
 from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
-from command_platform_sdk import ActiveGoalsError, open_session
+from command_platform_sdk import ActiveGoalsError, client_session_config, open_session
 from device_manager.config import (
     DeviceManagerProcessConfig,
     load_device_manager_process_config,
 )
 from device_manager.errors import ConfigurationError
 from device_manager.runtime import DeviceManagerRuntime
-
-
-def _client_config(endpoint: str) -> zenoh.Config:
-    config: dict[str, object] = {
-        "mode": "client",
-        "connect": {"endpoints": [endpoint]},
-        "scouting": {
-            "multicast": {"enabled": False},
-            "gossip": {"enabled": False},
-        },
-    }
-    return zenoh.Config.from_json5(json.dumps(config))
 
 
 def _ready_payload(config: DeviceManagerProcessConfig) -> dict[str, object]:
@@ -59,7 +45,7 @@ async def _serve(
     config: DeviceManagerProcessConfig,
     ready_file: Path | None,
 ) -> None:
-    session = await open_session(_client_config(config.router_endpoint))
+    session = await open_session(client_session_config(config.router_endpoint))
     runtime: DeviceManagerRuntime | None = None
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()

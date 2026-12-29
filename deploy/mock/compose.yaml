@@ -1,0 +1,35 @@
+services:
+  command-platform:
+    image: "${PLATFORM_IMAGE:?set PLATFORM_IMAGE}"
+    platform: linux/amd64
+    restart: "no"
+    read_only: true
+    stop_grace_period: 2m
+    ports:
+      - "${WEB_BIND_IP:-127.0.0.1}:${WEB_PORT:-8080}:8080"
+    volumes:
+      - type: bind
+        source: "${SITE_CONFIG_DIR:-./config}"
+        target: /etc/command-platform/site
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: "${SITE_SECRETS_DIR:?set SITE_SECRETS_DIR}"
+        target: /run/site-secrets
+        read_only: true
+        bind:
+          create_host_path: false
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/command-platform/supervisor:mode=0700,uid=0,gid=0
+      - /run/command-platform/resource-manager:mode=0700,uid=10002,gid=10002
+      - /run/command-platform/device-manager:mode=0700,uid=10003,gid=10003
+      - /run/command-platform/task-control:mode=0700,uid=10004,gid=10004
+      - /run/command-platform/web-gateway:mode=0700,uid=10005,gid=10005
+    healthcheck:
+      test: ["CMD", "/opt/platform/bin/check-site"]
+      interval: 5s
+      timeout: 12s
+      retries: 3
+      start_period: 30s

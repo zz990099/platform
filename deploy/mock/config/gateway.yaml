@@ -1,6 +1,6 @@
 site_id: phase8-site
 router:
-  endpoint: tcp/127.0.0.1:7447
+  endpoint: tls/127.0.0.1:7447
 frames_file: frames.yaml
 static_dir: /opt/platform/web
 device_queries:

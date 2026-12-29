@@ -45,7 +45,7 @@ from command_platform_sdk.service import (
     ServiceTimeoutError,
     ServiceUnavailableError,
 )
-from command_platform_sdk.session import open_session
+from command_platform_sdk.session import client_session_config, open_session
 from command_platform_sdk.spec import (
     ActionSpec,
     ContractValidationError,
@@ -107,6 +107,7 @@ __all__ = [
     "UidConflictError",
     "__version__",
     "action_endpoints",
+    "client_session_config",
     "open_session",
     "validate_uid",
 ]

@@ -1,6 +1,6 @@
 site_id: phase8-site
 router:
-  endpoint: tcp/127.0.0.1:7447
+  endpoint: tls/127.0.0.1:7447
 resources:
   bus:
     type: mock_transport
@@ -10,4 +10,53 @@ resources:
 adapters:
   - name: site
     type: mock
-    config: {discovery: discovery, transport: bus, group: site}
+    config:
+      discovery: discovery
+      transport: bus
+      group: site
+      devices:
+        - device_id: ROBOT-001
+          name: 地面机器人
+          device_type: robot
+          connected: true
+          observed_at: 1798500000.0
+          battery_percent: 88.0
+          pose:
+            frame_id: map1
+            x: 10.0
+            y: 10.0
+            z: 0.0
+            orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}
+          supported_actions: [navigation/navigate]
+          supported_services: [navigation/get_limits]
+          supported_events: [mock/diagnostics]
+        - device_id: UAV-001
+          name: 模拟无人机
+          device_type: uav
+          connected: true
+          observed_at: 1798500001.0
+          battery_percent: 92.0
+          pose:
+            frame_id: map2
+            x: 10.0
+            y: 5.0
+            z: 0.0
+            orientation: {x: 0.0, y: 0.0, z: 0.0, w: 1.0}
+          supported_actions: [navigation/navigate]
+          supported_services: [navigation/get_limits]
+          supported_events: [mock/diagnostics]
+        - device_id: DOG-001
+          name: 模拟机器狗
+          device_type: dog
+          connected: true
+          observed_at: 1798500002.0
+          battery_percent: 80.0
+          pose:
+            frame_id: map3
+            x: 20.0
+            y: 30.0
+            z: 0.0
+            orientation: {x: 0.0, y: 0.0, z: 0.3826834323650898, w: 0.9238795325112867}
+          supported_actions: []
+          supported_services: []
+          supported_events: []

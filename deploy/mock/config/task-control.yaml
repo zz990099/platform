@@ -1,5 +1,5 @@
 router:
-  endpoint: tcp/127.0.0.1:7447
+  endpoint: tls/127.0.0.1:7447
 task_control:
   max_tasks: 64
   result_timeout: 60

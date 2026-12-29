@@ -1,32 +1,3 @@
-#!/usr/bin/env bash
-set -euo pipefail
-
-if [[ $# -lt 4 ]]; then
-  echo "usage: wait-for-port HOST PORT TIMEOUT_SECONDS COMMAND [ARG ...]" >&2
-  exit 2
-fi
-
-host="$1"
-port="$2"
-timeout_s="$3"
-shift 3
-
-if [[ ! "$port" =~ ^[0-9]+$ ]] || ((port < 1 || port > 65535)); then
-  echo "wait-for-port: invalid port ${port}" >&2
-  exit 2
-fi
-if [[ ! "$timeout_s" =~ ^[0-9]+$ ]]; then
-  echo "wait-for-port: timeout must be a non-negative integer" >&2
-  exit 2
-fi
-
-deadline=$((SECONDS + timeout_s))
-until (echo >"/dev/tcp/${host}/${port}") >/dev/null 2>&1; do
-  if ((SECONDS >= deadline)); then
-    echo "wait-for-port: ${host}:${port} was not ready within ${timeout_s}s" >&2
-    exit 1
-  fi
-  sleep 0.05
-done
-
-exec "$@"
+#!/bin/sh
+set -eu
+exec /opt/platform/venv/bin/python /opt/platform/bin/wait_for_port.py "$@"
