@@ -57,7 +57,7 @@ while true; do
 
   set +e
   check_output="$(
-    timeout 20s "${COMPOSE_COMMAND[@]}" exec -T \
+    timeout -k 5s 20s "${COMPOSE_COMMAND[@]}" exec -T \
       command-platform /opt/platform/bin/check-site 2>&1
   )"
   check_rc=$?

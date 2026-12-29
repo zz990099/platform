@@ -360,7 +360,7 @@ def test_host_scripts_are_syntax_valid_and_enforce_bundle_boundaries() -> None:
     assert "/opt/platform/bin/stop-site" in stop_site
     assert "compose stop --timeout 30" in stop_site
     assert "compose down" not in stop_site
-    assert "timeout 120s" in stop_site
+    assert "timeout -k 10s 120s" in stop_site
 
     for path in DEPLOY.rglob("*"):
         if "__pycache__" in path.parts or path.suffix == ".pyc":
