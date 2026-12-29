@@ -1,0 +1,4 @@
+site_id: phase8-site
+retention_s: 60
+router:
+  endpoint: tcp/127.0.0.1:7447

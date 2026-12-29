@@ -3,9 +3,12 @@
 from device_manager.config import (
     AdapterConfig,
     DeviceManagerConfig,
+    DeviceManagerProcessConfig,
     ResourceConfig,
     load_device_manager_config,
+    load_device_manager_process_config,
     parse_device_manager_config,
+    parse_device_manager_process_config,
 )
 from device_manager.errors import (
     ConfigurationError,
@@ -51,6 +54,7 @@ __all__ = [
     "DeviceManagerCloseError",
     "DeviceManagerConfig",
     "DeviceManagerError",
+    "DeviceManagerProcessConfig",
     "DeviceManagerRuntime",
     "DeviceOwnershipError",
     "DeviceSourceError",
@@ -68,6 +72,8 @@ __all__ = [
     "StatePublisher",
     "__version__",
     "load_device_manager_config",
+    "load_device_manager_process_config",
     "parse_device_manager_config",
+    "parse_device_manager_process_config",
     "resolve_plugin",
 ]

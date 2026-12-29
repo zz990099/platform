@@ -93,6 +93,38 @@ def test_empty_transforms_and_standalone_default_frame_are_valid(tmp_path: Path)
     assert loaded.device_queries.single_timeout_s == 0.025
 
 
+def test_static_dir_config_resolves_and_requires_index(tmp_path: Path) -> None:
+    """The optional static directory resolves relative paths and fails closed."""
+    _write_frames(tmp_path)
+    web = tmp_path / "web"
+    (web / "assets").mkdir(parents=True)
+    (web / "index.html").write_text("<html></html>\n", encoding="utf-8")
+
+    valid = _valid_gateway_mapping()
+    valid["static_dir"] = "web"
+    config = parse_gateway_config(valid, base_dir=tmp_path)
+    assert config.static_dir == web.resolve()
+
+    not_directory = tmp_path / "file.txt"
+    not_directory.write_text("not a directory", encoding="utf-8")
+    invalid_cases: list[tuple[object, str]] = [
+        ("", "static_dir must be a non-empty string"),
+        (" ", "static_dir must be a non-empty string"),
+        (1, "static_dir must be a non-empty string"),
+        ("missing", "static_dir must be an existing directory"),
+        ("file.txt", "static_dir must be an existing directory"),
+    ]
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    invalid_cases.append(("empty", "static_dir must contain index.html"))
+
+    for value, message in invalid_cases:
+        candidate = _valid_gateway_mapping()
+        candidate["static_dir"] = value
+        with pytest.raises(GatewayConfigError, match=message):
+            parse_gateway_config(candidate, base_dir=tmp_path)
+
+
 @pytest.mark.parametrize(
     ("name", "yaml_text", "message"),
     [

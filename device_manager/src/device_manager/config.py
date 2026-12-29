@@ -14,6 +14,8 @@ from yaml.constructor import ConstructorError
 from device_manager.errors import ConfigurationError
 
 _TOP_LEVEL_KEYS = frozenset({"adapters", "resources"})
+_PROCESS_TOP_LEVEL_KEYS = frozenset({"adapters", "resources", "router", "site_id"})
+_ROUTER_KEYS = frozenset({"endpoint"})
 _RESOURCE_KEYS = frozenset({"config", "type"})
 _ADAPTER_KEYS = frozenset({"config", "name", "type"})
 
@@ -42,6 +44,15 @@ class DeviceManagerConfig:
 
     resources: tuple[ResourceConfig, ...]
     adapters: tuple[AdapterConfig, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceManagerProcessConfig:
+    """Site and Router parameters plus the core Device Manager configuration."""
+
+    site_id: str
+    router_endpoint: str
+    manager: DeviceManagerConfig
 
 
 class _YamlConstructor(Protocol):
@@ -145,8 +156,34 @@ def parse_device_manager_config(raw: Mapping[str, object]) -> DeviceManagerConfi
     return DeviceManagerConfig(resources=tuple(resources), adapters=tuple(adapters))
 
 
-def load_device_manager_config(path: Path | str) -> DeviceManagerConfig:
-    """Read and validate one YAML Device Manager configuration file."""
+def parse_device_manager_process_config(
+    raw: Mapping[str, object],
+) -> DeviceManagerProcessConfig:
+    """Validate one production Device Manager process configuration mapping."""
+    top = _require_mapping(raw, label="Device Manager process config")
+    _reject_unknown_keys(
+        top,
+        _PROCESS_TOP_LEVEL_KEYS,
+        label="Device Manager process config",
+    )
+    site_id = _require_non_blank(top.get("site_id"), label="site_id")
+    router = _require_mapping(top.get("router"), label="router")
+    _reject_unknown_keys(router, _ROUTER_KEYS, label="router")
+    router_endpoint = _require_non_blank(router.get("endpoint"), label="router.endpoint")
+    manager = parse_device_manager_config(
+        {
+            "resources": top.get("resources", {}),
+            "adapters": top.get("adapters", []),
+        }
+    )
+    return DeviceManagerProcessConfig(
+        site_id=site_id,
+        router_endpoint=router_endpoint,
+        manager=manager,
+    )
+
+
+def _read_yaml_mapping(path: Path) -> dict[str, object]:
     config_path = Path(path)
     try:
         text = config_path.read_text(encoding="utf-8")
@@ -156,6 +193,14 @@ def load_device_manager_config(path: Path | str) -> DeviceManagerConfig:
         loaded = cast(object, yaml.load(text, Loader=_UniqueKeyLoader))
     except (TypeError, YAMLError) as exc:
         raise ConfigurationError(f"invalid YAML in {config_path.name!r}: {exc}") from exc
-    return parse_device_manager_config(
-        _require_mapping(loaded, label=f"config file {config_path.name!r}")
-    )
+    return _require_mapping(loaded, label=f"config file {config_path.name!r}")
+
+
+def load_device_manager_config(path: Path | str) -> DeviceManagerConfig:
+    """Read and validate one YAML Device Manager configuration file."""
+    return parse_device_manager_config(_read_yaml_mapping(Path(path)))
+
+
+def load_device_manager_process_config(path: Path | str) -> DeviceManagerProcessConfig:
+    """Read and validate one YAML Device Manager process configuration file."""
+    return parse_device_manager_process_config(_read_yaml_mapping(Path(path)))

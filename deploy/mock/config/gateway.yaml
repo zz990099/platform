@@ -1,0 +1,11 @@
+site_id: phase8-site
+router:
+  endpoint: tcp/127.0.0.1:7447
+frames_file: frames.yaml
+static_dir: /opt/platform/web
+device_queries:
+  max_concurrency: 8
+  single_timeout_ms: 1000
+  total_timeout_ms: 4000
+websocket:
+  queue_capacity: 128
