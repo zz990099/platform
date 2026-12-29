@@ -96,6 +96,7 @@ include = [
   "adapters/mock/tests",
   "contracts/src",
   "contracts/tests",
+  "deploy/mock/host",
   "device_devkit/src",
   "device_devkit/tests",
   "device_manager/src",

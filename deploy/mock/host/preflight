@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=common.sh
+. "${script_dir}/common.sh"
+
+for command_name in awk docker realpath sha256sum timeout uname; do
+  require_command "${command_name}"
+done
+
+host_arch="$(uname -m)"
+[[ "${host_arch}" == "x86_64" ]] || \
+  die "host architecture must be x86_64, got ${host_arch}"
+docker_platform="$(docker info --format '{{.OSType}}/{{.Architecture}}')" || \
+  die "could not query the local Docker runtime platform"
+[[ "${docker_platform}" == "linux/x86_64" ]] || \
+  die "Docker runtime must be linux/x86_64, got ${docker_platform}"
+
+[[ -f "${BUNDLE_ROOT}/.env" && ! -L "${BUNDLE_ROOT}/.env" ]] || \
+  die "missing .env; copy .env.example to .env, edit site values, and rerun preflight"
+
+(cd "${BUNDLE_ROOT}" && sha256sum -c SHA256SUMS --quiet) || \
+  die "bundle checksum verification failed"
+
+image_ref="$(env_value PLATFORM_IMAGE)" || die ".env is missing a valid PLATFORM_IMAGE"
+[[ "${image_ref}" != *:latest ]] || die "PLATFORM_IMAGE must not use the latest tag"
+docker image inspect "${image_ref}" >/dev/null 2>&1 || \
+  die "image is not loaded locally; run: docker load --input command-platform.tar"
+
+compose config --quiet || die "compose configuration is invalid"
+
+existing_containers="$(compose ps -a -q)" || \
+  die "could not inspect existing Compose project containers"
+[[ -z "${existing_containers}" ]] || \
+  die "existing site container found for this Compose project; stop and remove it before deployment"
+
+config_value="$(env_value SITE_CONFIG_DIR)" || \
+  die ".env is missing a valid SITE_CONFIG_DIR"
+secrets_value="$(env_value SITE_SECRETS_DIR)" || \
+  die ".env is missing a valid SITE_SECRETS_DIR"
+case "${config_value}" in
+  /*) config_dir="${config_value}" ;;
+  *) config_dir="${BUNDLE_ROOT}/${config_value}" ;;
+esac
+[[ -d "${config_dir}" ]] || die "SITE_CONFIG_DIR is not a directory: ${config_dir}"
+[[ "${secrets_value}" == /* ]] || \
+  die "SITE_SECRETS_DIR must be an absolute host path: ${secrets_value}"
+[[ -d "${secrets_value}" ]] || \
+  die "SITE_SECRETS_DIR is not a directory: ${secrets_value}"
+
+config_dir="$(realpath "${config_dir}")"
+secrets_dir="$(realpath "${secrets_value}")"
+case "${secrets_dir}" in
+  "${BUNDLE_ROOT}"|"${BUNDLE_ROOT}"/*)
+    die "SITE_SECRETS_DIR must be outside the immutable bundle directory"
+    ;;
+esac
+
+image_id="$(docker image inspect --format '{{.Id}}' "${image_ref}")"
+image_platform="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "${image_ref}")"
+
+docker run --rm --pull=never --read-only --network host \
+  --mount "type=bind,source=${BUNDLE_ROOT},target=/bundle,readonly" \
+  --entrypoint /opt/platform/venv/bin/python \
+  "${image_id}" \
+  /bundle/bin/_bundle_check.py \
+  --bundle-root /bundle \
+  --image-ref "${image_ref}" \
+  --image-id "${image_id}" \
+  --image-platform "${image_platform}" || \
+  die "bundle identity or host port validation failed"
+
+docker run --rm --pull=never --read-only --network none \
+  --tmpfs /tmp:rw,noexec,nosuid,size=16m \
+  --mount "type=bind,source=${config_dir},target=/etc/command-platform/site,readonly" \
+  --mount "type=bind,source=${secrets_dir},target=/run/site-secrets,readonly" \
+  --entrypoint /opt/platform/bin/check-site \
+  "${image_id}" --preflight || \
+  die "site configuration or identity-material preflight failed"
+
+printf 'preflight passed: %s (%s), project=%s, bind=%s:%s\n' \
+  "${image_ref}" "${image_id}" \
+  "$(env_value COMPOSE_PROJECT_NAME)" \
+  "$(env_value WEB_BIND_IP)" \
+  "$(env_value WEB_PORT)"

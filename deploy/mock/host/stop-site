@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=common.sh
+. "${script_dir}/common.sh"
+
+for command_name in docker timeout; do
+  require_command "${command_name}"
+done
+[[ -f "${BUNDLE_ROOT}/.env" ]] || \
+  die "missing .env; copy .env.example to .env and edit site values first"
+compose config --quiet || die "compose configuration is invalid"
+
+containers="$(compose ps -a -q command-platform)" || \
+  die "could not inspect the command-platform container"
+[[ -n "${containers}" ]] || die "no command-platform container exists"
+mapfile -t container_ids <<< "${containers}"
+[[ "${#container_ids[@]}" -eq 1 ]] || \
+  die "expected one command-platform container, found ${#container_ids[@]}"
+container_id="${container_ids[0]}"
+state="$(docker inspect --format '{{.State.Status}}' "${container_id}")" || \
+  die "could not inspect container state"
+[[ "${state}" == "running" ]] || \
+  die "command-platform container is not running (state=${state})"
+
+if ! timeout 120s "${COMPOSE_COMMAND[@]}" exec -T \
+  command-platform /opt/platform/bin/stop-site "$@"; then
+  die "internal stop-site failed; Supervisor, container, and downstream services remain available"
+fi
+
+compose stop --timeout 30 || die "internal stop-site completed, but stopping Supervisor/container failed"
+final_state="$(docker inspect --format '{{.State.Status}}' "${container_id}")"
+[[ "${final_state}" == "exited" ]] || \
+  die "container did not reach exited state after service shutdown (state=${final_state})"
+printf 'stop-site completed: business processes exited and container %s stopped\n' \
+  "${container_id:0:12}"

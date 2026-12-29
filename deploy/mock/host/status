@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=common.sh
+. "${script_dir}/common.sh"
+
+wait_seconds=30
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --wait)
+      [[ $# -ge 2 ]] || die "--wait requires a non-negative integer number of seconds"
+      wait_seconds="$2"
+      shift 2
+      ;;
+    --wait=*)
+      wait_seconds="${1#*=}"
+      shift
+      ;;
+    -h|--help)
+      printf 'Usage: %s [--wait SECONDS]\n' "$0"
+      exit 0
+      ;;
+    *)
+      die "unknown argument: $1"
+      ;;
+  esac
+done
+[[ "${wait_seconds}" =~ ^[0-9]+$ ]] || die "--wait must be a non-negative integer"
+(( wait_seconds <= 3600 )) || die "--wait must not exceed 3600 seconds"
+
+for command_name in awk date docker timeout; do
+  require_command "${command_name}"
+done
+[[ -f "${BUNDLE_ROOT}/.env" ]] || \
+  die "missing .env; copy .env.example to .env and edit site values first"
+compose config --quiet || die "compose configuration is invalid"
+
+deadline=$(( $(date +%s) + wait_seconds ))
+while true; do
+  containers="$(compose ps -a -q command-platform)" || \
+    die "could not inspect the command-platform container"
+  if [[ -z "${containers}" ]]; then
+    printf 'NOT_STARTED: no container exists for this Compose project\n'
+    exit 1
+  fi
+  mapfile -t container_ids <<< "${containers}"
+  [[ "${#container_ids[@]}" -eq 1 ]] || \
+    die "expected one command-platform container, found ${#container_ids[@]}"
+  container_id="${container_ids[0]}"
+  state="$(docker inspect --format '{{.State.Status}}' "${container_id}")" || \
+    die "could not inspect container state"
+  if [[ "${state}" != "running" ]]; then
+    printf 'STOPPED: container %s is %s\n' "${container_id:0:12}" "${state}"
+    exit 1
+  fi
+
+  set +e
+  check_output="$(
+    timeout 20s "${COMPOSE_COMMAND[@]}" exec -T \
+      command-platform /opt/platform/bin/check-site 2>&1
+  )"
+  check_rc=$?
+  set -e
+  if [[ "${check_rc}" -eq 0 ]]; then
+    printf 'READY: %s\n' "${check_output##*$'\n'}"
+    exit 0
+  fi
+
+  detail="$(printf '%s\n' "${check_output}" | awk 'NF { line=$0 } END { print line }')"
+  [[ -n "${detail}" ]] || detail="check-site returned no diagnostic output"
+  if [[ "${check_rc}" -eq 124 ]]; then
+    label="ERROR"
+    detail="check-site timed out after 20s"
+  else
+    case "${detail}" in
+      *"site fault already recorded:"*) label="FAULT" ;;
+      *"site is draining;"*) label="DRAINING" ;;
+      *"site is still starting:"*) label="STARTING" ;;
+      *"site check failed:"*) label="UNREADY" ;;
+      *) label="ERROR" ;;
+    esac
+  fi
+  printf '%s: %s\n' "${label}" "${detail}"
+  case "${label}" in
+    FAULT|DRAINING|STOPPED) exit 1 ;;
+  esac
+  if (( $(date +%s) >= deadline )); then
+    exit 1
+  fi
+  sleep 1
+done
