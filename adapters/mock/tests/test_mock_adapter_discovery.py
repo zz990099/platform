@@ -752,7 +752,7 @@ async def test_mock_adapter_seeds_configured_devices_with_capability_subsets() -
             [{**_device_profile("ROBOT-001"), "device_id": " "}],
             "is invalid",
         ),
-        ([[], _device_profile("ROBOT-001")], "must be a mapping"),
+        ([(), _device_profile("ROBOT-001")], "must be a mapping"),
         ([{1: "not-a-string-key"}], "keys must be strings"),
     ],
 )
