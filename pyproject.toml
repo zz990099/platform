@@ -153,4 +153,5 @@ markers = [
   "integration: cross-process Router and service checks",
   "fault: deterministic fault-injection checks",
   "phase7_soak: real-time Phase 7 candidate soak test",
+  "phase8_acceptance: delivered-bundle and external-browser acceptance tests",
 ]
