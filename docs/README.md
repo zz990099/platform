@@ -2,7 +2,7 @@
 
 **v1.2 · 2026-12-30 · Phase 1–8 已实施 · 当前阶段本机 Mock 验收完成 · 原完整外场扩展项未执行**
 
-首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。Phase 1–8 已实施；Phase 1–7 工程验收完成，Phase 8 当前本机 Mock 阶段验收通过，原完整外场扩展项未执行；各阶段当前状态以对应实施记录为准。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
+首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。工程实现及专项验证约束按主题查阅[工程参考](development/1.0.engineering-reference.md)。Phase 1–8 已实施；Phase 1–7 工程验收完成，Phase 8 当前本机 Mock 阶段验收通过，原完整外场扩展项未执行；各阶段当前状态以对应实施记录为准。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
 
 先读[总体设计](design/1.command-platform.md)，再按下表定位工作。当前验证结论以 [Phase 0 实测报告](records/phase0/0.phase0-validation.md) 为准。Z1 单次长等待、Z2 有界入口、Z3 标准生成均已有技术证据；Z4 原方案未通过，双入口对照 33/33 符合预期，并已在 P3-04/A7-09 和 P8 本机交付验收中复验。当前阶段只要求本机单容器部署、本机浏览器访问和三台 Mock 设备；原完整外场扩展项 A8-01、真实异机 A8-03/A8-06、A8-08 未执行。
 
@@ -10,7 +10,7 @@
 
 | 范围 | 设计 | 实施方案 | 实际记录 |
 |---|---|---|---|
-| 全局 | [总体](design/1.command-platform.md) · [延期清单](design/1.2.deferred.md) · [联合审查](records/stage1/1.10.stage1-joint-review.md) | 见各 Phase | 联合审查保留冻结前的评审意见，后续状态看本页和各阶段记录 |
+| 全局 | [总体](design/1.command-platform.md) · [延期清单](design/1.2.deferred.md) · [联合审查](records/stage1/1.10.stage1-joint-review.md) | 见各 Phase | 联合审查保留冻结前的评审意见，后续状态看本页、[文档一致性收尾记录](records/stage1/1.11.stage1-document-closure.md)和各阶段记录 |
 | Phase 0 技术验证 | [Z1–Z4 定义在 §1.1](development/1.phase1-implementation.md) | 无独立产品实现 | [验证报告](records/phase0/0.phase0-validation.md)，证据包独立留存 |
 | Phase 1 工程基础与 SDK | [设计](design/1.1.phase1-design.md) | [实施](development/1.phase1-implementation.md) | [PR01–PR11 实施与交付记录](records/phase1/1.phase1-record.md) |
 | Phase 2 设备接入 | [设备联合设计](design/1.3.device-manager.md) | [实施](development/2.phase2-implementation.md) | [P2-01–P2-06 实施记录](records/phase2/2.phase2-record.md) |

@@ -319,6 +319,8 @@ async def test_a403_a404_acquire_timeout_cancel_and_withdraw_with_real_manager(
                 index=index,
                 declarations=declarations,
                 executor=executor,
+                max_goals=64,
+                result_timeout=3600.0,
             )
 
         try:
@@ -472,6 +474,8 @@ async def test_a405_release_loss_claim_verification_and_explicit_resend(
                 index=index,
                 declarations=declarations,
                 executor=executor,
+                max_goals=64,
+                result_timeout=3600.0,
             )
 
         try:

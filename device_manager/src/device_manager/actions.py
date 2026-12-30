@@ -202,6 +202,8 @@ def bind_action_servers(
     index: DeviceIndex,
     declarations: DeclarationTable,
     executor: ActionExecutor,
+    max_goals: int,
+    result_timeout: float,
     accepting: Callable[[], bool] | None = None,
 ) -> dict[str, ActionServer[Any, Any, Any]]:
     """Create one ordinary ActionServer per merged Action UID using an explicit executor."""
@@ -214,6 +216,8 @@ def bind_action_servers(
             declaration=declaration,
             index=index,
             executor=executor,
+            max_goals=max_goals,
+            result_timeout=result_timeout,
             accepting=accepting,
         )
     return servers
@@ -225,6 +229,8 @@ def _bind_action_server(
     declaration: ActionDeclaration,
     index: DeviceIndex,
     executor: ActionExecutor,
+    max_goals: int,
+    result_timeout: float,
     accepting: Callable[[], bool] | None,
 ) -> ActionServer[Any, Any, Any]:
     uid = declaration.uid
@@ -253,6 +259,8 @@ def _bind_action_server(
         on_submit=on_submit,
         on_cancel=on_cancel,
         on_execute=on_execute,
+        max_goals=max_goals,
+        result_timeout=result_timeout,
     )
 
 

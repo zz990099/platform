@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Hashable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,8 +14,11 @@ from yaml.constructor import ConstructorError
 
 from device_manager.errors import ConfigurationError
 
-_TOP_LEVEL_KEYS = frozenset({"adapters", "resources"})
-_PROCESS_TOP_LEVEL_KEYS = frozenset({"adapters", "resources", "router", "site_id"})
+_TOP_LEVEL_KEYS = frozenset({"adapters", "resources", "action_server"})
+_PROCESS_TOP_LEVEL_KEYS = _TOP_LEVEL_KEYS | {"router", "site_id"}
+_ACTION_SERVER_KEYS = frozenset({"max_goals", "result_timeout"})
+_DEFAULT_ACTION_MAX_GOALS = 4096
+_DEFAULT_ACTION_RESULT_TIMEOUT_S = 3600.0
 _ROUTER_KEYS = frozenset({"endpoint"})
 _RESOURCE_KEYS = frozenset({"config", "type"})
 _ADAPTER_KEYS = frozenset({"config", "name", "type"})
@@ -44,6 +48,8 @@ class DeviceManagerConfig:
 
     resources: tuple[ResourceConfig, ...]
     adapters: tuple[AdapterConfig, ...]
+    action_max_goals: int = _DEFAULT_ACTION_MAX_GOALS
+    action_result_timeout_s: float = _DEFAULT_ACTION_RESULT_TIMEOUT_S
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,10 +125,30 @@ def _optional_settings(
     return _require_mapping(raw, label=f"{label}.config")
 
 
+def _parse_action_server_limits(raw: object) -> tuple[int, float]:
+    settings = _require_mapping(raw, label="action_server")
+    _reject_unknown_keys(settings, _ACTION_SERVER_KEYS, label="action_server")
+    max_goals = settings.get("max_goals", _DEFAULT_ACTION_MAX_GOALS)
+    if isinstance(max_goals, bool) or not isinstance(max_goals, int) or max_goals <= 0:
+        raise ConfigurationError("action_server.max_goals must be a positive integer")
+    result_timeout = settings.get("result_timeout", _DEFAULT_ACTION_RESULT_TIMEOUT_S)
+    message = "action_server.result_timeout must be a positive finite number"
+    if isinstance(result_timeout, bool) or not isinstance(result_timeout, (int, float)):
+        raise ConfigurationError(message)
+    try:
+        timeout_s = float(result_timeout)
+    except OverflowError as exc:
+        raise ConfigurationError(message) from exc
+    if not math.isfinite(timeout_s) or timeout_s <= 0.0:
+        raise ConfigurationError(message)
+    return max_goals, timeout_s
+
+
 def parse_device_manager_config(raw: Mapping[str, object]) -> DeviceManagerConfig:
     """Validate one in-memory Device Manager configuration mapping."""
     top = _require_mapping(raw, label="Device Manager config")
     _reject_unknown_keys(top, _TOP_LEVEL_KEYS, label="Device Manager config")
+    max_goals, result_timeout_s = _parse_action_server_limits(top.get("action_server", {}))
     raw_resources = top.get("resources", {})
     resources_mapping = _require_mapping(raw_resources, label="resources")
     raw_adapters = top.get("adapters", [])
@@ -153,7 +179,12 @@ def parse_device_manager_config(raw: Mapping[str, object]) -> DeviceManagerConfi
         settings = _optional_settings(entry, label=f"adapter {name!r}")
         adapters.append(AdapterConfig(name=name, plugin=plugin, settings=settings))
 
-    return DeviceManagerConfig(resources=tuple(resources), adapters=tuple(adapters))
+    return DeviceManagerConfig(
+        resources=tuple(resources),
+        adapters=tuple(adapters),
+        action_max_goals=max_goals,
+        action_result_timeout_s=result_timeout_s,
+    )
 
 
 def parse_device_manager_process_config(
@@ -174,6 +205,7 @@ def parse_device_manager_process_config(
         {
             "resources": top.get("resources", {}),
             "adapters": top.get("adapters", []),
+            "action_server": top.get("action_server", {}),
         }
     )
     return DeviceManagerProcessConfig(

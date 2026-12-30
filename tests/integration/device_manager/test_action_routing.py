@@ -207,6 +207,8 @@ async def test_a401_a402_action_routing_validation_and_single_client_switch(
                     index=index,
                     declarations=declarations,
                     executor=executor,
+                    max_goals=64,
+                    result_timeout=3600.0,
                 )
             )
 

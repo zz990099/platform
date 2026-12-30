@@ -399,3 +399,59 @@ def test_module_entrypoint_exits_with_configuration_error(
         with pytest.raises(SystemExit) as exited:
             runpy.run_module("device_manager", run_name="__main__")
     assert exited.value.code == 2
+
+
+@pytest.mark.parametrize(
+    ("settings", "expected"),
+    [
+        ({}, (4096, 3600.0)),
+        ({"max_goals": 128}, (128, 3600.0)),
+        ({"result_timeout": 90}, (4096, 90.0)),
+        ({"max_goals": 4, "result_timeout": 5.5}, (4, 5.5)),
+    ],
+)
+def test_action_server_limits_from_core_and_process_yaml(
+    settings: dict[str, object], expected: tuple[int, float], tmp_path: Path
+) -> None:
+    """One configuration path controls limits for both host and process."""
+    raw = _valid_process_mapping()
+    raw["action_server"] = settings
+    core = parse_device_manager_config({"action_server": settings})
+    process = parse_device_manager_process_config(raw)
+    assert (core.action_max_goals, core.action_result_timeout_s) == expected
+    assert (process.manager.action_max_goals, process.manager.action_result_timeout_s) == expected
+
+    path = tmp_path / "manager.yaml"
+    path.write_text(
+        "site_id: site-a\nrouter: {endpoint: tcp/127.0.0.1:7447}\n"
+        f"action_server: {json.dumps(settings)}\n",
+        encoding="utf-8",
+    )
+    loaded = load_device_manager_process_config(path)
+    assert (loaded.manager.action_max_goals, loaded.manager.action_result_timeout_s) == expected
+
+
+@pytest.mark.parametrize(
+    ("settings", "message"),
+    [
+        (None, "action_server must be a mapping"),
+        ({"unexpected": 2}, "action_server contains unknown fields"),
+        ({"max_goals": True}, "action_server.max_goals"),
+        ({"max_goals": 0}, "action_server.max_goals"),
+        ({"max_goals": -1}, "action_server.max_goals"),
+        ({"max_goals": 1.5}, "action_server.max_goals"),
+        ({"max_goals": "4"}, "action_server.max_goals"),
+        ({"result_timeout": True}, "action_server.result_timeout"),
+        ({"result_timeout": "5"}, "action_server.result_timeout"),
+        ({"result_timeout": 0}, "action_server.result_timeout"),
+        ({"result_timeout": -1}, "action_server.result_timeout"),
+        ({"result_timeout": float("inf")}, "action_server.result_timeout"),
+        ({"result_timeout": float("nan")}, "action_server.result_timeout"),
+        ({"result_timeout": 10**400}, "action_server.result_timeout"),
+    ],
+)
+def test_action_server_limits_reject_invalid_values(settings: object, message: str) -> None:
+    with pytest.raises(ConfigurationError, match=message):
+        parse_device_manager_config({"action_server": settings})
+    with pytest.raises(ConfigurationError, match=message):
+        parse_device_manager_process_config({**_valid_process_mapping(), "action_server": settings})

@@ -2,25 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
 import math
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
-from command_platform_sdk import ActionSpec, GoalContext, Node, Outcome, ServiceSpec
-from command_platform_sdk.platform.contract.v1 import error_pb2
+from command_platform_sdk import ActionServer, ActionSpec, GoalContext, Node, Outcome, ServiceSpec
+from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
 from device_devkit import (
     AdapterContext,
     DeclarationTable,
     DeviceAdapter,
     DeviceInstance,
 )
-from device_manager import DeviceIndex
+from device_manager import DeviceIndex, parse_device_manager_config
 from device_manager.actions import (
     ActionRoute,
     ActionRouteFailure,
@@ -67,6 +68,7 @@ class _CapturedCallbacks:
     on_submit: Callable[[Any], bool] | None = None
     on_cancel: Callable[[Any], bool] | None = None
     on_execute: Callable[[Any], Awaitable[Outcome[Any]]] | None = None
+    limits: dict[str, tuple[int, float]] = field(default_factory=dict[str, tuple[int, float]])
 
 
 class _CapturingNode:
@@ -81,8 +83,11 @@ class _CapturingNode:
         on_submit: Callable[[Any], bool],
         on_cancel: Callable[[Any], bool],
         on_execute: Callable[[Any], Awaitable[Outcome[Any]]],
+        max_goals: int,
+        result_timeout: float,
     ) -> object:
-        del uid, spec
+        del spec
+        self._captured.limits[uid] = (max_goals, result_timeout)
         self._captured.on_submit = on_submit
         self._captured.on_cancel = on_cancel
         self._captured.on_execute = on_execute
@@ -503,7 +508,10 @@ async def test_bound_action_callbacks_validate_and_stop_before_execution() -> No
         index=world.index,
         declarations=world.declarations,
         executor=executor,
+        max_goals=128,
+        result_timeout=12.0,
     )
+    assert captured.limits == {NAVIGATE_UID: (128, 12.0), GENERIC_UID: (128, 12.0)}
     assert set(servers) == {NAVIGATE_UID, GENERIC_UID}
     assert captured.on_submit is not None
     assert captured.on_submit(_goal("UAV-A"))
@@ -551,6 +559,8 @@ def test_bound_action_submission_uses_synchronous_goal_acceptance_gate() -> None
         index=world.index,
         declarations=world.declarations,
         executor=_RecordingExecutor(execute_calls=[], cancel_calls=[]),
+        max_goals=4,
+        result_timeout=60.0,
         accepting=lambda: accepting[0],
     )
     assert captured.on_submit is not None
@@ -705,3 +715,59 @@ async def test_route_action_requires_current_local_pose_frame() -> None:
     assert await _route_failure(world, NAVIGATE_UID, _goal("UAV-NO-POSE")) == "UNSUPPORTED_FRAME"
     assert await _route_failure(world, NAVIGATE_UID, _goal("UAV-GEO")) == "UNSUPPORTED_FRAME"
     assert world.handler_calls == []
+
+
+@pytest.mark.asyncio
+async def test_default_bound_capacity_retains_results_beyond_original_limit() -> None:
+    """One UID keeps more than 64 completed records and does not replay a duplicate."""
+    world = _build_world()
+    config = parse_device_manager_config({})
+    executor = _RecordingExecutor(execute_calls=[], cancel_calls=[])
+
+    class LocalActionNode:
+        def create_action_server(
+            self,
+            uid: str,
+            spec: ActionSpec[Any, Any, Any],
+            **kwargs: Any,
+        ) -> ActionServer[Any, Any, Any]:
+            return ActionServer(
+                uid=uid,
+                spec=spec,
+                loop=asyncio.get_running_loop(),
+                on_close=lambda: None,
+                **kwargs,
+            )
+
+    servers = bind_action_servers(
+        node=cast(Node, LocalActionNode()),
+        index=world.index,
+        declarations=world.declarations,
+        executor=executor,
+        max_goals=config.action_max_goals,
+        result_timeout=config.action_result_timeout_s,
+    )
+    server = servers[NAVIGATE_UID]
+    assert server.max_goals == 4096
+    assert server.result_timeout == 3600.0
+    ids = [uuid4() for _ in range(65)]
+    goals = [
+        _goal("UAV-A") if index % 2 == 0 else _goal("UAV-B", target=_local_target("map1", 1.0, 2.0))
+        for index in range(65)
+    ]
+    try:
+        for goal_id, goal in zip(ids, goals, strict=True):
+            reply = server.submit_goal(goal_id, goal)
+            assert reply.decision == action_pb2.SUBMIT_DECISION_ACCEPTED
+            result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=2.0)
+            assert result is not None
+            assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert server.goal_count == 65
+        duplicate = server.submit_goal(ids[0], goals[0])
+        assert duplicate.decision == action_pb2.SUBMIT_DECISION_ACCEPTED
+        assert duplicate.reason == "DUPLICATE"
+        assert server.goal_result(ids[0]) is not None
+        assert len(executor.execute_calls) == 65
+    finally:
+        for bound_server in servers.values():
+            await bound_server.close()

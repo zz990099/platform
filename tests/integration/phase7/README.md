@@ -71,7 +71,7 @@ uv run --locked pytest -q tests/integration/phase7/test_mixed_run.py \
 - `observations.py` 只解析脱敏报告中的本轮入队、资源事件、活动引用、停止请求、待核实 Claim 和关闭状态，并转换为明确断言。
 - P7-02 的测试专用能力包括 Task Control 手动时钟、ActionServer 虚拟结果时钟与 `TAG_CANCEL_REPLY_UNKNOWN=19`；这些开关只在测试 worker 中启用，生产服务不接受测试参数。
 - `site_driver.py` 统一 P7 HTTP、控制文件和时钟助手；A7-05 复用 Phase 4 三进程夹具，新增 `a7_05_dual_claims` 客户端场景。
-- P7-04 可通过 `phase7_site` 设置 `task_control_max_tasks`、`action_max_goals`、`gateway_metrics`、`gateway_faults` 与 `queue_capacity`；`phase6_site_worker.py --action-max-goals` 只降低测试进程 ActionServer 容量，`phase6_gateway_worker.py --faults` 只提供慢连接发送暂停、漏终态和单次资源查询失败，生产入口不增加调试接口。
+- P7-04 可通过 `phase7_site` 设置 `task_control_max_tasks`、`action_max_goals`、`gateway_metrics`、`gateway_faults` 与 `queue_capacity`；`phase6_site_worker.py --action-max-goals` 通过正式 DeviceManagerConfig 设置测试进程容量，不再覆盖 SDK 创建参数，`phase6_gateway_worker.py --faults` 只提供慢连接发送暂停、漏终态和单次资源查询失败，生产入口不增加调试接口。
 - P7-05 复用 `phase7_site` 和 `Phase6Site` 的测试进程控制方法。`phase6_site_worker.py` 的 `attempt-close` 只在测试进程直接调用真实 `DeviceManagerRuntime.close()` 并记录拒绝或成功；A7-09 使用临时 mTLS CA、角色证书和默认拒绝 ACL，不提交凭据，不改变正式服务入口。
 - P7-06 的 `phase7_site(real_time=True)` 向 Device Manager 与 Task Control 测试 worker 传入 `--real-clock`：Mock 使用进程单调时钟和 `asyncio.sleep`，不启动虚拟推进命令，不启用故障注入或虚拟 Action 时钟。A7-10 使用正常配置 `max_tasks=64`、结果/资源保留 60 秒和 Gateway 队列 128；真实时间、页面交互和清理步骤不得替换为缩短时长或拼接短跑。
 
@@ -108,7 +108,7 @@ P7-01 复用既有真实浏览器脚本，先用无故障路径证明观察与�
 ## P7-06 A7-10 真实连续混合运行
 
 - `test_mixed_run.py -m phase7_soak` 启动真实 Router、三设备服务、Gateway 和两个独立 Playwright 页面。控制端使用服务单调时钟，连续观察满 3600 秒；禁止虚拟 tick、故障注入和缩短时长参数。
-- 正常 ActionServer 默认 `max_goals=64` 且终态结果保留 3600 秒，所以长测固定为每 5 分钟一轮：在约 0、60、120、180、240 秒依次投放成功导航、取消、冲突持有、冲突检查和再次导航，共 60 个观察 Goal，加预热 1 个仍低于上限。Phase 7 Task Control 测试 worker 用速度 0.11–0.29 m/s 编码故障标签 1–19，长测必须避开该区间；冲突持有固定使用 0.5 m/s 和 42 米径向目标，约 84 秒完成，使 60 秒后的冲突检查仍在执行期，其他操作使用 1.0/1.5 m/s。不能用短周期突发负载把正常运行打满容量或误触测试故障。
+- 原已验收候选使用 SDK 默认 `max_goals=64`、终态结果保留 3600 秒。Device Manager 收尾修复后正常默认配置为 4096 条 / 3600 秒（见[设备设计](../../../docs/design/1.3.device-manager.md)）；保留 A7-10 每 5 分钟一轮的业务观察节奏：在约 0、60、120、180、240 秒依次投放成功导航、取消、冲突持有、冲突检查和再次导航，共 60 个观察 Goal，加预热 1 个。该场景不代表容量上限或更高吞吐已验收。Phase 7 Task Control 测试 worker 用速度 0.11–0.29 m/s 编码故障标签 1–19，长测必须避开该区间；冲突持有固定使用 0.5 m/s 和 42 米径向目标，约 84 秒完成，使 60 秒后的冲突检查仍在执行期，其他操作使用 1.0/1.5 m/s。不能用短周期突发负载把正常运行打满容量或误触测试故障。
 - 主页面在 map1 观察 UAV/ROBOT/DOG，随后通过真实表单反复执行：导航成功、执行中取消、异任务冲突零入队并允许原任务完成、释放后的重新获准。选点先“显示全部”并点击空白象限，再填写精确目标 X/Y，避免点击中心命中设备图标。
 - 第二页独立连接 Gateway，循环执行正常接收、暂缓服务端到页面帧的转发后恢复，以及断开并重连；每轮查看活动任务，核对 revision 不回退且额外任务 POST 为 0。
 - 控制端每 60 秒记录任务、资源、Gateway 队列/连接、站点进程与浏览器进程树 CPU/RSS，写入 `samples.csv`；浏览器与控制端共同写入 `events.jsonl`，并生成 `run.json`、`browser-result.json`、`browser-junit.xml`、`playwright.log`、失败 trace/截图、服务日志和 `summary.md`。

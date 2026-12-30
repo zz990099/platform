@@ -376,6 +376,8 @@ class DeviceManagerRuntime:
                             index=index,
                             declarations=declarations,
                             executor=action_executor,
+                            max_goals=config.action_max_goals,
+                            result_timeout=config.action_result_timeout_s,
                             accepting=lambda: goal_gate.accepting,
                         )
                     )

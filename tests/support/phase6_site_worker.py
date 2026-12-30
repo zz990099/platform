@@ -11,7 +11,7 @@ import signal
 import sys
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -852,9 +852,6 @@ async def _run_device_manager(
         ) -> Any:
             if action_clock:
                 kwargs["clock"] = scheduler.now
-                kwargs["result_timeout"] = action_result_timeout_s
-            if action_max_goals is not None:
-                kwargs["max_goals"] = action_max_goals
             server = original_create_action_server(self, *args, **kwargs)
             uid = getattr(server, "uid", None)
             max_goals = getattr(server, "max_goals", None)
@@ -1070,8 +1067,13 @@ async def _run_device_manager(
             await asyncio.sleep(0.01)
 
     try:
+        config = load_device_manager_config(config_path)
+        if action_clock:
+            config = replace(config, action_result_timeout_s=action_result_timeout_s)
+        if action_max_goals is not None:
+            config = replace(config, action_max_goals=action_max_goals)
         runtime = await DeviceManagerRuntime.start(
-            load_device_manager_config(config_path),
+            config,
             session=session,
             site_id=site_id,
         )
