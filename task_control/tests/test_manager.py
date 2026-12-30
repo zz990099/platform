@@ -1090,7 +1090,22 @@ async def test_retention_uses_monotonic_stop_time_and_reclaims_unknown_terminals
         assert retained[terminal.summary.task_id].HasField("finished_at")
         assert not _stop(harness.manager, unknown_record, task_pb2.TASK_STATUS_SUCCEEDED)
 
+        lookup = task_control_pb2.GetTaskRequest(request_id="unknown")
+        assert harness.manager.get(lookup).task.summary == retained[unknown.summary.task_id]
+        for invalid in (
+            task_control_pb2.GetTaskRequest(request_id=" "),
+            task_control_pb2.GetTaskRequest(request_id="active", task_id=active.summary.task_id),
+            task_control_pb2.GetTaskRequest(request_id="unknown", refresh_result=True),
+        ):
+            with pytest.raises(TaskControlError) as rejected:
+                harness.manager.get(invalid)
+            assert rejected.value.reason is TaskControlReason.INVALID_REQUEST
+
         harness.clock.monotonic_value = 110.0
+        with pytest.raises(TaskControlError) as missing:
+            harness.manager.get(lookup)
+        assert missing.value.reason is TaskControlReason.TASK_NOT_FOUND
+        assert len(harness.client.send_calls) == 3
         assert [
             item.task_type
             for item in harness.manager.list_task_types(

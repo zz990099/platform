@@ -171,7 +171,7 @@ test('W02/W07/W09/W10/W11 submits with real pointer, guards double click, tracks
   await expect(deviceDetails(page).getByRole('button', { name: '开始导航' })).toHaveCount(0);
 });
 
-test('W07 keeps an unknown receipt and reuses the exact request only after manual verification', async ({
+test('W07 keeps an unknown receipt and only performs a read on manual verification', async ({
   page,
 }) => {
   const gateway = new MockGateway();
@@ -181,13 +181,11 @@ test('W07 keeps an unknown receipt and reuses the exact request only after manua
     status: 'PENDING',
     revision: '1',
   });
-  gateway.submitResponses.push(
-    {
-      status: 504,
-      body: { code: 'GATEWAY_TIMEOUT', message: 'submission timed out' },
-    },
-    { status: 202, body: recoveredInfo },
-  );
+  gateway.submitResponses.push({
+    status: 504,
+    body: { code: 'GATEWAY_TIMEOUT', message: 'submission timed out' },
+  });
+  gateway.lookupResponse = recoveredInfo;
   gateway.taskDetails.set(taskId, recoveredInfo);
 
   await page.goto('/');
@@ -210,8 +208,8 @@ test('W07 keeps an unknown receipt and reuses the exact request only after manua
   }
   await expect(page.getByText(`request_id：${original.request_id}`)).toBeVisible();
 
-  await page.getByRole('button', { name: '确认同次运行并按原请求核实' }).click();
+  await page.getByRole('button', { name: '只读核实原请求' }).click();
   await expect(taskDetails(page)).toBeVisible();
-  expect(gateway.submittedRequests).toHaveLength(2);
-  expect(gateway.submittedRequests[1]).toEqual(original);
+  expect(gateway.submittedRequests).toHaveLength(1);
+  expect(gateway.verifiedRequestIds).toEqual([original.request_id]);
 });

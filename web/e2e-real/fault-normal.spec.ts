@@ -47,7 +47,6 @@ test('P6-09 W04/W07/W10 real-site HTTP receipt truncation, stop-unconfirmed clea
 
   let postAttempts = 0;
   let originalRequest: SubmitTaskRequest | null = null;
-  let verifiedRequest: SubmitTaskRequest | null = null;
   let upstreamTaskId: string | null = null;
   let upstreamStatus: number | null = null;
   await page.route('**/api/v1/tasks', async (route) => {
@@ -65,9 +64,6 @@ test('P6-09 W04/W07/W10 real-site HTTP receipt truncation, stop-unconfirmed clea
       upstreamTaskId = (raw as TaskInfo).summary.task_id;
       await route.abort('failed');
       return;
-    }
-    if (postAttempts === 2) {
-      verifiedRequest = body;
     }
     await route.continue();
   });
@@ -100,11 +96,10 @@ test('P6-09 W04/W07/W10 real-site HTTP receipt truncation, stop-unconfirmed clea
   await readRefresh;
   expect(postAttempts).toBe(1);
 
-  await page.getByRole('button', { name: '确认同次运行并按原请求核实' }).click();
+  await page.getByRole('button', { name: '只读核实原请求' }).click();
   await expect(taskDetails(page)).toBeVisible();
   await expect(taskDetails(page).getByText(truncatedTaskId)).toBeVisible();
-  expect(postAttempts).toBe(2);
-  expect(verifiedRequest).toEqual(originalRequest);
+  expect(postAttempts).toBe(1);
 
   writeSignal(`start-${truncatedTaskId}.json`, { task_id: truncatedTaskId });
   await waitForMarker(`started-${truncatedTaskId}.json`);

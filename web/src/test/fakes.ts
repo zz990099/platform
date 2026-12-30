@@ -51,6 +51,7 @@ export class FakeGatewayApi implements GatewayApi {
   public tasks: TaskListResponse = taskListFixture;
   public taskDetails = new Map<string, TaskInfo>();
   public deviceDetails = new Map<string, DevicesResponse['devices'][number]>();
+  public verifiedRequestIds: string[] = [];
   public submittedRequests: SubmitTaskRequest[] = [];
   public cancelledTaskIds: string[] = [];
   public refreshedTaskIds: string[] = [];
@@ -61,6 +62,7 @@ export class FakeGatewayApi implements GatewayApi {
     getTaskTypes: 0,
     listTasks: 0,
     getTask: 0,
+    getTaskByRequestId: 0,
     submitTask: 0,
     cancelTask: 0,
     refreshTaskResult: 0,
@@ -150,6 +152,14 @@ export class FakeGatewayApi implements GatewayApi {
       ...detail,
       summary: { ...detail.summary, task_id: taskId },
     });
+  }
+
+  public getTaskByRequestId(requestId: string): Promise<TaskInfo> {
+    this.calls.getTaskByRequestId += 1;
+    this.verifiedRequestIds.push(requestId);
+    return (
+      this.consumeDeferred<TaskInfo>('getTaskByRequestId') ?? Promise.resolve(finishedTaskFixture)
+    );
   }
 
   public submitTask(request: SubmitTaskRequest, signal?: AbortSignal): Promise<TaskInfo> {

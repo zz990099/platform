@@ -27,6 +27,8 @@ message SubmitTaskResponse {
 message GetTaskRequest {
   string task_id = 1;
   bool refresh_result = 2;
+  // Set exactly one ID. Lookup by request_id is read-only and cannot refresh.
+  string request_id = 3;
 }
 
 message GetTaskResponse {

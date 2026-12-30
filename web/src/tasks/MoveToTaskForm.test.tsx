@@ -220,7 +220,7 @@ describe('MoveToTaskForm', () => {
     expect(screen.getByText('gateway timeout')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '确认发送' })).toBeDisabled();
     expect(screen.getByText('存在未确认的提交，请先人工核实')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: '确认同次运行并按原请求核实' }));
+    fireEvent.click(screen.getByRole('button', { name: '只读核实原请求' }));
     fireEvent.click(screen.getByRole('button', { name: '关闭未知提示（不重发）' }));
     expect(onVerifyPending).toHaveBeenCalledTimes(1);
     expect(onDismissPending).toHaveBeenCalledTimes(1);

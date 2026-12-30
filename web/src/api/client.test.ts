@@ -25,7 +25,7 @@ function requestUrl(input: RequestInfo | URL): string {
 }
 
 describe('Gateway HTTP client', () => {
-  it('calls all nine HTTP routes without implicit retries', async () => {
+  it('calls all ten HTTP routes without implicit retries', async () => {
     const fetchImpl = vi.fn<typeof fetch>((input, init) => {
       const url = requestUrl(input);
       if (url.endsWith('/api/v1/frames')) {
@@ -56,6 +56,10 @@ describe('Gateway HTTP client', () => {
         expect(init?.method).toBe('POST');
         return Promise.resolve(jsonResponse(finishedTaskFixture));
       }
+      if (url.endsWith('/api/v1/tasks/by-request/req-1')) {
+        expect(init?.method ?? 'GET').toBe('GET');
+        return Promise.resolve(jsonResponse(finishedTaskFixture));
+      }
       if (url.endsWith('/api/v1/tasks/task-1')) {
         return Promise.resolve(jsonResponse(finishedTaskFixture));
       }
@@ -73,6 +77,7 @@ describe('Gateway HTTP client', () => {
     await expect(
       api.listTasks({ status: 'RUNNING', task_type: 'move_to', limit: 5 }),
     ).resolves.toEqual(taskListFixture);
+    await expect(api.getTaskByRequestId('req-1')).resolves.toEqual(finishedTaskFixture);
     await expect(api.getTask('task-1')).resolves.toEqual(finishedTaskFixture);
     await expect(
       api.submitTask({
@@ -90,7 +95,7 @@ describe('Gateway HTTP client', () => {
     expect(taskListCall?.[0] === undefined ? undefined : requestUrl(taskListCall[0])).toBe(
       '/api/v1/tasks?status=RUNNING&task_type=move_to&limit=5',
     );
-    expect(fetchImpl).toHaveBeenCalledTimes(9);
+    expect(fetchImpl).toHaveBeenCalledTimes(10);
   });
 
   it('omits zero limits and maps structured HTTP errors', async () => {

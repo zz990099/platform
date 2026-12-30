@@ -37,6 +37,7 @@ class ActionRoute:
     uid: str
     spec: ActionSpec[Any, Any, Any]
     instance: DeviceInstance
+    session_generation: int
     handler: _DeviceActionHandler
 
 
@@ -90,18 +91,22 @@ async def route_action(
     if state_failure is not None:
         return state_failure
 
+    generation = instance.session_generation
     validation_failure = await _validate_action_parameters(
         uid=uid,
         goal=goal,
         instance=instance,
         state=state,
     )
+    if instance.session_generation != generation:
+        return ActionRouteFailure("DEVICE_OFFLINE")
     if validation_failure is not None:
         return validation_failure
     return ActionRoute(
         uid=uid,
         spec=instance.action_spec(uid),
         instance=instance,
+        session_generation=generation,
         handler=instance.action_handler(uid),
     )
 
@@ -127,6 +132,8 @@ def recheck_action_route(
     current = index.get(route.instance.device_id)
     if current is not route.instance:
         return ActionRouteFailure("DEVICE_NOT_FOUND")
+    if route.instance.session_generation != route.session_generation:
+        return ActionRouteFailure("DEVICE_OFFLINE")
     state = index.get_state(route.instance.device_id)
     if state is None:
         return ActionRouteFailure("DEVICE_OFFLINE")

@@ -60,6 +60,8 @@ export class MockGateway {
     readFixture<TaskFixtureDocument>('tasks.json').running_task_response;
   public readonly finishedTask =
     readFixture<TaskFixtureDocument>('tasks.json').finished_task_response;
+  public readonly verifiedRequestIds: string[] = [];
+  public lookupResponse: TaskInfo | null = null;
   public readonly submittedRequests: SubmitTaskRequest[] = [];
   public readonly cancelledTaskIds: string[] = [];
   public readonly refreshedTaskIds: string[] = [];
@@ -152,6 +154,12 @@ export class MockGateway {
         body: this.withTaskId(this.finishedTask, taskId),
       };
       await jsonResponse(route, response.status, response.body);
+      return;
+    }
+
+    if (method === 'GET' && url.pathname.startsWith('/api/v1/tasks/by-request/')) {
+      this.verifiedRequestIds.push(url.pathname.slice('/api/v1/tasks/by-request/'.length));
+      await jsonResponse(route, this.lookupResponse === null ? 404 : 200, this.lookupResponse);
       return;
     }
 

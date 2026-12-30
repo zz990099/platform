@@ -433,7 +433,7 @@ describe('Workbench page states', () => {
     unmount();
   });
 
-  it('preserves an unknown submission and only reuses the exact request after manual confirmation', async () => {
+  it('preserves an unknown submission and verifies by ID without resubmitting', async () => {
     const api = new FakeGatewayApi();
     const { unmount } = await readyWorkbench(api);
     await beginUavPicking();
@@ -458,7 +458,16 @@ describe('Workbench page states', () => {
     }
     expect(useWorkbenchStore.getState().pendingSubmission).toBe(originalRequest);
 
-    const secondSubmit = api.deferNext('submitTask');
+    const lookup = vi.spyOn(api, 'getTaskByRequestId');
+    for (const error of [new ApiError(404, 'TASK_NOT_FOUND', 'expired'), new Error('offline')]) {
+      lookup.mockRejectedValueOnce(error);
+      fireEvent.click(screen.getByRole('button', { name: '只读核实原请求' }));
+      await waitFor(() => expect(useWorkbenchStore.getState().submissionInFlight).toBe(false));
+      expect(screen.getByText(/无法核实原请求/)).toBeInTheDocument();
+      expect(useWorkbenchStore.getState().pendingSubmission).toBe(originalRequest);
+      expect(api.calls.submitTask).toBe(1);
+    }
+    const verification = api.deferNext('getTaskByRequestId');
     const taskId = '22222222-2222-4222-8222-222222222222';
     const submittedTask = {
       ...runningTaskFixture,
@@ -469,12 +478,12 @@ describe('Workbench page states', () => {
       },
     };
     api.taskDetails.set(taskId, submittedTask);
-    fireEvent.click(screen.getByRole('button', { name: '确认同次运行并按原请求核实' }));
-    expect(api.calls.submitTask).toBe(2);
-    expect(api.submittedRequests[1]).toBe(originalRequest);
+    fireEvent.click(screen.getByRole('button', { name: '只读核实原请求' }));
+    expect(api.calls.submitTask).toBe(1);
+    expect(api.verifiedRequestIds).toEqual([originalRequest.request_id]);
 
     await act(async () => {
-      secondSubmit.resolve(submittedTask);
+      verification.resolve(submittedTask);
       await flushMicrotasks();
     });
     expect(await screen.findByText('任务详情')).toBeInTheDocument();

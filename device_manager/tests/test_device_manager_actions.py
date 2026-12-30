@@ -426,6 +426,23 @@ def test_validate_action_submission_rejects_empty_or_blank_identifiers() -> None
 
 
 @pytest.mark.asyncio
+async def test_reconnect_during_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A successful limits lookup from a previous session cannot authorize dispatch."""
+    world = _build_world()
+
+    async def reconnect(**_kwargs: object) -> None:
+        world.online_a.advance_session_generation()
+
+    monkeypatch.setattr("device_manager.actions._validate_action_parameters", reconnect)
+    result = await route_action(
+        NAVIGATE_UID,
+        _goal("UAV-A", target=_local_target("map2", 2.0, 3.0), speed_mps=1.5),
+        index=world.index,
+    )
+    assert result == ActionRouteFailure("DEVICE_OFFLINE")
+
+
+@pytest.mark.asyncio
 async def test_route_action_routes_each_adapter_config_to_its_handler() -> None:
     """One merged Action UID routes each device to its configured handler and limits."""
     world = _build_world()
@@ -576,6 +593,7 @@ def test_recheck_action_route_rejects_identity_state_and_support_changes() -> No
         uid=NAVIGATE_UID,
         spec=NAVIGATE_SPEC,
         instance=world.online_a,
+        session_generation=world.online_a.session_generation,
         handler=world.online_a.action_handler(NAVIGATE_UID),
     )
     assert recheck_action_route(route, index=world.index) is None
@@ -586,6 +604,7 @@ def test_recheck_action_route_rejects_identity_state_and_support_changes() -> No
             uid=NAVIGATE_UID,
             spec=NAVIGATE_SPEC,
             instance=unregistered,
+            session_generation=unregistered.session_generation,
             handler=world.online_a.action_handler(NAVIGATE_UID),
         ),
         index=world.index,
@@ -602,6 +621,7 @@ def test_recheck_action_route_rejects_identity_state_and_support_changes() -> No
             uid=NAVIGATE_UID,
             spec=NAVIGATE_SPEC,
             instance=unobserved,
+            session_generation=unobserved.session_generation,
             handler=world.online_a.action_handler(NAVIGATE_UID),
         ),
         index=world.index,
@@ -630,6 +650,7 @@ def test_recheck_action_route_rejects_identity_state_and_support_changes() -> No
             uid=NAVIGATE_UID,
             spec=NAVIGATE_SPEC,
             instance=world.unsupported_a,
+            session_generation=world.unsupported_a.session_generation,
             handler=world.online_a.action_handler(NAVIGATE_UID),
         ),
         index=world.index,

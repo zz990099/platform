@@ -204,6 +204,10 @@ class TaskService:
         )
         return encoded
 
+    async def get_task_by_request(self, request_id: str) -> TaskInfoJson:
+        """Look up a retained submission without creating or refreshing a task."""
+        return await self._get_snapshot(task_control_pb2.GetTaskRequest(request_id=request_id))
+
     async def get_task(self, task_id: str, *, refresh_result: bool) -> TaskInfoJson:
         """Read one task snapshot, optionally requesting one explicit result-wait refresh."""
         normalized_task_id = self._require_task_id(task_id)
@@ -211,7 +215,10 @@ class TaskService:
             task_id=normalized_task_id,
             refresh_result=refresh_result,
         )
-        if refresh_result:
+        return await self._get_snapshot(request)
+
+    async def _get_snapshot(self, request: task_control_pb2.GetTaskRequest) -> TaskInfoJson:
+        if request.refresh_result:
             timeout_code = "TASK_REFRESH_TIMEOUT"
             unavailable_code = "TASK_REFRESH_UNAVAILABLE"
             failed_code = "TASK_REFRESH_FAILED"
@@ -229,7 +236,7 @@ class TaskService:
         )
         return self._encode_task_info(
             response.task,
-            expected_task_id=normalized_task_id,
+            expected_task_id=request.task_id or None,
             invalid_code="INVALID_TASK_RESPONSE",
         )
 

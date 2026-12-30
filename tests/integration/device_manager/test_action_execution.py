@@ -712,3 +712,36 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         )
         await world.release_control(solo_allowed)
         assert world.store.active_snapshot() == frozenset()
+
+
+@pytest.mark.asyncio
+async def test_a407_reconnect_before_acquire_reply(
+    isolated_router: RouterEndpoint, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A held grant cannot carry the old command across a same-frame reconnect."""
+    async with _running_stack(isolated_router, monkeypatch) as world:
+        original = ZenohResourceClaimService.acquire
+        previous = world.instance.session
+        assert previous is not None
+        entries = world.resource_manager.handler_entries
+        release = RESOURCE_SERVICE_BINDINGS.release.uid
+        withdraw = RESOURCE_SERVICE_BINDINGS.withdraw.uid
+        before = entries[release], entries[withdraw]
+
+        async def reconnect(
+            service: ZenohResourceClaimService, claim: resource_pb2.Claim, *, timeout: float
+        ) -> resource_pb2.AcquireResponse:
+            reply = await original(service, claim, timeout=timeout)
+            await world.reset_online(_local_pose("map2", 10.0, 5.0))
+            await _wait_until(lambda: world.instance.session is not previous)
+            return reply
+
+        monkeypatch.setattr(ZenohResourceClaimService, "acquire", reconnect)
+        handle = await world.action_client.send_goal(_goal("reconnect"), timeout=_TEST_TIMEOUT_S)
+        assert handle.accepted
+        assert await handle.result(timeout=_TEST_TIMEOUT_S) == Outcome.aborted("DEVICE_OFFLINE")
+        assert world.instance.session is not None and previous.closed
+        assert world.enqueue_calls == []
+        assert world.store.active_snapshot() == frozenset()
+        entries = world.resource_manager.handler_entries
+        assert (entries[release], entries[withdraw]) == (before[0] + 1, before[1])
