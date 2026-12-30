@@ -365,6 +365,8 @@ async def _running_stack(
                 index=index,
                 declarations=declarations,
                 executor=executor,
+                max_goals=64,
+                result_timeout=3600.0,
             )
 
         try:
