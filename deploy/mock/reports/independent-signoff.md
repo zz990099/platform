@@ -4,6 +4,8 @@
 临时补装运行依赖或依赖开发者口头补充步骤。发现上述情况时，本轮签收必须判为 `FAIL`，
 修订交付物后再由独立人员重新验证受影响步骤。
 
+本模板只用于完整外场交付的 A8-08；当前阶段的本机部署、本机浏览器和三台 Mock 设备验收不要求独立人员签收。
+
 ## 签收身份与环境
 
 | 字段 | 记录 |
@@ -40,7 +42,7 @@
 | 离线导入 | `docker load --input command-platform.tar` | | |
 | 安装前预检 | `bash bin/preflight` | | |
 | 启动 | `docker compose --env-file .env -f compose.yaml up -d --no-build --pull never` | | |
-| 五进程状态 | `docker compose ... exec -T command-platform supervisorctl status </dev/null` | | |
+| 五进程状态 | `docker compose ... exec -T command-platform /usr/bin/supervisorctl -c /etc/command-platform/supervisord.conf status </dev/null` | | |
 | 站点就绪 | `bash bin/status --wait 60` | | |
 | 本机浏览器访问 | `http://127.0.0.1:<port>` | | |
 | 默认异机不可达 | 第二台主机访问部署主机局域网地址 | | |
