@@ -6,11 +6,14 @@
 
 ```bash
 docker compose --env-file .env -f compose.yaml ps
-docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status </dev/null
+docker compose --env-file .env -f compose.yaml exec -T command-platform \
+  /usr/bin/supervisorctl -c /etc/command-platform/supervisord.conf status </dev/null
 docker compose --env-file .env -f compose.yaml exec -T command-platform /opt/platform/bin/check-site </dev/null
 bash bin/status --wait 0
 docker compose --env-file .env -f compose.yaml logs --no-color command-platform
 ```
+
+Supervisor 配置固定在 `/etc/command-platform/supervisord.conf`，手工调用 `supervisorctl` 必须显式传 `-c`；省略该参数会访问默认 `/var/run/supervisor.sock` 并报错。
 
 镜像内部 `check-site` 返回非零时，`stderr` 给出具体配置、权限、进程、就绪记录或只读接口失败原因。`bin/status` 将常见结果归类为 `STARTING`、`UNREADY`、`DRAINING`、`FAULT` 或 `ERROR`。
 

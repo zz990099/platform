@@ -402,3 +402,29 @@ def test_handover_templates_cover_same_candidate_matrix_and_external_signoff() -
     assert "实际候选镜像" in evidence
     assert "A8-08" in signoff
     assert "独立人员" in signoff
+
+
+def test_phase8_docs_match_local_scope_and_configured_supervisor_socket() -> None:
+    """Current deployment guides describe the local Mock scope and correct socket."""
+    supervisor_docs = (
+        DEPLOY / "README.md",
+        DEPLOY / "guide" / "operations.md",
+        DEPLOY / "guide" / "diagnostics.md",
+        DEPLOY / "reports" / "independent-signoff.md",
+        ROOT / "docs" / "design" / "1.9.mock-delivery.md",
+        ROOT / "docs" / "development" / "8.phase8-implementation.md",
+    )
+    for doc in supervisor_docs:
+        text = doc.read_text(encoding="utf-8")
+        assert "exec -T command-platform supervisorctl status" not in text
+        if "supervisorctl" in text:
+            assert "/usr/bin/supervisorctl -c /etc/command-platform/supervisord.conf" in text
+
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    assert "当前阶段" in readme
+    assert "本机单容器部署、本机浏览器访问与三台 Mock 设备" in readme
+    assert "完整 Phase 8 外场交付项" in readme
+
+    summary = (DEPLOY / "reports" / "verification-summary.md").read_text(encoding="utf-8")
+    assert "当前本机 Mock 阶段" in summary
+    assert "当前阶段不要求" in summary

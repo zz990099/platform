@@ -2,12 +2,15 @@
 
 本说明适用于已通过 [安装前检查](../README.md) 的单容器 Mock 站点。首次准备凭据见 [身份材料说明](site-secrets.md)，异常处理见 [诊断说明](diagnostics.md)。
 
+当前阶段只要求本机部署、本机浏览器访问和三台 Mock 设备；下文的可信局域网异机访问属于扩展配置。
+
 ## 启动与只读确认
 
 ```bash
 docker compose --env-file .env -f compose.yaml up -d --no-build --pull never
 docker compose --env-file .env -f compose.yaml ps
-docker compose --env-file .env -f compose.yaml exec -T command-platform supervisorctl status </dev/null
+docker compose --env-file .env -f compose.yaml exec -T command-platform \
+  /usr/bin/supervisorctl -c /etc/command-platform/supervisord.conf status </dev/null
 bash bin/status --wait 60
 ```
 

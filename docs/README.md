@@ -1,10 +1,10 @@
 # 指控调度平台文档
 
-**v1.2 · 2026-12-29 · Phase 1–8 设计已冻结 · Phase 1–6 已交付 · Phase 7 P7-01–05 已交付，P7-06 待实施 · Phase 8 实施中**
+**v1.2 · 2026-12-30 · Phase 1–8 已实施 · 当前阶段本机 Mock 验收完成 · 原完整外场扩展项未执行**
 
-首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。后续按 [Phase 1 计划](development/1.phase1-implementation.md) 分 PR 实施。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
+首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。Phase 1–8 已实施；Phase 1–7 工程验收完成，Phase 8 当前本机 Mock 阶段验收通过，原完整外场扩展项未执行；各阶段当前状态以对应实施记录为准。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
 
-先读[总体设计](design/1.command-platform.md)，再按下表定位工作。当前验证结论以 [Phase 0 实测报告](records/phase0/0.phase0-validation.md) 为准。Z1 单次长等待、Z2 有界入口、Z3 标准生成均已有技术证据。Z4 原方案未通过，双入口对照 33/33 符合预期，已采纳为设计基线。真实服务与候选站点仍须复验。
+先读[总体设计](design/1.command-platform.md)，再按下表定位工作。当前验证结论以 [Phase 0 实测报告](records/phase0/0.phase0-validation.md) 为准。Z1 单次长等待、Z2 有界入口、Z3 标准生成均已有技术证据；Z4 原方案未通过，双入口对照 33/33 符合预期，并已在 P3-04/A7-09 和 P8 本机交付验收中复验。当前阶段只要求本机单容器部署、本机浏览器访问和三台 Mock 设备；原完整外场扩展项 A8-01、真实异机 A8-03/A8-06、A8-08 未执行。
 
 ## 1. 目录索引
 
