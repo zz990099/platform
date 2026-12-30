@@ -98,7 +98,7 @@ def _invalid_json_text(name: str) -> str:
 async def test_task_routes_cover_all_operations_and_openapi_models(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """P6-03: six task operations work and OpenAPI exposes all nine operations."""
+    """P6-03: seven task operations work and OpenAPI exposes all ten operations."""
     platform = FakeGatewayPlatform(
         task_summaries=[
             make_task_summary(
@@ -134,6 +134,14 @@ async def test_task_routes_cover_all_operations_and_openapi_models(
         assert [task["revision"] for task in listed] == ["9007199254740993"]
         assert listed[0]["status"] == "UNKNOWN"
 
+        request_id = platform.submit_requests[0].request_id
+        platform.get_task_infos[request_id] = make_task_info(task_id=TASK_ID)
+        lookup = await client.get(f"/api/v1/tasks/by-request/{request_id}")
+        assert lookup.status_code == 200
+        assert lookup.json()["summary"]["task_id"] == TASK_ID
+        assert platform.get_requests[-1] == task_control_pb2.GetTaskRequest(request_id=request_id)
+        assert len(platform.submit_requests) == 1
+
         detail_response = await client.get(f"/api/v1/tasks/{TASK_ID}")
         assert detail_response.status_code == 200
         assert detail_response.json()["summary"]["status"] == "RUNNING"
@@ -159,6 +167,7 @@ async def test_task_routes_cover_all_operations_and_openapi_models(
         "/api/v1/devices/{device_id}",
         "/api/v1/task-types",
         "/api/v1/tasks",
+        "/api/v1/tasks/by-request/{request_id}",
         "/api/v1/tasks/{task_id}",
         "/api/v1/tasks/{task_id}/cancel",
         "/api/v1/tasks/{task_id}/refresh-result",
@@ -169,7 +178,7 @@ async def test_task_routes_cover_all_operations_and_openapi_models(
         for method in item
         if method in {"get", "post", "put", "patch", "delete"}
     }
-    assert len(operations) == 9
+    assert len(operations) == 10
     assert ("/api/v1/tasks", "post") in operations
     assert ("/api/v1/tasks/{task_id}/cancel", "post") in operations
     assert ("/api/v1/tasks/{task_id}/refresh-result", "post") in operations
@@ -398,6 +407,10 @@ async def test_task_route_errors_return_structured_bodies_and_never_retry(
         assert missing.status_code == 404
         assert missing.json() == {"code": "TASK_NOT_FOUND", "message": "task not found"}
         assert len(platform.get_requests) == 1
+        lookup = await client.get(f"/api/v1/tasks/by-request/{TASK_ID}")
+        assert lookup.status_code == 404
+        assert lookup.json()["code"] == "TASK_NOT_FOUND"
+        assert platform.get_requests[-1] == task_control_pb2.GetTaskRequest(request_id=TASK_ID)
 
         platform.cancel_task_error = ServiceTimeoutError(visible_replies=0)
         timed_out = await client.post(f"/api/v1/tasks/{TASK_ID}/cancel")

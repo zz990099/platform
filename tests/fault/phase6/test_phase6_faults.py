@@ -82,7 +82,7 @@ async def test_p609_reply_truncation_stop_unconfirmed_and_post_auth_frame_change
 
     truncated = _mapping(e2e["truncated_http"], label="truncated_http")
     truncated_task = cast(str, truncated["task_id"])
-    assert truncated["post_attempts"] == 2
+    assert truncated["post_attempts"] == 1
     assert truncated["upstream_status"] == 202
     assert truncated["conflict_status"] == 409
 

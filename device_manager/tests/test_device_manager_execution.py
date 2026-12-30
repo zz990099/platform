@@ -119,6 +119,7 @@ class _World:
             uid=NAVIGATE_UID,
             spec=NAVIGATE_SPEC,
             instance=self.instance,
+            session_generation=self.instance.session_generation,
             handler=self.instance.action_handler(NAVIGATE_UID),
         )
 
@@ -554,6 +555,19 @@ async def test_post_grant_recheck_execution_and_stop_unconfirmed() -> None:
     assert offline == Outcome.aborted("DEVICE_OFFLINE")
     assert offline_service.release_calls == [_claim().to_proto()]
     assert offline_world.handler_calls == []
+
+    reconnected = _World()
+
+    def reconnect(_claim: resource_pb2.Claim) -> None:
+        reconnected.instance.advance_session_generation()
+
+    service = _FakeResourceService(acquire_on_result=reconnect)
+    result = await _executor(reconnected, service).execute(
+        reconnected.route, cast(GoalContext[Any, Any], _context())
+    )
+    assert result == Outcome.aborted("DEVICE_OFFLINE")
+    assert service.release_calls == [_claim().to_proto()]
+    assert reconnected.handler_calls == []
 
     error_world = _World()
     error_world.handler_error = RuntimeError("device failure")

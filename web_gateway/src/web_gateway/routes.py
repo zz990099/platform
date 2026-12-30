@@ -15,6 +15,7 @@ from web_gateway.models import (
     DevicesResponse,
     FramesResponse,
     IdentifierString,
+    RequestIdString,
     SubmitTaskRequestJson,
     TaskInfoJson,
     TaskListResponse,
@@ -202,6 +203,17 @@ def create_router() -> APIRouter:
     ) -> TaskListResponse:
         _reject_unknown_task_list_query(request)
         return await service.list_tasks(status=status, task_type=task_type, limit=limit)
+
+    @router.get(
+        "/tasks/by-request/{request_id}",
+        response_model=TaskInfoJson,
+        response_model_exclude_none=True,
+    )
+    async def get_task_by_request(
+        request_id: RequestIdString,
+        service: Annotated[TaskService, Depends(get_task_service)],
+    ) -> TaskInfoJson:
+        return await service.get_task_by_request(request_id)
 
     @router.get(
         "/tasks/{task_id}",

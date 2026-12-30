@@ -26,7 +26,7 @@ from command_platform.tasks.v1 import task_pb2 as command__platform_dot_tasks_do
 from google.protobuf import any_pb2 as google_dot_protobuf_dot_any__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,command_platform/tasks/v1/task_control.proto\x12\x19\x63ommand_platform.tasks.v1\x1a$command_platform/tasks/v1/task.proto\x1a\x19google/protobuf/any.proto\"\xd7\x01\n\x0cTaskTypeInfo\x12\x1b\n\ttask_type\x18\x01 \x01(\tR\x08taskType\x12!\n\x0c\x64isplay_name\x18\x02 \x01(\tR\x0b\x64isplayName\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\x12\x1f\n\x0bparams_type\x18\x04 \x01(\tR\nparamsType\x12#\n\rfeedback_type\x18\x05 \x01(\tR\x0c\x66\x65\x65\x64\x62\x61\x63kType\x12\x1f\n\x0bresult_type\x18\x06 \x01(\tR\nresultType\"}\n\x11SubmitTaskRequest\x12\x1d\n\nrequest_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n\ttask_type\x18\x02 \x01(\tR\x08taskType\x12,\n\x06params\x18\x03 \x01(\x0b\x32\x14.google.protobuf.AnyR\x06params\"M\n\x12SubmitTaskResponse\x12\x37\n\x04task\x18\x01 \x01(\x0b\x32#.command_platform.tasks.v1.TaskInfoR\x04task\"P\n\x0eGetTaskRequest\x12\x17\n\x07task_id\x18\x01 \x01(\tR\x06taskId\x12%\n\x0erefresh_result\x18\x02 \x01(\x08R\rrefreshResult\"J\n\x0fGetTaskResponse\x12\x37\n\x04task\x18\x01 \x01(\x0b\x32#.command_platform.tasks.v1.TaskInfoR\x04task\"\xa7\x01\n\x10ListTasksRequest\x12\x42\n\x06status\x18\x01 \x01(\x0e\x32%.command_platform.tasks.v1.TaskStatusH\x00R\x06status\x88\x01\x01\x12 \n\ttask_type\x18\x02 \x01(\tH\x01R\x08taskType\x88\x01\x01\x12\x14\n\x05limit\x18\x03 \x01(\rR\x05limitB\t\n\x07_statusB\x0c\n\n_task_type\"Q\n\x11ListTasksResponse\x12<\n\x05tasks\x18\x01 \x03(\x0b\x32&.command_platform.tasks.v1.TaskSummaryR\x05tasks\",\n\x11\x43\x61ncelTaskRequest\x12\x17\n\x07task_id\x18\x01 \x01(\tR\x06taskId\"M\n\x12\x43\x61ncelTaskResponse\x12\x37\n\x04task\x18\x01 \x01(\x0b\x32#.command_platform.tasks.v1.TaskInfoR\x04task\"\x16\n\x14ListTaskTypesRequest\"V\n\x15ListTaskTypesResponse\x12=\n\x05types\x18\x01 \x03(\x0b\x32\'.command_platform.tasks.v1.TaskTypeInfoR\x05types2\xa8\x04\n\x12TaskControlService\x12i\n\nSubmitTask\x12,.command_platform.tasks.v1.SubmitTaskRequest\x1a-.command_platform.tasks.v1.SubmitTaskResponse\x12`\n\x07GetTask\x12).command_platform.tasks.v1.GetTaskRequest\x1a*.command_platform.tasks.v1.GetTaskResponse\x12\x66\n\tListTasks\x12+.command_platform.tasks.v1.ListTasksRequest\x1a,.command_platform.tasks.v1.ListTasksResponse\x12i\n\nCancelTask\x12,.command_platform.tasks.v1.CancelTaskRequest\x1a-.command_platform.tasks.v1.CancelTaskResponse\x12r\n\rListTaskTypes\x12/.command_platform.tasks.v1.ListTaskTypesRequest\x1a\x30.command_platform.tasks.v1.ListTaskTypesResponseb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n,command_platform/tasks/v1/task_control.proto\x12\x19\x63ommand_platform.tasks.v1\x1a$command_platform/tasks/v1/task.proto\x1a\x19google/protobuf/any.proto\"\xd7\x01\n\x0cTaskTypeInfo\x12\x1b\n\ttask_type\x18\x01 \x01(\tR\x08taskType\x12!\n\x0c\x64isplay_name\x18\x02 \x01(\tR\x0b\x64isplayName\x12 \n\x0b\x64\x65scription\x18\x03 \x01(\tR\x0b\x64\x65scription\x12\x1f\n\x0bparams_type\x18\x04 \x01(\tR\nparamsType\x12#\n\rfeedback_type\x18\x05 \x01(\tR\x0c\x66\x65\x65\x64\x62\x61\x63kType\x12\x1f\n\x0bresult_type\x18\x06 \x01(\tR\nresultType\"}\n\x11SubmitTaskRequest\x12\x1d\n\nrequest_id\x18\x01 \x01(\tR\trequestId\x12\x1b\n\ttask_type\x18\x02 \x01(\tR\x08taskType\x12,\n\x06params\x18\x03 \x01(\x0b\x32\x14.google.protobuf.AnyR\x06params\"M\n\x12SubmitTaskResponse\x12\x37\n\x04task\x18\x01 \x01(\x0b\x32#.command_platform.tasks.v1.TaskInfoR\x04task\"o\n\x0eGetTaskRequest\x12\x17\n\x07task_id\x18\x01 \x01(\tR\x06taskId\x12%\n\x0erefresh_result\x18\x02 \x01(\x08R\rrefreshResult\x12\x1d\n\nrequest_id\x18\x03 \x01(\tR\trequestId\"J\n\x0fGetTaskResponse\x12\x37\n\x04task\x18\x01 \x01(\x0b\x32#.command_platform.tasks.v1.TaskInfoR\x04task\"\xa7\x01\n\x10ListTasksRequest\x12\x42\n\x06status\x18\x01 \x01(\x0e\x32%.command_platform.tasks.v1.TaskStatusH\x00R\x06status\x88\x01\x01\x12 \n\ttask_type\x18\x02 \x01(\tH\x01R\x08taskType\x88\x01\x01\x12\x14\n\x05limit\x18\x03 \x01(\rR\x05limitB\t\n\x07_statusB\x0c\n\n_task_type\"Q\n\x11ListTasksResponse\x12<\n\x05tasks\x18\x01 \x03(\x0b\x32&.command_platform.tasks.v1.TaskSummaryR\x05tasks\",\n\x11\x43\x61ncelTaskRequest\x12\x17\n\x07task_id\x18\x01 \x01(\tR\x06taskId\"M\n\x12\x43\x61ncelTaskResponse\x12\x37\n\x04task\x18\x01 \x01(\x0b\x32#.command_platform.tasks.v1.TaskInfoR\x04task\"\x16\n\x14ListTaskTypesRequest\"V\n\x15ListTaskTypesResponse\x12=\n\x05types\x18\x01 \x03(\x0b\x32\'.command_platform.tasks.v1.TaskTypeInfoR\x05types2\xa8\x04\n\x12TaskControlService\x12i\n\nSubmitTask\x12,.command_platform.tasks.v1.SubmitTaskRequest\x1a-.command_platform.tasks.v1.SubmitTaskResponse\x12`\n\x07GetTask\x12).command_platform.tasks.v1.GetTaskRequest\x1a*.command_platform.tasks.v1.GetTaskResponse\x12\x66\n\tListTasks\x12+.command_platform.tasks.v1.ListTasksRequest\x1a,.command_platform.tasks.v1.ListTasksResponse\x12i\n\nCancelTask\x12,.command_platform.tasks.v1.CancelTaskRequest\x1a-.command_platform.tasks.v1.CancelTaskResponse\x12r\n\rListTaskTypes\x12/.command_platform.tasks.v1.ListTaskTypesRequest\x1a\x30.command_platform.tasks.v1.ListTaskTypesResponseb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -40,21 +40,21 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_SUBMITTASKRESPONSE']._serialized_start=485
   _globals['_SUBMITTASKRESPONSE']._serialized_end=562
   _globals['_GETTASKREQUEST']._serialized_start=564
-  _globals['_GETTASKREQUEST']._serialized_end=644
-  _globals['_GETTASKRESPONSE']._serialized_start=646
-  _globals['_GETTASKRESPONSE']._serialized_end=720
-  _globals['_LISTTASKSREQUEST']._serialized_start=723
-  _globals['_LISTTASKSREQUEST']._serialized_end=890
-  _globals['_LISTTASKSRESPONSE']._serialized_start=892
-  _globals['_LISTTASKSRESPONSE']._serialized_end=973
-  _globals['_CANCELTASKREQUEST']._serialized_start=975
-  _globals['_CANCELTASKREQUEST']._serialized_end=1019
-  _globals['_CANCELTASKRESPONSE']._serialized_start=1021
-  _globals['_CANCELTASKRESPONSE']._serialized_end=1098
-  _globals['_LISTTASKTYPESREQUEST']._serialized_start=1100
-  _globals['_LISTTASKTYPESREQUEST']._serialized_end=1122
-  _globals['_LISTTASKTYPESRESPONSE']._serialized_start=1124
-  _globals['_LISTTASKTYPESRESPONSE']._serialized_end=1210
-  _globals['_TASKCONTROLSERVICE']._serialized_start=1213
-  _globals['_TASKCONTROLSERVICE']._serialized_end=1765
+  _globals['_GETTASKREQUEST']._serialized_end=675
+  _globals['_GETTASKRESPONSE']._serialized_start=677
+  _globals['_GETTASKRESPONSE']._serialized_end=751
+  _globals['_LISTTASKSREQUEST']._serialized_start=754
+  _globals['_LISTTASKSREQUEST']._serialized_end=921
+  _globals['_LISTTASKSRESPONSE']._serialized_start=923
+  _globals['_LISTTASKSRESPONSE']._serialized_end=1004
+  _globals['_CANCELTASKREQUEST']._serialized_start=1006
+  _globals['_CANCELTASKREQUEST']._serialized_end=1050
+  _globals['_CANCELTASKRESPONSE']._serialized_start=1052
+  _globals['_CANCELTASKRESPONSE']._serialized_end=1129
+  _globals['_LISTTASKTYPESREQUEST']._serialized_start=1131
+  _globals['_LISTTASKTYPESREQUEST']._serialized_end=1153
+  _globals['_LISTTASKTYPESRESPONSE']._serialized_start=1155
+  _globals['_LISTTASKTYPESRESPONSE']._serialized_end=1241
+  _globals['_TASKCONTROLSERVICE']._serialized_start=1244
+  _globals['_TASKCONTROLSERVICE']._serialized_end=1796
 # @@protoc_insertion_point(module_scope)

@@ -586,7 +586,7 @@ class FakeGatewayPlatform(FakeDevicePlatform):
         await self._task_barrier("get")
         if self.get_task_error is not None:
             raise self.get_task_error
-        configured = self.get_task_infos.get(request.task_id)
+        configured = self.get_task_infos.get(request.task_id or request.request_id)
         if isinstance(configured, BaseException):
             raise configured
         if configured is not None:

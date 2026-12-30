@@ -154,10 +154,13 @@ export function Workbench({
   );
 
   const runSubmission = useCallback(
-    async (request: SubmitTaskRequest): Promise<void> => {
+    async (request: SubmitTaskRequest, mode: 'submit' | 'verify'): Promise<void> => {
       useWorkbenchStore.getState().beginSubmission();
       try {
-        const info = await model.submitTask(request);
+        const info =
+          mode === 'verify'
+            ? await model.getTaskByRequestId(request.request_id)
+            : await model.submitTask(request);
         const state = useWorkbenchStore.getState();
         state.selectTask(info.summary.task_id);
         const deviceId = request.params['device_id'];
@@ -166,8 +169,15 @@ export function Workbench({
         }
         state.finishSubmission();
       } catch (error) {
-        const failure = classifyTaskWriteFailure(error, 'submit');
         const state = useWorkbenchStore.getState();
+        if (mode === 'verify') {
+          state.setPendingSubmission(
+            request,
+            '无法核实原请求，任务可能已执行。请检查设备状态，核实操作不会重发。',
+          );
+          return;
+        }
+        const failure = classifyTaskWriteFailure(error, 'submit');
         if (failure.unknown) {
           state.setPendingSubmission(request, failure.message);
         } else {
@@ -175,7 +185,7 @@ export function Workbench({
         }
       }
     },
-    [model.submitTask],
+    [model.getTaskByRequestId, model.submitTask],
   );
 
   const handleSubmitMoveTo = useCallback(
@@ -213,7 +223,7 @@ export function Workbench({
         state.invalidateDraft(binding.reason);
         return;
       }
-      void runSubmission(buildMoveToRequest(values));
+      void runSubmission(buildMoveToRequest(values), 'submit');
     },
     [
       effectiveFrame,
@@ -231,7 +241,7 @@ export function Workbench({
     if (state.pendingSubmission === null || state.submissionInFlight) {
       return;
     }
-    void runSubmission(state.pendingSubmission);
+    void runSubmission(state.pendingSubmission, 'verify');
   }, [runSubmission]);
 
   const handleCancelTask = useCallback(

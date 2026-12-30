@@ -167,6 +167,7 @@ class DeviceInstance:
     __slots__ = (
         "_adapter",
         "_device_id",
+        "_session_generation",
         "_supported_actions",
         "_supported_events",
         "_supported_services",
@@ -183,6 +184,7 @@ class DeviceInstance:
     ) -> None:
         self._adapter = adapter
         self._device_id = _require_non_blank(device_id, label="device_id")
+        self._session_generation = 0
         self._supported_actions = _resolve_subset(
             adapter,
             InterfaceKind.ACTION,
@@ -201,6 +203,15 @@ class DeviceInstance:
             supported_events,
             device_id=self._device_id,
         )
+
+    @property
+    def session_generation(self) -> int:
+        """Identify this instance's current protocol session for action routing."""
+        return self._session_generation
+
+    def advance_session_generation(self) -> None:
+        """Invalidate outstanding routes synchronously on session detach or replacement."""
+        self._session_generation += 1
 
     @property
     def adapter(self) -> DeviceAdapter[Any]:

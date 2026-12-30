@@ -38,6 +38,7 @@ export interface GatewayApi {
   getTaskTypes(signal?: AbortSignal): Promise<TaskTypesResponse>;
   listTasks(filters?: TaskFilters, signal?: AbortSignal): Promise<TaskListResponse>;
   getTask(taskId: string, signal?: AbortSignal): Promise<TaskInfo>;
+  getTaskByRequestId(requestId: string, signal?: AbortSignal): Promise<TaskInfo>;
   submitTask(request: SubmitTaskRequest, signal?: AbortSignal): Promise<TaskInfo>;
   cancelTask(taskId: string, signal?: AbortSignal): Promise<TaskInfo>;
   refreshTaskResult(taskId: string, signal?: AbortSignal): Promise<TaskInfo>;
@@ -152,6 +153,11 @@ export function createGatewayApi(options: GatewayApiOptions = {}): GatewayApi {
     },
     getTask(taskId, signal) {
       return requestJson(`/api/v1/tasks/${encodeIdentifier(taskId)}`, parseTaskInfo, { signal });
+    },
+    getTaskByRequestId(requestId, signal) {
+      return requestJson(`/api/v1/tasks/by-request/${encodeIdentifier(requestId)}`, parseTaskInfo, {
+        signal,
+      });
     },
     submitTask(request, signal) {
       return requestJson('/api/v1/tasks', parseTaskInfo, {

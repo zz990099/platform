@@ -398,17 +398,25 @@ class TaskManager:
     def get(self, request: task_control_pb2.GetTaskRequest) -> task_control_pb2.GetTaskResponse:
         """Return one current TaskInfo snapshot; refresh only when explicitly requested."""
         task_id = request.task_id
-        if not task_id.strip():
+        if request.request_id:
+            if task_id or request.refresh_result or not request.request_id.strip():
+                raise TaskControlError(
+                    TaskControlReason.INVALID_REQUEST,
+                    "request_id requires a non-blank value and excludes task_id and refresh_result",
+                )
+        elif not task_id.strip():
             raise TaskControlError(
                 TaskControlReason.INVALID_REQUEST,
                 "task_id must be a non-empty string",
             )
         self._begin_operation()
+        if request.request_id:
+            task_id = self._requests.get(request.request_id, "")
         record = self._tasks.get(task_id)
         if record is None:
             raise TaskControlError(
                 TaskControlReason.TASK_NOT_FOUND,
-                f"task {task_id!r} was not found",
+                f"task for {task_id or request.request_id!r} was not found",
             )
         if request.refresh_result:
             self._maybe_refresh_result(record)

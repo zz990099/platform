@@ -58,7 +58,7 @@ async def test_a7_01_http_truncation_and_root_acceptance_loss(
         browser_report = _read_json(browser_report_path)
         truncated = _mapping(browser_report["truncated_http"], label="truncated_http")
         truncated_task = cast(str, truncated["task_id"])
-        assert truncated["post_attempts"] == 2
+        assert truncated["post_attempts"] == 1
         assert truncated["upstream_status"] == 202
         assert truncated["conflict_status"] == 409
 

@@ -190,7 +190,7 @@ export function MoveToTaskForm({
               <pre className="json-block">{JSON.stringify(pendingSubmission.params, null, 2)}</pre>
               <Space wrap>
                 <Button onClick={onVerifyPending} disabled={submissionInFlight}>
-                  确认同次运行并按原请求核实
+                  只读核实原请求
                 </Button>
                 <Button onClick={onDismissPending} disabled={submissionInFlight}>
                   关闭未知提示（不重发）

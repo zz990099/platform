@@ -41,12 +41,14 @@ class SubmitTaskResponse(_message.Message):
     def __init__(self, task: _Optional[_Union[_task_pb2.TaskInfo, _Mapping]] = ...) -> None: ...
 
 class GetTaskRequest(_message.Message):
-    __slots__ = ("task_id", "refresh_result")
+    __slots__ = ("task_id", "refresh_result", "request_id")
     TASK_ID_FIELD_NUMBER: _ClassVar[int]
     REFRESH_RESULT_FIELD_NUMBER: _ClassVar[int]
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     task_id: str
     refresh_result: bool
-    def __init__(self, task_id: _Optional[str] = ..., refresh_result: _Optional[bool] = ...) -> None: ...
+    request_id: str
+    def __init__(self, task_id: _Optional[str] = ..., refresh_result: _Optional[bool] = ..., request_id: _Optional[str] = ...) -> None: ...
 
 class GetTaskResponse(_message.Message):
     __slots__ = ("task",)

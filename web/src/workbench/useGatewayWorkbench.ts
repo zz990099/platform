@@ -87,6 +87,7 @@ export interface GatewayWorkbenchModel {
   refresh: () => void;
   selectDevice: (deviceId: string | null) => void;
   selectTask: (taskId: string | null) => void;
+  getTaskByRequestId: (requestId: string) => Promise<TaskInfo>;
   submitTask: (request: SubmitTaskRequest) => Promise<TaskInfo>;
   cancelTask: (taskId: string) => Promise<TaskInfo>;
   refreshTaskResult: (taskId: string) => Promise<TaskInfo>;
@@ -391,6 +392,15 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
     [queryClient],
   );
 
+  const getTaskByRequestId = useCallback(
+    async (requestId: string): Promise<TaskInfo> => {
+      const info = await api.getTaskByRequestId(requestId);
+      applyTaskInfo(info);
+      return info;
+    },
+    [api, applyTaskInfo],
+  );
+
   const submitTask = useCallback(
     async (request: SubmitTaskRequest): Promise<TaskInfo> => {
       const info = await api.submitTask(request);
@@ -656,6 +666,7 @@ export function useGatewayWorkbench(options: UseGatewayWorkbenchOptions): Gatewa
     refresh: refreshReadOnly,
     selectDevice,
     selectTask,
+    getTaskByRequestId,
     submitTask,
     cancelTask,
     refreshTaskResult,

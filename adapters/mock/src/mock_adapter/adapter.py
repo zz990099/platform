@@ -291,10 +291,12 @@ class MockInstance(DeviceInstance):
         """Bind one new session after confirming no active session remains."""
         if self._session is not None and not self._session.closed:
             raise ValueError(f"device {self.device_id!r} already has an active session")
+        self.advance_session_generation()
         self._session = session
 
     def clear_session(self) -> None:
         """Detach the current session without changing retained telemetry."""
+        self.advance_session_generation()
         self._session = None
 
     def to_device_info(self) -> device_pb2.DeviceInfo:
