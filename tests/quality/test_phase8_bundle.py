@@ -375,3 +375,30 @@ def test_host_scripts_are_syntax_valid_and_enforce_bundle_boundaries() -> None:
                 assert marker not in content, path
 
     assert not (DEPLOY / "bin" / "preflight").exists()
+
+
+def test_handover_templates_cover_same_candidate_matrix_and_external_signoff() -> None:
+    """Handover templates require every acceptance item and immutable-bundle evidence."""
+    summary = (DEPLOY / "reports" / "verification-summary.md").read_text(encoding="utf-8")
+    evidence = (DEPLOY / "reports" / "evidence-index.md").read_text(encoding="utf-8")
+    signoff = (DEPLOY / "reports" / "independent-signoff.md").read_text(encoding="utf-8")
+
+    for index in range(1, 11):
+        assert f"A7-{index:02d}" in evidence
+    for index in range(1, 10):
+        assert f"A8-{index:02d}" in evidence
+
+    for template in (summary, evidence, signoff):
+        assert "SHA256SUMS" in template
+        assert "manifest.json" in template
+        assert "BLOCKED" in template
+        assert "FAIL" in template
+        assert "原包" in template
+
+    assert "同一候选" in summary
+    assert "NOT_RUN" in summary
+    assert "同候选" in evidence
+    assert "NOT_STARTED" in evidence
+    assert "实际候选镜像" in evidence
+    assert "A8-08" in signoff
+    assert "独立人员" in signoff

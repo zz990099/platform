@@ -58,3 +58,14 @@ uv run --locked pytest -q \
 - `test_isolated_site.py`：在包外脚本可控的独立包副本上另核对内部 Prometheus 和日志关联、A8-07 停站/重装、A8-09 五个进程异常退出。该脚本读取容器内部指标和日志，不开放额外宿主端口。
 
 测试结束后的 `main` 与验收状态由阶段记录引用 JUnit/本地证据目录填写；跳过项和缺少外部主机的项必须保持 `BLOCKED`/`NOT_RUN`，不得用本机结果替代独立签收。
+
+## 外层报告与独立签收
+
+随包的 `reports/verification-summary.md`、`reports/evidence-index.md` 和
+`reports/independent-signoff.md` 是不可变原包内的空白模板。正式验收时将模板复制到原包
+之外的报告目录填写，登记原包 `manifest.json`、`SHA256SUMS` 与镜像摘要，并关联同一候选
+的 A7-01–A7-10 与 A8-01–A8-09。不得修改已测原包后继续引用旧摘要。
+
+`A8-01` 的目标主机条件、第二台获准主机上的 `A8-06` 真实写入与重连，以及 `A8-08`
+独立人员签收各有独立证据要求。自动化测试、本机显式局域网 IP 和同机标签页都不能替代
+这些外部条件；缺少证据时对应结果保持 `BLOCKED` 或 `NOT_RUN`。
