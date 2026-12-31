@@ -1141,6 +1141,37 @@ def _validate_browser_result(
         assert result_ids == categories[category]
 
 
+def read_soak_events(
+    path: Path,
+    *,
+    allow_partial: bool,
+) -> list[dict[str, object]]:
+    """Read one sanitized A7-10 event stream without exposing private helpers."""
+    return _read_events(path, allow_partial=allow_partial)
+
+
+def validate_soak_events(
+    events: Sequence[Mapping[str, object]],
+) -> tuple[
+    dict[str, set[str]],
+    list[object],
+    dict[str, dict[str, float | int]],
+    float,
+]:
+    """Validate the exact A7-10 event matrix for process and image drivers."""
+    submitted, segments, latencies, longest_gap_s = _validate_events(events)
+    return submitted, list(segments), latencies, longest_gap_s
+
+
+def validate_soak_browser_result(
+    result: Mapping[str, object],
+    *,
+    categories: Mapping[str, set[str]],
+) -> None:
+    """Validate the browser-authored A7-10 result summary."""
+    _validate_browser_result(result, categories=categories)
+
+
 def _samples_summary(samples_path: Path) -> tuple[int, dict[str, dict[str, float | int]], int]:
     with samples_path.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
