@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     validate_acquire_response,
     validate_claim,
     validate_get_claim_response,

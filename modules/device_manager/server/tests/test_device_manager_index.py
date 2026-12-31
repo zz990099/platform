@@ -7,8 +7,8 @@ from typing import Any, cast
 import pytest
 from google.protobuf import message
 
-from command_platform.contracts.v1 import compute_pb2
 from command_platform.devices.v1 import device_pb2
+from command_platform.examples.v1 import compute_pb2
 from device_devkit import DeviceAdapter, DeviceInstance
 from device_manager import (
     DeviceIndex,

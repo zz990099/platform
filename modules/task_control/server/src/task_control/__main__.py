@@ -14,7 +14,7 @@ from pathlib import Path
 
 import zenoh
 
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_runtime import (
     PROCESS_METRICS,
     ControlDecision,

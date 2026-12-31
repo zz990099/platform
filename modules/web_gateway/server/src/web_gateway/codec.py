@@ -14,14 +14,15 @@ from typing import Any, TypeVar, cast
 from google.protobuf import any_pb2, message, timestamp_pb2
 from google.protobuf import descriptor as protobuf_descriptor
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     ResourceValidationError,
     validate_get_resource_response,
 )
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from web_gateway.models import (
     DeviceJson,
     DeviceStateJson,

@@ -14,13 +14,13 @@ from typing import Any, cast
 
 import zenoh
 
-import command_platform_contracts
 import command_platform_sdk
 import device_devkit
 import device_manager
 import mock_adapter
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform.resources.v1 import resource_pb2
 from command_platform_sdk import (
     ActionSpec,
     GoalContext,
@@ -171,7 +171,11 @@ async def _publish_until_event(
 async def _run(endpoint: str, config_path: Path) -> dict[str, object]:
     for forbidden in (
         "command_platform_action_utils",
+        "command_platform_contracts",
+        "command_platform.builtin_tasks",
+        "command_platform.examples",
         "command_platform_spatial",
+        "command_platform.tasks",
         "command_platform_utils",
     ):
         if find_spec(forbidden) is not None:
@@ -413,11 +417,13 @@ async def _run(endpoint: str, config_path: Path) -> dict[str, object]:
         "discovery_type": discovery_type,
         "limits_max_speeds": limits_results,
         "module_origins": {
-            "command_platform_contracts": _site_relative(command_platform_contracts.__file__),
+            "common_geometry_pb2": _site_relative(geometry_pb2.__file__),
             "command_platform_sdk": _site_relative(command_platform_sdk.__file__),
             "device_devkit": _site_relative(device_devkit.__file__),
             "device_manager": _site_relative(device_manager.__file__),
+            "device_pb2": _site_relative(device_pb2.__file__),
             "mock_adapter": _site_relative(mock_adapter.__file__),
+            "resource_pb2": _site_relative(resource_pb2.__file__),
         },
         "node_closed": node_closed,
         "offline_reason": offline_reason,
@@ -429,10 +435,12 @@ async def _run(endpoint: str, config_path: Path) -> dict[str, object]:
         "transport_type": transport_type,
         "utils_available": False,
         "versions": {
-            "command-platform-contracts": version("command-platform-contracts"),
+            "command-platform-common-contracts": version("command-platform-common-contracts"),
+            "command-platform-device-contracts": version("command-platform-device-contracts"),
             "command-platform-device-devkit": version("command-platform-device-devkit"),
             "command-platform-device-manager": version("command-platform-device-manager"),
             "command-platform-mock-adapter": version("command-platform-mock-adapter"),
+            "command-platform-resource-contracts": version("command-platform-resource-contracts"),
             "command-platform-sdk": version("command-platform-sdk"),
         },
     }

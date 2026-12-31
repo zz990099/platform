@@ -12,7 +12,7 @@ from google.protobuf import descriptor as protobuf_descriptor
 from google.protobuf import message
 
 from command_platform.devices.v1 import device_pb2
-from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
+from command_platform.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
 from command_platform_runtime import PROCESS_METRICS
 from command_platform_sdk import ActionServer, ActiveGoalsError, Node, Publisher
 from command_platform_sdk.platform.contract.v1 import error_pb2

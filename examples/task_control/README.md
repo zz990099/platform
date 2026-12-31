@@ -1,6 +1,6 @@
 # Task Control 插件示例
 
-本目录提供不依赖 Task Control Core 的第三方任务插件示例。`example_plugin/` 通过 `command_platform.tasks` entry point 注册 `ExampleMoveToTask`，只依赖公共 SDK、契约与 Task DevKit，并与内置 `move_to` 共享 `navigation/navigate` 的 Action 契约。
+本目录提供不依赖 Task Control Core 的第三方任务插件示例。`example_plugin/` 通过 `command_platform.tasks` entry point 注册 `ExampleMoveToTask`，只依赖公共 SDK、device/builtin-task contracts 与 Task DevKit，并与内置 `move_to` 共享 `navigation/navigate` 的 Action 契约。
 
 插件只负责同步校验业务参数和构造根 `NavigateGoal`；任务身份、下游提交、取消与资源仲裁分别由后续 Task Control 和 Device Manager 负责。
 

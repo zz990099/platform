@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 import zenoh
 
-from command_platform.contracts.v1 import compute_pb2
+from command_platform.examples.v1 import compute_pb2
 from command_platform_action_utils import SimpleActionServer
 from command_platform_sdk import (
     AcceptedGoal,

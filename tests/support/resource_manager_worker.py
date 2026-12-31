@@ -14,7 +14,7 @@ from pathlib import Path
 import zenoh
 
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_sdk import Node, ServiceClient, ServiceTimeoutError, open_session
 from resource_manager import MemoryResourceStore, ResourceManagerConfig, ResourceManagerRuntime
 

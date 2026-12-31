@@ -45,7 +45,7 @@ function taskType(overrides: Partial<TaskTypeInfo> = {}): TaskTypeInfo {
     task_type: 'move_to',
     display_name: '前往目标位置',
     description: '导航',
-    params_type: 'command_platform.tasks.v1.MoveToParams',
+    params_type: 'command_platform.builtin_tasks.v1.MoveToParams',
     feedback_type: 'command_platform.devices.v1.NavigateFeedback',
     result_type: 'command_platform.devices.v1.NavigateResult',
     ...overrides,

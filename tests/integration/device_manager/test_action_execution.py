@@ -16,7 +16,7 @@ import zenoh
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     RESOURCE_SERVICE_BINDINGS,
     validate_acquire_response,
     validate_release_response,

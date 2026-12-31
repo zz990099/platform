@@ -13,10 +13,11 @@ from uuid import UUID
 import pytest
 from google.protobuf import any_pb2, message, timestamp_pb2
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.common.v1 import task_pb2 as common_task_pb2
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_runtime import (
     MetricsRegistry,
     SiteAdmissionGate,
@@ -592,7 +593,7 @@ async def test_submit_registers_pending_task_and_returns_independent_snapshots()
         assert not info.summary.HasField("feedback")
         assert info.HasField("params")
         assert not info.HasField("result")
-        assert info.params.TypeName() == "command_platform.tasks.v1.MoveToParams"
+        assert info.params.TypeName() == "command_platform.builtin_tasks.v1.MoveToParams"
         unpacked = move_to_pb2.MoveToParams()
         assert info.params.Unpack(unpacked)
         assert unpacked == _params()
@@ -744,7 +745,7 @@ async def test_invalid_requests_and_plugin_failures_do_not_register_or_execute()
             TaskControlReason.INVALID_TASK_PARAMS,
         )
         invalid_bytes = any_pb2.Any(
-            type_url="type.googleapis.com/command_platform.tasks.v1.MoveToParams",
+            type_url="type.googleapis.com/command_platform.builtin_tasks.v1.MoveToParams",
             value=b"\xff",
         )
         _assert_reason(
@@ -753,7 +754,7 @@ async def test_invalid_requests_and_plugin_failures_do_not_register_or_execute()
             TaskControlReason.INVALID_TASK_PARAMS,
         )
         no_slash_type = any_pb2.Any(
-            type_url="command_platform.tasks.v1.MoveToParams",
+            type_url="command_platform.builtin_tasks.v1.MoveToParams",
             value=b"",
         )
         _assert_reason(

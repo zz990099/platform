@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Standalone plugin-only probe using public SDK, contracts, DevKit, and Mock packages."""
+"""Standalone plugin-only probe using public SDK, domain contracts, DevKit, and Mock packages."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from typing import Any, cast
 
 from google.protobuf import message
 
-import command_platform_contracts
 import command_platform_sdk
 import device_devkit
 import mock_adapter
@@ -105,7 +104,12 @@ def _run() -> dict[str, object]:
         raise RuntimeError("device_manager must not be installed in the plugin-only environment")
     for forbidden in (
         "command_platform_action_utils",
+        "command_platform.builtin_tasks",
+        "command_platform_contracts",
+        "command_platform.examples",
+        "command_platform.resources",
         "command_platform_spatial",
+        "command_platform.tasks",
         "command_platform_utils",
     ):
         if find_spec(forbidden) is not None:
@@ -195,9 +199,10 @@ def _run() -> dict[str, object]:
         },
         "event_device_id": event_device_id,
         "module_origins": {
-            "command_platform_contracts": _site_relative(command_platform_contracts.__file__),
+            "common_geometry_pb2": _site_relative(geometry_pb2.__file__),
             "command_platform_sdk": _site_relative(command_platform_sdk.__file__),
             "device_devkit": _site_relative(device_devkit.__file__),
+            "device_pb2": _site_relative(device_pb2.__file__),
             "mock_adapter": _site_relative(mock_adapter.__file__),
         },
         "python_version": platform.python_version(),
@@ -205,7 +210,12 @@ def _run() -> dict[str, object]:
         "state_update_count": state_update_count,
         "utils_available": False,
         "versions": {
-            "command-platform-contracts": metadata.version("command-platform-contracts"),
+            "command-platform-common-contracts": metadata.version(
+                "command-platform-common-contracts"
+            ),
+            "command-platform-device-contracts": metadata.version(
+                "command-platform-device-contracts"
+            ),
             "command-platform-device-devkit": metadata.version("command-platform-device-devkit"),
             "command-platform-mock-adapter": metadata.version("command-platform-mock-adapter"),
             "command-platform-sdk": metadata.version("command-platform-sdk"),

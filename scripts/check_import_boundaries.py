@@ -32,10 +32,98 @@ POLICIES: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
-    "command-platform-contracts": frozenset(
+    "command-platform-common-contracts": frozenset(
         {
             "builtin_tasks",
             "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_sdk",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "command-platform-device-contracts": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "command-platform-resource-contracts": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "command-platform-task-contracts": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "command-platform-builtin-task-contracts": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_sdk",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "command-platform-example-contracts": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
             "command_platform_runtime",
             "command_platform_spatial",
             "command_platform_utils",
@@ -142,7 +230,9 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-task-devkit": frozenset(
         {
             "builtin_tasks",
+            "command_platform",
             "command_platform_action_utils",
+            "command_platform_contracts",
             "command_platform_runtime",
             "command_platform_spatial",
             "command_platform_utils",
@@ -210,6 +300,136 @@ POLICIES: dict[str, frozenset[str]] = {
             "task_control",
             "task_devkit",
             "web_gateway",
+        }
+    ),
+}
+
+FORBIDDEN_MODULE_PREFIXES: dict[str, frozenset[str]] = {
+    "command-platform-common-contracts": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-device-contracts": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-resource-contracts": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.common",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-task-contracts": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.common",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.resources",
+        }
+    ),
+    "command-platform-builtin-task-contracts": frozenset(
+        {
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-example-contracts": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.common",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-spatial": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-device-devkit": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-device-manager": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.examples",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-resource-manager": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.common",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-mock-adapter": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-task-control": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.resources",
+        }
+    ),
+    "command-platform-builtin-tasks": frozenset(
+        {
+            "command_platform.contracts",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-web-gateway": frozenset(
+        {
+            "command_platform.contracts",
+            "command_platform.examples",
         }
     ),
 }
@@ -363,16 +583,21 @@ def discover_project_sources(root: Path) -> list[ProjectSource]:
     return projects
 
 
-def imported_roots(tree: ast.AST) -> list[tuple[int, str]]:
-    """Return imported top-level module roots with source line numbers."""
+def imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
+    """Return imported module names with source line numbers."""
     imports: list[tuple[int, str]] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                imports.append((node.lineno, alias.name.split(".", 1)[0]))
+                imports.append((node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            imports.append((node.lineno, node.module.split(".", 1)[0]))
+            imports.append((node.lineno, node.module))
     return imports
+
+
+def _module_matches_prefix(module: str, prefix: str) -> bool:
+    """Return whether one imported module is the prefix or one of its descendants."""
+    return module == prefix or module.startswith(f"{prefix}.")
 
 
 def forbidden_symbol_violations(
@@ -418,6 +643,7 @@ def collect_violations(root: Path) -> tuple[int, list[str]]:
     violations: list[str] = []
     for project in projects:
         forbidden_roots = POLICIES[project.distribution]
+        forbidden_prefixes = FORBIDDEN_MODULE_PREFIXES.get(project.distribution, frozenset())
         if not forbidden_roots:
             raise BoundaryConfigurationError(
                 f"{project.distribution} has an empty import-boundary policy"
@@ -429,12 +655,21 @@ def collect_violations(root: Path) -> tuple[int, list[str]]:
             except (OSError, SyntaxError) as exc:
                 raise BoundaryConfigurationError(f"cannot parse {path}: {exc}") from exc
             relative = path.relative_to(root).as_posix()
-            for line, imported_root in imported_roots(tree):
+            for line, imported_module in imported_modules(tree):
+                imported_root = imported_module.split(".", 1)[0]
                 if imported_root in forbidden_roots:
                     violations.append(
                         f"{relative}:{line}: forbidden import root {imported_root!r} "
                         f"for {project.distribution}"
                     )
+                    continue
+                for forbidden_prefix in forbidden_prefixes:
+                    if _module_matches_prefix(imported_module, forbidden_prefix):
+                        violations.append(
+                            f"{relative}:{line}: forbidden import module {forbidden_prefix!r} "
+                            f"for {project.distribution}"
+                        )
+                        break
             symbol_rules = FORBIDDEN_SYMBOLS.get(project.distribution)
             if symbol_rules is not None:
                 for line, symbol in forbidden_symbol_violations(tree, rules=symbol_rules):

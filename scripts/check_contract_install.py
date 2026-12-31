@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify Phase 1 wheel and sdist delivery in isolated environments."""
+"""Verify domain contract and utility wheel/sdist delivery in isolated environments."""
 
 from __future__ import annotations
 
@@ -26,7 +26,12 @@ ROOT = Path(__file__).resolve().parents[1]
 EXPECTED_VERSION = "0.1.0"
 PACKAGE_DISTRIBUTIONS = (
     "command_platform_sdk",
-    "command_platform_contracts",
+    "command_platform_common_contracts",
+    "command_platform_device_contracts",
+    "command_platform_resource_contracts",
+    "command_platform_task_contracts",
+    "command_platform_builtin_task_contracts",
+    "command_platform_example_contracts",
     "command_platform_action_utils",
     "command_platform_spatial",
 )
@@ -37,31 +42,37 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform_sdk/platform/contract/v1/error_pb2.pyi",
         "command_platform_sdk/platform/contract/v1/options_pb2.pyi",
     ),
-    "command_platform_contracts": (
-        "command_platform/py.typed",
-        "command_platform/common/__init__.pyi",
-        "command_platform/common/v1/__init__.pyi",
+    "command_platform_common_contracts": (
+        "command_platform/common/py.typed",
         "command_platform/common/v1/geometry_pb2.pyi",
         "command_platform/common/v1/task_pb2.pyi",
-        "command_platform/contracts/v1/compute_pb2.pyi",
-        "command_platform/contracts/v1/ping_pb2.pyi",
-        "command_platform/contracts/v1/telemetry_pb2.pyi",
-        "command_platform/devices/__init__.pyi",
-        "command_platform/devices/v1/__init__.pyi",
+    ),
+    "command_platform_device_contracts": (
+        "command_platform/devices/py.typed",
         "command_platform/devices/v1/device_pb2.pyi",
         "command_platform/devices/v1/navigation_pb2.pyi",
-        "command_platform/resources/__init__.pyi",
-        "command_platform/resources/v1/__init__.pyi",
+        "command_platform/devices/v1/bindings.py",
+    ),
+    "command_platform_resource_contracts": (
+        "command_platform/resources/py.typed",
         "command_platform/resources/v1/resource_pb2.pyi",
-        "command_platform/tasks/__init__.pyi",
-        "command_platform/tasks/v1/__init__.pyi",
-        "command_platform/tasks/v1/move_to_pb2.pyi",
+        "command_platform/resources/v1/bindings.py",
+    ),
+    "command_platform_task_contracts": (
+        "command_platform/tasks/py.typed",
         "command_platform/tasks/v1/task_control_pb2.pyi",
         "command_platform/tasks/v1/task_pb2.pyi",
-        "command_platform_contracts/resources/v1/bindings.py",
-        "command_platform_contracts/tasks/v1/bindings.py",
-        "command_platform_contracts/devices/v1/bindings.py",
-        "command_platform_contracts/py.typed",
+        "command_platform/tasks/v1/bindings.py",
+    ),
+    "command_platform_builtin_task_contracts": (
+        "command_platform/builtin_tasks/py.typed",
+        "command_platform/builtin_tasks/v1/move_to_pb2.pyi",
+    ),
+    "command_platform_example_contracts": (
+        "command_platform/examples/py.typed",
+        "command_platform/examples/v1/compute_pb2.pyi",
+        "command_platform/examples/v1/ping_pb2.pyi",
+        "command_platform/examples/v1/telemetry_pb2.pyi",
     ),
     "command_platform_action_utils": (
         "command_platform_action_utils/py.typed",
@@ -73,28 +84,57 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform_spatial/spatial.py",
     ),
 }
+REQUIRED_SDIST_PROTO_MEMBERS: dict[str, tuple[str, ...]] = {
+    "command_platform_sdk": (
+        "command_platform_sdk/platform/contract/v1/action.proto",
+        "command_platform_sdk/platform/contract/v1/error.proto",
+        "command_platform_sdk/platform/contract/v1/options.proto",
+    ),
+    "command_platform_common_contracts": (
+        "command_platform/common/v1/geometry.proto",
+        "command_platform/common/v1/task.proto",
+    ),
+    "command_platform_device_contracts": (
+        "command_platform/devices/v1/device.proto",
+        "command_platform/devices/v1/navigation.proto",
+    ),
+    "command_platform_resource_contracts": ("command_platform/resources/v1/resource.proto",),
+    "command_platform_task_contracts": (
+        "command_platform/tasks/v1/task.proto",
+        "command_platform/tasks/v1/task_control.proto",
+    ),
+    "command_platform_builtin_task_contracts": ("command_platform/builtin_tasks/v1/move_to.proto",),
+    "command_platform_example_contracts": (
+        "command_platform/examples/v1/compute.proto",
+        "command_platform/examples/v1/ping.proto",
+        "command_platform/examples/v1/telemetry.proto",
+    ),
+    "command_platform_action_utils": (),
+    "command_platform_spatial": (),
+}
+CONTRACT_DOMAINS: dict[str, str] = {
+    "command_platform_common_contracts": "common",
+    "command_platform_device_contracts": "devices",
+    "command_platform_resource_contracts": "resources",
+    "command_platform_task_contracts": "tasks",
+    "command_platform_builtin_task_contracts": "builtin_tasks",
+    "command_platform_example_contracts": "examples",
+}
 FORBIDDEN_ARCHIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
-SDK_CONTRACTS_PROGRAM = """\
+EXAMPLES_PROGRAM = """\
 import json
 import platform
 import sys
-from importlib.metadata import version
+from importlib.metadata import requires, version
 from importlib.util import find_spec
 from pathlib import Path
 
+import command_platform.examples
 import command_platform_sdk
-import command_platform_contracts
-from command_platform.common.v1 import geometry_pb2, task_pb2
-from command_platform.contracts.v1 import compute_pb2, ping_pb2, telemetry_pb2
-from command_platform.devices.v1 import device_pb2, navigation_pb2
-from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2 as task_contract_pb2
+from command_platform.examples.v1 import compute_pb2, ping_pb2, telemetry_pb2
 from command_platform_sdk import ActionSpec, Node, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
-from command_platform_contracts.resources.v1 import bindings as resource_bindings
-from command_platform_contracts.tasks.v1 import bindings as task_bindings
-from command_platform_contracts.devices.v1 import bindings as device_bindings
 
 
 def site_relative(module_path: Path) -> str:
@@ -104,48 +144,40 @@ def site_relative(module_path: Path) -> str:
     return "/".join(parts[index:])
 
 
-assert command_platform_contracts.__version__ == "0.1.0"
 assert version("command-platform-sdk") == "0.1.0"
-assert version("command-platform-contracts") == "0.1.0"
+assert version("command-platform-example-contracts") == "0.1.0"
+assert set(requires("command-platform-example-contracts") or []) == {
+    "command-platform-sdk==0.1.0",
+    "protobuf==7.37.1",
+}
 assert version("eclipse-zenoh") == "1.10.2"
 assert version("protobuf") == "7.37.1"
-assert find_spec("command_platform_action_utils") is None
-assert find_spec("command_platform_spatial") is None
+assert find_spec("command_platform_contracts") is None
 assert find_spec("command_platform_utils") is None
+for absent in (
+    "command_platform.common",
+    "command_platform.devices",
+    "command_platform.resources",
+    "command_platform.tasks",
+    "command_platform.builtin_tasks",
+    "command_platform_action_utils",
+    "command_platform_runtime",
+    "command_platform_spatial",
+    "device_manager",
+    "resource_manager",
+    "task_control",
+    "web_gateway",
+):
+    assert find_spec(absent) is None, absent
 
-sdk_root = Path(command_platform_sdk.__file__).resolve().parent
-assert (sdk_root / "py.typed").is_file()
-assert (sdk_root / "platform" / "contract" / "v1" / "action_pb2.pyi").is_file()
-assert (sdk_root / "platform" / "contract" / "v1" / "error_pb2.pyi").is_file()
-assert (sdk_root / "platform" / "contract" / "v1" / "options_pb2.pyi").is_file()
-
-contracts_spec = find_spec("command_platform")
-assert contracts_spec is not None
-assert contracts_spec.submodule_search_locations is not None
-contracts_root = Path(next(iter(contracts_spec.submodule_search_locations))).resolve()
-assert "site-packages" in contracts_root.parts
-assert (contracts_root / "py.typed").is_file()
-assert (contracts_root / "contracts" / "v1" / "compute_pb2.pyi").is_file()
-assert (contracts_root / "contracts" / "v1" / "ping_pb2.pyi").is_file()
-assert (contracts_root / "contracts" / "v1" / "telemetry_pb2.pyi").is_file()
-assert (contracts_root / "devices" / "v1" / "device_pb2.pyi").is_file()
-assert (contracts_root / "devices" / "v1" / "navigation_pb2.pyi").is_file()
-assert (contracts_root / "resources" / "v1" / "resource_pb2.pyi").is_file()
-assert (contracts_root / "tasks" / "v1" / "move_to_pb2.pyi").is_file()
-assert (contracts_root / "tasks" / "v1" / "task_control_pb2.pyi").is_file()
-assert (contracts_root / "tasks" / "v1" / "task_pb2.pyi").is_file()
-
-for entry in sys.path:
-    normalized = entry.replace("\\\\", "/")
-    assert not normalized.endswith(
-        (
-            "/middleware/sdk/src",
-            "/middleware/utils/src",
-            "/contracts/src",
-            "/modules/common/spatial/src",
-            "/utils/src",
-        )
-    )
+namespace_spec = find_spec("command_platform")
+assert namespace_spec is not None
+assert namespace_spec.origin is None
+examples_root = Path(command_platform.examples.__file__).resolve().parent
+assert (examples_root / "py.typed").is_file()
+assert not (examples_root.parent / "py.typed").exists()
+assert not (examples_root.parent / "__init__.py").exists()
+assert "site-packages" in Path(command_platform_sdk.__file__).resolve().parts
 
 compute_method = (
     compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
@@ -156,7 +188,7 @@ action_spec = ActionSpec(
     compute_pb2.ComputeFeedback,
     compute_pb2.ComputeResult,
 )
-assert action_spec.contract == "command_platform.contracts.v1.Calculator.Compute"
+assert action_spec.contract == "command_platform.examples.v1.Calculator.Compute"
 
 ping_method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Ping"]
 ping_spec: ServiceSpec[ping_pb2.PingRequest, ping_pb2.PingReply] = ServiceSpec(
@@ -164,70 +196,41 @@ ping_spec: ServiceSpec[ping_pb2.PingRequest, ping_pb2.PingReply] = ServiceSpec(
     ping_pb2.PingRequest,
     ping_pb2.PingReply,
 )
-assert ping_spec.contract == "command_platform.contracts.v1.Calculator.Ping"
-
-navigate_method = (
-    navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name["Navigate"]
-)
-navigate_spec = ActionSpec(
-    navigate_method,
-    navigation_pb2.NavigateGoal,
-    navigation_pb2.NavigateFeedback,
-    navigation_pb2.NavigateResult,
-)
-assert navigate_spec.contract == "command_platform.devices.v1.Navigation.Navigate"
-
-list_method = (
-    device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"].methods_by_name["ListDevices"]
-)
-list_spec = ServiceSpec(
-    list_method,
-    device_pb2.ListDevicesRequest,
-    device_pb2.ListDevicesReply,
-)
-assert list_spec.contract == "command_platform.devices.v1.DeviceCatalog.ListDevices"
-assert resource_bindings.RESOURCE_SERVICE_BINDINGS.acquire.uid == "resources/acquire"
-assert resource_bindings.RESOURCE_SERVICE_BINDINGS.acquire.spec.contract == (
-    "command_platform.resources.v1.ResourceService.Acquire"
-)
-assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.submit.uid == "tasks/submit"
-assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.state_uid == "tasks/state"
-assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.list_types.spec.contract == (
-    "command_platform.tasks.v1.TaskControlService.ListTaskTypes"
-)
-assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.list.uid == "devices/list"
-assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.get.uid == "devices/get"
-assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.state_uid == "devices/state"
-assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.list.spec.contract == (
-    "command_platform.devices.v1.DeviceCatalog.ListDevices"
-)
+assert ping_spec.contract == "command_platform.examples.v1.Calculator.Ping"
+assert Node.__module__ == "command_platform_sdk.node"
+assert action_pb2.GoalStatus.GOAL_STATUS_SUCCEEDED
+assert error_pb2.ErrorCode.ERROR_CODE_BUSY
 
 telemetry = telemetry_pb2.Telemetry(source_id="wheel-check", value=1.5, sequence=2)
 assert telemetry_pb2.Telemetry.FromString(telemetry.SerializeToString()) == telemetry
-position = geometry_pb2.LocalPosition(frame_id="map1", x=0.0, y=0.0, z=0.0)
-assert geometry_pb2.LocalPosition.FromString(position.SerializeToString()) == position
-assert task_pb2.TaskHeader(task_id="wheel-check").task_id == "wheel-check"
-assert task_contract_pb2.TaskSummary.STATUS_FIELD_NUMBER == 3
-assert task_control_pb2.ListTasksRequest.LIMIT_FIELD_NUMBER == 3
-assert move_to_pb2.MoveToParams.SPEED_MPS_FIELD_NUMBER == 3
-assert action_pb2.GoalStatus.GOAL_STATUS_SUCCEEDED
-assert error_pb2.ErrorCode.ERROR_CODE_BUSY
-assert resource_pb2.GetResponse.Status.STATUS_OCCUPIED == 2
-assert Node.__module__ == "command_platform_sdk.node"
+
+for entry in sys.path:
+    normalized = entry.replace("\\\\", "/")
+    assert not normalized.endswith(
+        (
+            "/middleware/sdk/src",
+            "/middleware/utils/src",
+            "/examples/phase1/contracts/src",
+        )
+    )
 
 print(
     json.dumps(
         {
             "module_origins": {
-                "command_platform_sdk": site_relative(Path(command_platform_sdk.__file__)),
+                "command_platform.examples": site_relative(
+                    Path(command_platform.examples.__file__)
+                ),
+                "command_platform_sdk": site_relative(
+                    Path(command_platform_sdk.__file__)
+                ),
                 "compute_pb2": site_relative(Path(compute_pb2.__file__)),
-                "resource_bindings": site_relative(Path(resource_bindings.__file__)),
-                "task_bindings": site_relative(Path(task_bindings.__file__)),
-                "task_contract_pb2": site_relative(Path(task_contract_pb2.__file__)),
             },
             "python_version": platform.python_version(),
             "versions": {
-                "command-platform-contracts": version("command-platform-contracts"),
+                "command-platform-example-contracts": version(
+                    "command-platform-example-contracts"
+                ),
                 "command-platform-sdk": version("command-platform-sdk"),
                 "eclipse-zenoh": version("eclipse-zenoh"),
                 "protobuf": version("protobuf"),
@@ -296,13 +299,168 @@ print(
 )
 """
 
+ALL_CONTRACTS_PROGRAM = """\
+import json
+from importlib.metadata import requires, version
+from importlib.util import find_spec
+from pathlib import Path
+
+import command_platform.builtin_tasks
+import command_platform.common
+import command_platform.devices
+import command_platform.resources
+import command_platform.tasks
+from command_platform.builtin_tasks.v1 import move_to_pb2
+from command_platform.common.v1 import geometry_pb2, task_pb2
+from command_platform.devices.v1 import bindings as device_bindings, device_pb2, navigation_pb2
+from command_platform.resources.v1 import bindings as resource_bindings, resource_pb2
+from command_platform.tasks.v1 import (
+    bindings as task_bindings,
+    task_control_pb2,
+    task_pb2 as task_contract_pb2,
+)
+from command_platform_sdk import ActionSpec, Node, ServiceSpec
+
+
+def site_relative(module_path: Path) -> str:
+    resolved = module_path.resolve()
+    parts = resolved.parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+expected_versions = {
+    "command-platform-common-contracts": "0.1.0",
+    "command-platform-device-contracts": "0.1.0",
+    "command-platform-resource-contracts": "0.1.0",
+    "command-platform-task-contracts": "0.1.0",
+    "command-platform-builtin-task-contracts": "0.1.0",
+    "command-platform-sdk": "0.1.0",
+}
+for package_name, expected in expected_versions.items():
+    assert version(package_name) == expected, package_name
+
+expected_requires = {
+    "command-platform-common-contracts": {"protobuf==7.37.1"},
+    "command-platform-device-contracts": {
+        "command-platform-common-contracts==0.1.0",
+        "command-platform-sdk==0.1.0",
+        "protobuf==7.37.1",
+    },
+    "command-platform-resource-contracts": {
+        "command-platform-sdk==0.1.0",
+        "protobuf==7.37.1",
+    },
+    "command-platform-task-contracts": {
+        "command-platform-sdk==0.1.0",
+        "protobuf==7.37.1",
+    },
+    "command-platform-builtin-task-contracts": {
+        "command-platform-common-contracts==0.1.0",
+        "protobuf==7.37.1",
+    },
+}
+for package_name, expected in expected_requires.items():
+    assert set(requires(package_name) or []) == expected, package_name
+assert version("protobuf") == "7.37.1"
+assert find_spec("command_platform_contracts") is None
+assert find_spec("command_platform_utils") is None
+assert find_spec("command_platform.contracts") is None
+for absent in (
+    "command_platform.examples",
+    "command_platform_action_utils",
+    "command_platform_runtime",
+    "command_platform_spatial",
+    "device_devkit",
+    "device_manager",
+    "mock_adapter",
+    "resource_manager",
+    "task_control",
+    "web_gateway",
+    "builtin_tasks",
+):
+    assert find_spec(absent) is None, absent
+
+roots = (
+    command_platform.common,
+    command_platform.devices,
+    command_platform.resources,
+    command_platform.tasks,
+    command_platform.builtin_tasks,
+)
+for package in roots:
+    package_root = Path(package.__file__).resolve().parent
+    assert "site-packages" in package_root.parts
+    assert (package_root / "py.typed").is_file()
+    assert not (package_root.parent / "__init__.py").exists()
+    assert not (package_root.parent / "py.typed").exists()
+
+navigate_method = (
+    navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name["Navigate"]
+)
+navigate_spec = ActionSpec(
+    navigate_method,
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+)
+assert navigate_spec.contract == "command_platform.devices.v1.Navigation.Navigate"
+
+list_method = (
+    device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"].methods_by_name["ListDevices"]
+)
+list_spec = ServiceSpec(
+    list_method,
+    device_pb2.ListDevicesRequest,
+    device_pb2.ListDevicesReply,
+)
+assert list_spec.contract == "command_platform.devices.v1.DeviceCatalog.ListDevices"
+assert device_bindings.DEVICE_CATALOG_SERVICE_BINDINGS.state_uid == "devices/state"
+assert resource_bindings.RESOURCE_SERVICE_BINDINGS.acquire.spec.contract == (
+    "command_platform.resources.v1.ResourceService.Acquire"
+)
+assert task_bindings.TASK_CONTROL_SERVICE_BINDINGS.list_types.spec.contract == (
+    "command_platform.tasks.v1.TaskControlService.ListTaskTypes"
+)
+
+position = geometry_pb2.LocalPosition(frame_id="map1", x=1.0, y=2.0, z=3.0)
+assert geometry_pb2.LocalPosition.FromString(position.SerializeToString()) == position
+assert task_pb2.TaskHeader(task_id="wheel-check").task_id == "wheel-check"
+assert task_contract_pb2.TaskSummary.STATUS_FIELD_NUMBER == 3
+assert task_control_pb2.ListTasksRequest.LIMIT_FIELD_NUMBER == 3
+assert move_to_pb2.MoveToParams.SPEED_MPS_FIELD_NUMBER == 3
+assert move_to_pb2.MoveToParams.DESCRIPTOR.full_name == (
+    "command_platform.builtin_tasks.v1.MoveToParams"
+)
+assert resource_pb2.GetResponse.Status.STATUS_OCCUPIED == 2
+assert Node.__module__ == "command_platform_sdk.node"
+
+print(
+    json.dumps(
+        {
+            "module_origins": {
+                "common_geometry": site_relative(Path(geometry_pb2.__file__)),
+                "device_bindings": site_relative(Path(device_bindings.__file__)),
+                "device_pb2": site_relative(Path(device_pb2.__file__)),
+                "move_to_pb2": site_relative(Path(move_to_pb2.__file__)),
+                "resource_bindings": site_relative(Path(resource_bindings.__file__)),
+                "task_bindings": site_relative(Path(task_bindings.__file__)),
+            },
+            "versions": {name: version(name) for name in expected_versions},
+        },
+        sort_keys=True,
+    )
+)
+"""
+
+
 SPATIAL_PROGRAM = """\
 import json
 from importlib.metadata import requires, version
 from importlib.util import find_spec
 from pathlib import Path
 
-import command_platform_contracts
+import command_platform.common
 import command_platform_spatial
 from command_platform.common.v1 import geometry_pb2
 from command_platform_spatial import FrameConfigError, FrameGraph, InvalidPositionError
@@ -315,14 +473,22 @@ def site_relative(module_path: Path) -> str:
     return "/".join(parts[index:])
 
 
-assert version("command-platform-contracts") == "0.1.0"
+assert version("command-platform-common-contracts") == "0.1.0"
 assert version("command-platform-spatial") == "0.1.0"
 assert set(requires("command-platform-spatial") or []) == {
-    "command-platform-contracts==0.1.0",
+    "command-platform-common-contracts==0.1.0",
     "pyyaml==6.0.3",
 }
-for forbidden in (
+assert set(requires("command-platform-common-contracts") or []) == {"protobuf==7.37.1"}
+for absent in (
+    "command_platform_sdk",
+    "command_platform.devices",
+    "command_platform.resources",
+    "command_platform.tasks",
+    "command_platform.builtin_tasks",
+    "command_platform.examples",
     "command_platform_action_utils",
+    "command_platform_contracts",
     "command_platform_runtime",
     "command_platform_utils",
     "device_manager",
@@ -330,7 +496,7 @@ for forbidden in (
     "task_control",
     "web_gateway",
 ):
-    assert find_spec(forbidden) is None, forbidden
+    assert find_spec(absent) is None, absent
 
 graph = FrameGraph.from_mapping(
     {
@@ -375,15 +541,18 @@ else:
 spatial_root = Path(command_platform_spatial.__file__).resolve().parent
 assert "site-packages" in spatial_root.parts
 assert (spatial_root / "py.typed").is_file()
-assert "site-packages" in Path(command_platform_contracts.__file__).resolve().parts
+common_root = Path(command_platform.common.__file__).resolve().parent
+assert (common_root / "py.typed").is_file()
+assert not (common_root.parent / "__init__.py").exists()
+assert not (common_root.parent / "py.typed").exists()
 assert "site-packages" in Path(geometry_pb2.__file__).resolve().parts
 
 print(
     json.dumps(
         {
             "module_origins": {
-                "command_platform_contracts": site_relative(
-                    Path(command_platform_contracts.__file__)
+                "command_platform.common": site_relative(
+                    Path(command_platform.common.__file__)
                 ),
                 "command_platform_spatial": site_relative(
                     Path(command_platform_spatial.__file__)
@@ -391,7 +560,9 @@ print(
                 "geometry_pb2": site_relative(Path(geometry_pb2.__file__)),
             },
             "versions": {
-                "command-platform-contracts": version("command-platform-contracts"),
+                "command-platform-common-contracts": version(
+                    "command-platform-common-contracts"
+                ),
                 "command-platform-spatial": version("command-platform-spatial"),
             },
         },
@@ -406,11 +577,21 @@ from importlib.metadata import version
 from importlib.util import find_spec
 from pathlib import Path
 
+import command_platform.builtin_tasks
+import command_platform.common
+import command_platform.devices
+import command_platform.examples
+import command_platform.resources
+import command_platform.tasks
 import command_platform_action_utils
-import command_platform_contracts
 import command_platform_sdk
 import command_platform_spatial
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
+from command_platform.devices.v1 import device_pb2
+from command_platform.examples.v1 import compute_pb2
+from command_platform.resources.v1 import resource_pb2
+from command_platform.tasks.v1 import task_control_pb2
 
 
 def site_relative(module_path: Path) -> str:
@@ -420,13 +601,30 @@ def site_relative(module_path: Path) -> str:
     return "/".join(parts[index:])
 
 
-assert version("command-platform-sdk") == "0.1.0"
-assert version("command-platform-contracts") == "0.1.0"
-assert version("command-platform-action-utils") == "0.1.0"
-assert version("command-platform-spatial") == "0.1.0"
+expected_versions = {
+    "command-platform-sdk": "0.1.0",
+    "command-platform-common-contracts": "0.1.0",
+    "command-platform-device-contracts": "0.1.0",
+    "command-platform-resource-contracts": "0.1.0",
+    "command-platform-task-contracts": "0.1.0",
+    "command-platform-builtin-task-contracts": "0.1.0",
+    "command-platform-example-contracts": "0.1.0",
+    "command-platform-action-utils": "0.1.0",
+    "command-platform-spatial": "0.1.0",
+}
+for package_name, expected in expected_versions.items():
+    assert version(package_name) == expected, package_name
+assert find_spec("command_platform_contracts") is None
 assert find_spec("command_platform_utils") is None
+assert find_spec("command_platform.contracts") is None
 assert command_platform_action_utils.SimpleActionServer.__name__ == "SimpleActionServer"
 assert command_platform_spatial.FrameGraph.__name__ == "FrameGraph"
+assert geometry_pb2.LocalPosition(frame_id="map1").frame_id == "map1"
+assert device_pb2.DeviceInfo(device_id="UAV-001").device_id == "UAV-001"
+assert resource_pb2.ResourceKey(resource_id="bus").resource_id == "bus"
+assert task_control_pb2.ListTasksRequest(limit=1).limit == 1
+assert move_to_pb2.MoveToParams(device_id="UAV-001").device_id == "UAV-001"
+assert compute_pb2.ComputeGoal(steps=1).steps == 1
 
 print(
     json.dumps(
@@ -435,25 +633,17 @@ print(
                 "command_platform_action_utils": site_relative(
                     Path(command_platform_action_utils.__file__)
                 ),
-                "command_platform_contracts": site_relative(
-                    Path(command_platform_contracts.__file__)
-                ),
                 "command_platform_sdk": site_relative(
                     Path(command_platform_sdk.__file__)
                 ),
                 "command_platform_spatial": site_relative(
                     Path(command_platform_spatial.__file__)
                 ),
-                "geometry_pb2": site_relative(Path(geometry_pb2.__file__)),
+                "common_geometry": site_relative(Path(geometry_pb2.__file__)),
+                "device_pb2": site_relative(Path(device_pb2.__file__)),
+                "example_compute": site_relative(Path(compute_pb2.__file__)),
             },
-            "versions": {
-                "command-platform-action-utils": version(
-                    "command-platform-action-utils"
-                ),
-                "command-platform-contracts": version("command-platform-contracts"),
-                "command-platform-sdk": version("command-platform-sdk"),
-                "command-platform-spatial": version("command-platform-spatial"),
-            },
+            "versions": {name: version(name) for name in expected_versions},
         },
         sort_keys=True,
     )
@@ -478,7 +668,7 @@ def parse_args() -> argparse.Namespace:
         "--dist-dir",
         type=Path,
         default=None,
-        help="Reuse an existing directory containing four wheels and four sdists",
+        help="Reuse an existing directory containing the selected wheel and sdist artifacts",
     )
     parser.add_argument(
         "--report",
@@ -580,6 +770,28 @@ def validate_archive(
             )
         if not present:
             raise RuntimeError(f"{path.name} is missing required member {required}")
+    if kind == "sdist":
+        for required_proto in REQUIRED_SDIST_PROTO_MEMBERS[distribution]:
+            if not any(
+                member == f"{distribution}-{EXPECTED_VERSION}/proto/{required_proto}"
+                or member.endswith(f"/proto/{required_proto}")
+                for member in members
+            ):
+                raise RuntimeError(f"{path.name} is missing required Proto source {required_proto}")
+
+    contract_domain = CONTRACT_DOMAINS.get(distribution)
+    if contract_domain is not None:
+        allowed_prefix = f"command_platform/{contract_domain}/"
+        for member in members:
+            if kind == "wheel":
+                relative = member
+            else:
+                marker = "/src/" if "/src/" in member else "/proto/"
+                relative = member.split(marker, 1)[1] if marker in member else ""
+            if relative.startswith("command_platform/") and not relative.startswith(allowed_prefix):
+                raise RuntimeError(
+                    f"{path.name} contains foreign contract namespace member {member}"
+                )
 
     for member in members:
         normalized = member.replace("\\", "/").lower()
@@ -591,7 +803,7 @@ def validate_archive(
 
 
 def collect_artifacts(dist_dir: Path) -> list[Artifact]:
-    """Find, validate, and hash the four wheels and four sdists."""
+    """Find, validate, and hash the configured wheels and sdists."""
     artifacts: list[Artifact] = []
     for distribution in PACKAGE_DISTRIBUTIONS:
         wheel_path = find_one(
@@ -850,21 +1062,42 @@ def main() -> int:
             examples_dir = temporary_root / "examples"
             shutil.copytree(ROOT / "examples" / "phase1", examples_dir)
 
-            wheel_python = create_venv(temporary_root / "wheel-venv")
+            examples_python = create_venv(temporary_root / "examples-venv")
             install_files(
-                wheel_python,
+                examples_python,
                 [
                     artifact_for(artifacts, "command_platform_sdk", "wheel"),
-                    artifact_for(artifacts, "command_platform_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_example_contracts", "wheel"),
                 ],
                 cwd=temporary_root,
-                label="install SDK and contracts wheels",
+                label="install SDK and example-contracts wheels",
             )
-            sdk_contracts = run_json_program(
-                wheel_python,
-                SDK_CONTRACTS_PROGRAM,
+            examples_probe = run_json_program(
+                examples_python,
+                EXAMPLES_PROGRAM,
                 cwd=temporary_root,
-                label="validate SDK and contracts wheel install",
+                label="validate SDK and example-contracts wheel install",
+            )
+
+            contracts_python = create_venv(temporary_root / "contracts-venv")
+            install_files(
+                contracts_python,
+                [
+                    artifact_for(artifacts, "command_platform_sdk", "wheel"),
+                    artifact_for(artifacts, "command_platform_common_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_device_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_resource_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_task_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_builtin_task_contracts", "wheel"),
+                ],
+                cwd=temporary_root,
+                label="install SDK and all product domain contract wheels",
+            )
+            all_contracts = run_json_program(
+                contracts_python,
+                ALL_CONTRACTS_PROGRAM,
+                cwd=temporary_root,
+                label="validate isolated product domain contract install",
             )
 
             action_python = create_venv(temporary_root / "action-utils-venv")
@@ -888,8 +1121,7 @@ def main() -> int:
             install_files(
                 spatial_python,
                 [
-                    artifact_for(artifacts, "command_platform_sdk", "wheel"),
-                    artifact_for(artifacts, "command_platform_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_common_contracts", "wheel"),
                     artifact_for(artifacts, "command_platform_spatial", "wheel"),
                 ],
                 cwd=temporary_root,
@@ -904,7 +1136,7 @@ def main() -> int:
 
             with isolated_router() as router:
                 standard_result = run_example(
-                    wheel_python,
+                    examples_python,
                     examples_dir / "standard_round_trip.py",
                     endpoint=router.endpoint,
                     cwd=examples_dir,
@@ -913,13 +1145,13 @@ def main() -> int:
                 validate_standard_result(standard_result)
 
                 install_files(
-                    wheel_python,
+                    examples_python,
                     [artifact_for(artifacts, "command_platform_action_utils", "wheel")],
                     cwd=temporary_root,
                     label="install action-utils wheel",
                 )
                 preemption_result = run_example(
-                    wheel_python,
+                    examples_python,
                     examples_dir / "preemptible_round_trip.py",
                     endpoint=router.endpoint,
                     cwd=examples_dir,
@@ -944,8 +1176,9 @@ def main() -> int:
                 label="validate source distribution install",
             )
 
-            versions = require_mapping(sdk_contracts.get("versions"), "versions")
+            versions = require_mapping(examples_probe.get("versions"), "versions")
             for probe, label in (
+                (all_contracts, "product contracts"),
                 (action_utils, "action-utils"),
                 (spatial, "spatial"),
                 (sdist_packages, "sdist"),
@@ -960,7 +1193,7 @@ def main() -> int:
                 "schema_version": 1,
                 "source": source_identity,
                 "python_version": require_str(
-                    sdk_contracts.get("python_version"),
+                    examples_probe.get("python_version"),
                     "python_version",
                 ),
                 "versions": versions,
@@ -973,9 +1206,13 @@ def main() -> int:
                     for artifact in artifacts
                 ],
                 "module_origins": {
-                    "wheel_sdk_and_contracts": require_mapping(
-                        sdk_contracts.get("module_origins"),
-                        "wheel SDK and contracts module origins",
+                    "wheel_sdk_and_examples": require_mapping(
+                        examples_probe.get("module_origins"),
+                        "wheel SDK and example-contracts module origins",
+                    ),
+                    "wheel_product_contracts": require_mapping(
+                        all_contracts.get("module_origins"),
+                        "isolated product contract module origins",
                     ),
                     "wheel_action_utils_isolated": require_mapping(
                         action_utils.get("module_origins"),
@@ -994,6 +1231,7 @@ def main() -> int:
                     "i01_standard_three_communications": True,
                     "i02_action_utils_preemption_same_client": True,
                     "i03_source_identity": source_identity,
+                    "product_domains_isolated_install": True,
                     "spatial_isolated_install": True,
                     "sdist_isolated_install": True,
                 },
@@ -1011,8 +1249,8 @@ def main() -> int:
                 )
             print(
                 "Independent delivery check passed: "
-                f"{len(artifacts)} artifacts, isolated action/spatial packages, "
-                "preemption, and sdist install."
+                f"{len(artifacts)} artifacts, isolated example/product contracts, "
+                "action/spatial tools, preemption, and sdist install."
             )
     except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)

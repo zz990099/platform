@@ -19,11 +19,11 @@ from typing import Any, cast
 
 import zenoh
 
-from command_platform_contracts.devices.v1.bindings import (
+from command_platform.devices.v1.bindings import (
     DEVICE_CATALOG_SERVICE_BINDINGS,
 )
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_runtime.site_control import (
     SiteControlError,
     SiteControlStore,

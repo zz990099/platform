@@ -54,14 +54,18 @@ def _plugin_summary() -> dict[str, object]:
         "invalid_target_rejected": True,
         "module_origins": {
             "builtin_tasks": "site-packages/builtin_tasks/__init__.py",
-            "command_platform_contracts": "site-packages/command_platform_contracts/__init__.py",
+            "common_geometry_pb2": ("site-packages/command_platform/common/v1/geometry_pb2.py"),
             "command_platform_sdk": "site-packages/command_platform_sdk/__init__.py",
+            "device_pb2": "site-packages/command_platform/devices/v1/device_pb2.py",
             "example_task_plugin": "site-packages/example_task_plugin/__init__.py",
+            "move_to_pb2": ("site-packages/command_platform/builtin_tasks/v1/move_to_pb2.py"),
             "task_devkit": "site-packages/task_devkit/__init__.py",
         },
         "versions": {
             "command-platform-builtin-tasks": "0.1.0",
-            "command-platform-contracts": "0.1.0",
+            "command-platform-builtin-task-contracts": "0.1.0",
+            "command-platform-common-contracts": "0.1.0",
+            "command-platform-device-contracts": "0.1.0",
             "command-platform-example-task-plugin": "0.1.0",
             "command-platform-sdk": "0.1.0",
             "command-platform-task-devkit": "0.1.0",
@@ -73,7 +77,7 @@ def _host_summary() -> dict[str, object]:
     type_info = {
         "display_name": "Display",
         "description": "Description",
-        "params_type": "command_platform.tasks.v1.MoveToParams",
+        "params_type": "command_platform.builtin_tasks.v1.MoveToParams",
         "feedback_type": "command_platform.devices.v1.NavigateFeedback",
         "result_type": "command_platform.devices.v1.NavigateResult",
     }
@@ -97,17 +101,26 @@ def _host_summary() -> dict[str, object]:
         "goals_independent": True,
         "module_origins": {
             "builtin_tasks": "site-packages/builtin_tasks/__init__.py",
-            "command_platform_contracts": "site-packages/command_platform_contracts/__init__.py",
+            "common_geometry_pb2": ("site-packages/command_platform/common/v1/geometry_pb2.py"),
             "command_platform_sdk": "site-packages/command_platform_sdk/__init__.py",
+            "device_navigation_pb2": (
+                "site-packages/command_platform/devices/v1/navigation_pb2.py"
+            ),
             "example_task_plugin": "site-packages/example_task_plugin/__init__.py",
+            "move_to_pb2": ("site-packages/command_platform/builtin_tasks/v1/move_to_pb2.py"),
             "task_control": "site-packages/task_control/__init__.py",
+            "task_control_pb2": ("site-packages/command_platform/tasks/v1/task_control_pb2.py"),
             "task_devkit": "site-packages/task_devkit/__init__.py",
         },
         "versions": {
             "command-platform-builtin-tasks": "0.1.0",
-            "command-platform-contracts": "0.1.0",
+            "command-platform-builtin-task-contracts": "0.1.0",
+            "command-platform-common-contracts": "0.1.0",
+            "command-platform-device-contracts": "0.1.0",
             "command-platform-example-task-plugin": "0.1.0",
+            "command-platform-runtime": "0.1.0",
             "command-platform-sdk": "0.1.0",
+            "command-platform-task-contracts": "0.1.0",
             "command-platform-task-control": "0.1.0",
             "command-platform-task-devkit": "0.1.0",
         },

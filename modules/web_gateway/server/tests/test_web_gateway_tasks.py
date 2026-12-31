@@ -11,8 +11,9 @@ from typing import Any, cast
 import pytest
 from google.protobuf import any_pb2
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_runtime import (
     MetricsRegistry,
     SiteAdmissionGate,
@@ -117,7 +118,7 @@ async def test_task_types_and_submit_match_fixed_contract_and_call_once() -> Non
                 "task_type": "move_to",
                 "display_name": "前往目标位置",
                 "description": "控制指定设备前往给定坐标",
-                "params_type": "command_platform.tasks.v1.MoveToParams",
+                "params_type": "command_platform.builtin_tasks.v1.MoveToParams",
                 "feedback_type": "command_platform.devices.v1.NavigateFeedback",
                 "result_type": "command_platform.devices.v1.NavigateResult",
             }
@@ -308,12 +309,12 @@ async def test_task_type_and_list_response_validation_degrades_payloads_only() -
             task_control_pb2.TaskTypeInfo(
                 task_type="move_to",
                 display_name="one",
-                params_type="command_platform.tasks.v1.MoveToParams",
+                params_type="command_platform.builtin_tasks.v1.MoveToParams",
             ),
             task_control_pb2.TaskTypeInfo(
                 task_type="move_to",
                 display_name="two",
-                params_type="command_platform.tasks.v1.MoveToParams",
+                params_type="command_platform.builtin_tasks.v1.MoveToParams",
             ),
         ]
     )
@@ -328,7 +329,7 @@ async def test_task_type_and_list_response_validation_degrades_payloads_only() -
                 task_type="move_to",
                 display_name=" ",
                 description="",
-                params_type="command_platform.tasks.v1.MoveToParams",
+                params_type="command_platform.builtin_tasks.v1.MoveToParams",
             )
         ]
     )
@@ -609,12 +610,12 @@ async def test_invalid_task_catalog_and_downstream_structures_map_to_502() -> No
         task_control_pb2.TaskTypeInfo(
             task_type="move_to",
             display_name="one",
-            params_type="command_platform.tasks.v1.MoveToParams",
+            params_type="command_platform.builtin_tasks.v1.MoveToParams",
         ),
         task_control_pb2.TaskTypeInfo(
             task_type="move_to",
             display_name="two",
-            params_type="command_platform.tasks.v1.MoveToParams",
+            params_type="command_platform.builtin_tasks.v1.MoveToParams",
         ),
     ]
     catalog_platform = FakeGatewayPlatform(task_type_infos=duplicate_types)

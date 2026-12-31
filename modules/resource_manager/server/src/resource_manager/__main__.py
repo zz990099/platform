@@ -14,7 +14,7 @@ from pathlib import Path
 
 import zenoh
 
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_runtime import (
     PROCESS_METRICS,
     ControlDecision,

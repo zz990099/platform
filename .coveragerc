@@ -4,9 +4,15 @@ parallel = True
 relative_files = True
 source =
     command_platform_action_utils
+    command_platform.builtin_tasks
+    command_platform.common
+    command_platform.devices
+    command_platform.examples
+    command_platform.resources
     command_platform_runtime
     command_platform_sdk
     command_platform_spatial
+    command_platform.tasks
     device_devkit
     device_manager
     mock_adapter

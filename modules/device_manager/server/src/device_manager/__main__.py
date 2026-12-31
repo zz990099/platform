@@ -15,7 +15,7 @@ from typing import Protocol
 
 import zenoh
 
-from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
+from command_platform.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
 from command_platform_runtime import (
     PROCESS_METRICS,
     ControlDecision,

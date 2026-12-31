@@ -8,18 +8,21 @@ version = "0.1.0"
 description = "Task Control core for command_platform"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "command-platform-contracts==0.1.0",
+  "command-platform-common-contracts==0.1.0",
   "command-platform-runtime==0.1.0",
   "command-platform-sdk==0.1.0",
+  "command-platform-task-contracts==0.1.0",
   "command-platform-task-devkit==0.1.0",
   "pyyaml==6.0.3",
+  "protobuf==7.37.1",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/task_control"]
 
 [tool.uv.sources]
-command-platform-contracts = { workspace = true }
+command-platform-common-contracts = { workspace = true }
 command-platform-runtime = { workspace = true }
 command-platform-sdk = { workspace = true }
+command-platform-task-contracts = { workspace = true }
 command-platform-task-devkit = { workspace = true }

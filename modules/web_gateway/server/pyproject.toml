@@ -8,11 +8,16 @@ version = "0.1.0"
 description = "Web Gateway models, codecs, and static configuration for command_platform"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "command-platform-contracts==0.1.0",
+  "command-platform-builtin-task-contracts==0.1.0",
+  "command-platform-common-contracts==0.1.0",
+  "command-platform-device-contracts==0.1.0",
+  "command-platform-resource-contracts==0.1.0",
   "command-platform-runtime==0.1.0",
   "command-platform-sdk==0.1.0",
   "command-platform-spatial==0.1.0",
+  "command-platform-task-contracts==0.1.0",
   "fastapi==0.168.4",
+  "protobuf==7.37.1",
   "pydantic==2.14.4",
   "pyyaml==6.0.3",
   "uvicorn==0.58.0",
@@ -23,7 +28,11 @@ dependencies = [
 packages = ["src/web_gateway"]
 
 [tool.uv.sources]
-command-platform-contracts = { workspace = true }
+command-platform-builtin-task-contracts = { workspace = true }
+command-platform-common-contracts = { workspace = true }
+command-platform-device-contracts = { workspace = true }
+command-platform-resource-contracts = { workspace = true }
 command-platform-runtime = { workspace = true }
 command-platform-sdk = { workspace = true }
 command-platform-spatial = { workspace = true }
+command-platform-task-contracts = { workspace = true }

@@ -5,7 +5,7 @@
       "payload": {
         "request_id": "f4a82459-82ec-49ee-80ca-3ccf7fa98e2e",
         "task_type": "move_to",
-        "type_url": "type.googleapis.com/command_platform.tasks.v1.MoveToParams",
+        "type_url": "type.googleapis.com/command_platform.builtin_tasks.v1.MoveToParams",
         "params": {
           "device_id": "UAV-001",
           "target": {
@@ -208,7 +208,7 @@
       "name": "forged_payload_type_url",
       "task_type": "move_to",
       "params": {
-        "@type": "type.googleapis.com/command_platform.tasks.v1.MoveToParams",
+        "@type": "type.googleapis.com/command_platform.builtin_tasks.v1.MoveToParams",
         "device_id": "UAV-001",
         "target": {
           "local": {

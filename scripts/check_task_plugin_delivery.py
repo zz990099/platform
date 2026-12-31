@@ -33,21 +33,34 @@ from scripts.check_contract_install import (  # noqa: E402
 
 PLUGIN_DISTRIBUTIONS = (
     "command_platform_sdk",
-    "command_platform_contracts",
+    "command_platform_common_contracts",
+    "command_platform_device_contracts",
+    "command_platform_builtin_task_contracts",
     "command_platform_task_devkit",
     "command_platform_builtin_tasks",
 )
 HOST_DISTRIBUTIONS = (
     *PLUGIN_DISTRIBUTIONS,
     "command_platform_runtime",
+    "command_platform_task_contracts",
     "command_platform_task_control",
 )
 EXAMPLE_PLUGIN_DISTRIBUTION = "command_platform_example_task_plugin"
 REQUIRED_WHEEL_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_sdk": ("command_platform_sdk/py.typed",),
-    "command_platform_contracts": (
-        "command_platform/py.typed",
-        "command_platform_contracts/tasks/v1/bindings.py",
+    "command_platform_common_contracts": (
+        "command_platform/common/py.typed",
+        "command_platform/common/v1/geometry_pb2.pyi",
+        "command_platform/common/v1/task_pb2.pyi",
+    ),
+    "command_platform_device_contracts": (
+        "command_platform/devices/py.typed",
+        "command_platform/devices/v1/device_pb2.pyi",
+        "command_platform/devices/v1/navigation_pb2.pyi",
+    ),
+    "command_platform_builtin_task_contracts": (
+        "command_platform/builtin_tasks/py.typed",
+        "command_platform/builtin_tasks/v1/move_to_pb2.pyi",
     ),
     "command_platform_task_devkit": (
         "task_devkit/py.typed",
@@ -60,6 +73,10 @@ REQUIRED_WHEEL_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_runtime": (
         "command_platform_runtime/py.typed",
         "command_platform_runtime/site_control.py",
+    ),
+    "command_platform_task_contracts": (
+        "command_platform/tasks/py.typed",
+        "command_platform/tasks/v1/bindings.py",
     ),
     "command_platform_task_control": (
         "task_control/py.typed",
@@ -79,12 +96,12 @@ from importlib.util import find_spec
 from pathlib import Path
 
 import builtin_tasks
-import command_platform_contracts
 import command_platform_sdk
 import example_task_plugin
 import task_devkit
+from command_platform.devices.v1 import device_pb2
 from command_platform.common.v1 import geometry_pb2
-from command_platform.tasks.v1 import move_to_pb2
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from task_devkit import InvalidTaskParams
 
 
@@ -95,12 +112,13 @@ def site_relative(module_path):
     return "/".join(parts[index:])
 
 
-assert command_platform_contracts.__version__ == "0.1.0"
 assert task_devkit.__version__ == "0.1.0"
 assert builtin_tasks.__version__ == "0.1.0"
 assert example_task_plugin.__version__ == "0.1.0"
 assert metadata.version("command-platform-sdk") == "0.1.0"
-assert metadata.version("command-platform-contracts") == "0.1.0"
+assert metadata.version("command-platform-common-contracts") == "0.1.0"
+assert metadata.version("command-platform-device-contracts") == "0.1.0"
+assert metadata.version("command-platform-builtin-task-contracts") == "0.1.0"
 assert metadata.version("command-platform-task-devkit") == "0.1.0"
 assert metadata.version("command-platform-builtin-tasks") == "0.1.0"
 assert metadata.version("command-platform-example-task-plugin") == "0.1.0"
@@ -109,8 +127,13 @@ forbidden = ("task_control", "device_manager", "resource_manager", "mock_adapter
 core_available = {name: find_spec(name) is not None for name in forbidden}
 assert not any(core_available.values()), core_available
 assert find_spec("command_platform_action_utils") is None
+assert find_spec("command_platform_contracts") is None
+assert find_spec("command_platform.examples") is None
+assert find_spec("command_platform.resources") is None
 assert find_spec("command_platform_runtime") is None
 assert find_spec("command_platform_spatial") is None
+assert find_spec("command_platform.tasks") is None
+assert find_spec("command_platform_utils") is None
 
 entries = sorted(
     (entry.name, entry.value)
@@ -196,23 +219,29 @@ print(
             "invalid_target_rejected": invalid_target_rejected,
             "module_origins": {
                 "builtin_tasks": site_relative(Path(builtin_tasks.__file__)),
-                "command_platform_contracts": site_relative(
-                    Path(command_platform_contracts.__file__)
-                ),
+                "common_geometry_pb2": site_relative(Path(geometry_pb2.__file__)),
                 "command_platform_sdk": site_relative(
                     Path(command_platform_sdk.__file__)
                 ),
+                "device_pb2": site_relative(Path(device_pb2.__file__)),
                 "example_task_plugin": site_relative(
                     Path(example_task_plugin.__file__)
                 ),
+                "move_to_pb2": site_relative(Path(move_to_pb2.__file__)),
                 "task_devkit": site_relative(Path(task_devkit.__file__)),
             },
             "versions": {
                 "command-platform-builtin-tasks": metadata.version(
                     "command-platform-builtin-tasks"
                 ),
-                "command-platform-contracts": metadata.version(
-                    "command-platform-contracts"
+                "command-platform-builtin-task-contracts": metadata.version(
+                    "command-platform-builtin-task-contracts"
+                ),
+                "command-platform-common-contracts": metadata.version(
+                    "command-platform-common-contracts"
+                ),
+                "command-platform-device-contracts": metadata.version(
+                    "command-platform-device-contracts"
                 ),
                 "command-platform-example-task-plugin": metadata.version(
                     "command-platform-example-task-plugin"
@@ -236,14 +265,14 @@ from importlib.util import find_spec
 from pathlib import Path
 
 import builtin_tasks
-import command_platform_contracts
 import command_platform_sdk
 import example_task_plugin
 import task_control
 import task_devkit
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2
+from command_platform.builtin_tasks.v1 import move_to_pb2
+from command_platform.tasks.v1 import task_control_pb2
 from task_control import TaskRegistry
 
 
@@ -260,12 +289,21 @@ assert builtin_tasks.__version__ == "0.1.0"
 assert example_task_plugin.__version__ == "0.1.0"
 assert metadata.version("command-platform-task-control") == "0.1.0"
 assert metadata.version("command-platform-task-devkit") == "0.1.0"
+assert metadata.version("command-platform-common-contracts") == "0.1.0"
+assert metadata.version("command-platform-device-contracts") == "0.1.0"
+assert metadata.version("command-platform-builtin-task-contracts") == "0.1.0"
+assert metadata.version("command-platform-task-contracts") == "0.1.0"
+assert metadata.version("command-platform-runtime") == "0.1.0"
 
 forbidden = ("device_manager", "resource_manager", "mock_adapter")
 host_core_available = {name: find_spec(name) is not None for name in forbidden}
 assert not any(host_core_available.values()), host_core_available
 assert find_spec("command_platform_action_utils") is None
+assert find_spec("command_platform_contracts") is None
+assert find_spec("command_platform.examples") is None
+assert find_spec("command_platform.resources") is None
 assert find_spec("command_platform_spatial") is None
+assert find_spec("command_platform_utils") is None
 
 entry_points = dict(
     sorted(
@@ -284,10 +322,10 @@ assert action_specs == {
 }
 
 infos = {info.task_type: info for info in registry.task_type_infos()}
-assert infos["move_to"].params_type == "command_platform.tasks.v1.MoveToParams"
+assert infos["move_to"].params_type == "command_platform.builtin_tasks.v1.MoveToParams"
 assert infos["move_to"].feedback_type == "command_platform.devices.v1.NavigateFeedback"
 assert infos["move_to"].result_type == "command_platform.devices.v1.NavigateResult"
-assert infos["example_move_to"].params_type == "command_platform.tasks.v1.MoveToParams"
+assert infos["example_move_to"].params_type == "command_platform.builtin_tasks.v1.MoveToParams"
 
 params = move_to_pb2.MoveToParams(
     device_id="UAV-002",
@@ -346,29 +384,42 @@ print(
             "goals_independent": True,
             "module_origins": {
                 "builtin_tasks": site_relative(Path(builtin_tasks.__file__)),
-                "command_platform_contracts": site_relative(
-                    Path(command_platform_contracts.__file__)
-                ),
+                "common_geometry_pb2": site_relative(Path(geometry_pb2.__file__)),
                 "command_platform_sdk": site_relative(
                     Path(command_platform_sdk.__file__)
                 ),
+                "device_navigation_pb2": site_relative(Path(navigation_pb2.__file__)),
                 "example_task_plugin": site_relative(
                     Path(example_task_plugin.__file__)
                 ),
+                "move_to_pb2": site_relative(Path(move_to_pb2.__file__)),
                 "task_control": site_relative(Path(task_control.__file__)),
+                "task_control_pb2": site_relative(Path(task_control_pb2.__file__)),
                 "task_devkit": site_relative(Path(task_devkit.__file__)),
             },
             "versions": {
                 "command-platform-builtin-tasks": metadata.version(
                     "command-platform-builtin-tasks"
                 ),
-                "command-platform-contracts": metadata.version(
-                    "command-platform-contracts"
+                "command-platform-builtin-task-contracts": metadata.version(
+                    "command-platform-builtin-task-contracts"
+                ),
+                "command-platform-common-contracts": metadata.version(
+                    "command-platform-common-contracts"
+                ),
+                "command-platform-device-contracts": metadata.version(
+                    "command-platform-device-contracts"
                 ),
                 "command-platform-example-task-plugin": metadata.version(
                     "command-platform-example-task-plugin"
                 ),
+                "command-platform-runtime": metadata.version(
+                    "command-platform-runtime"
+                ),
                 "command-platform-sdk": metadata.version("command-platform-sdk"),
+                "command-platform-task-contracts": metadata.version(
+                    "command-platform-task-contracts"
+                ),
                 "command-platform-task-control": metadata.version(
                     "command-platform-task-control"
                 ),
@@ -537,9 +588,11 @@ def validate_plugin_summary(summary: dict[str, object]) -> None:
         "plugin module origins",
         expected_names={
             "builtin_tasks",
-            "command_platform_contracts",
+            "common_geometry_pb2",
             "command_platform_sdk",
+            "device_pb2",
             "example_task_plugin",
+            "move_to_pb2",
             "task_devkit",
         },
     )
@@ -547,7 +600,9 @@ def validate_plugin_summary(summary: dict[str, object]) -> None:
         summary,
         expected=(
             "command-platform-builtin-tasks",
-            "command-platform-contracts",
+            "command-platform-builtin-task-contracts",
+            "command-platform-common-contracts",
+            "command-platform-device-contracts",
             "command-platform-example-task-plugin",
             "command-platform-sdk",
             "command-platform-task-devkit",
@@ -574,7 +629,7 @@ def validate_host_summary(summary: dict[str, object]) -> None:
     type_infos = require_mapping(summary.get("type_infos"), "type_infos")
     for task_type in ("example_move_to", "move_to"):
         info = require_mapping(type_infos.get(task_type), f"type_infos.{task_type}")
-        if info.get("params_type") != "command_platform.tasks.v1.MoveToParams":
+        if info.get("params_type") != "command_platform.builtin_tasks.v1.MoveToParams":
             raise RuntimeError(f"{task_type} reported unexpected params_type")
         if info.get("feedback_type") != "command_platform.devices.v1.NavigateFeedback":
             raise RuntimeError(f"{task_type} reported unexpected feedback_type")
@@ -585,10 +640,13 @@ def validate_host_summary(summary: dict[str, object]) -> None:
         "host module origins",
         expected_names={
             "builtin_tasks",
-            "command_platform_contracts",
+            "common_geometry_pb2",
             "command_platform_sdk",
+            "device_navigation_pb2",
             "example_task_plugin",
+            "move_to_pb2",
             "task_control",
+            "task_control_pb2",
             "task_devkit",
         },
     )
@@ -596,9 +654,13 @@ def validate_host_summary(summary: dict[str, object]) -> None:
         summary,
         expected=(
             "command-platform-builtin-tasks",
-            "command-platform-contracts",
+            "command-platform-builtin-task-contracts",
+            "command-platform-common-contracts",
+            "command-platform-device-contracts",
             "command-platform-example-task-plugin",
+            "command-platform-runtime",
             "command-platform-sdk",
+            "command-platform-task-contracts",
             "command-platform-task-control",
             "command-platform-task-devkit",
         ),

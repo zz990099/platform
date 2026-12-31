@@ -15,10 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 PYRIGHT = Path(sys.executable).with_name("pyright")
 
 POSITIVE_SAMPLE = """\
-from command_platform.contracts.v1 import compute_pb2, ping_pb2
+from command_platform.builtin_tasks.v1 import move_to_pb2
+from command_platform.common.v1 import geometry_pb2, task_pb2
+from command_platform.examples.v1 import compute_pb2, ping_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.tasks.v1 import task_control_pb2, task_pb2 as task_contract_pb2
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_sdk import ActionSpec, ServiceHandler, ServiceSpec
 
 compute_method = (
@@ -82,12 +86,20 @@ assert RESOURCE_SERVICE_BINDINGS.release.spec.method.name == "Release"
 assert RESOURCE_SERVICE_BINDINGS.withdraw.spec.method.name == "Withdraw"
 assert RESOURCE_SERVICE_BINDINGS.get.spec.method.name == "Get"
 assert RESOURCE_SERVICE_BINDINGS.get_claim.spec.method.name == "GetClaim"
+assert TASK_CONTROL_SERVICE_BINDINGS.list_types.spec.method.name == "ListTaskTypes"
 assert resource_pb2.GetResponse.STATUS_OCCUPIED == 2
+assert geometry_pb2.LocalPosition.X_FIELD_NUMBER == 2
+assert task_pb2.TaskHeader.TASK_ID_FIELD_NUMBER == 1
+assert task_contract_pb2.TaskSummary.STATUS_FIELD_NUMBER == 3
+assert task_control_pb2.ListTasksRequest.LIMIT_FIELD_NUMBER == 3
+assert move_to_pb2.MoveToParams.DESCRIPTOR.full_name == (
+    "command_platform.builtin_tasks.v1.MoveToParams"
+)
 assert handler is handle_ping
 """
 
 WRONG_GOAL_SAMPLE = """\
-from command_platform.contracts.v1 import compute_pb2, telemetry_pb2
+from command_platform.examples.v1 import compute_pb2, telemetry_pb2
 from command_platform_sdk import ActionSpec
 
 method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
@@ -104,7 +116,7 @@ spec: ActionSpec[
 """
 
 WRONG_FEEDBACK_SAMPLE = """\
-from command_platform.contracts.v1 import compute_pb2, telemetry_pb2
+from command_platform.examples.v1 import compute_pb2, telemetry_pb2
 from command_platform_sdk import ActionSpec
 
 method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
@@ -121,7 +133,7 @@ spec: ActionSpec[
 """
 
 WRONG_RESULT_SAMPLE = """\
-from command_platform.contracts.v1 import compute_pb2, telemetry_pb2
+from command_platform.examples.v1 import compute_pb2, telemetry_pb2
 from command_platform_sdk import ActionSpec
 
 method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
@@ -138,7 +150,7 @@ spec: ActionSpec[
 """
 
 WRONG_HANDLER_SAMPLE = """\
-from command_platform.contracts.v1 import ping_pb2, telemetry_pb2
+from command_platform.examples.v1 import ping_pb2, telemetry_pb2
 from command_platform_sdk import ServiceHandler
 
 async def wrong_handler(request: ping_pb2.PingRequest) -> telemetry_pb2.Telemetry:
@@ -183,6 +195,24 @@ spec: ServiceSpec[
 )
 """
 
+WRONG_TASK_RESPONSE_SAMPLE = """\
+from command_platform.tasks.v1 import task_control_pb2
+from command_platform_sdk import ServiceSpec
+
+method = (
+    task_control_pb2.DESCRIPTOR.services_by_name["TaskControlService"]
+    .methods_by_name["ListTasks"]
+)
+spec: ServiceSpec[
+    task_control_pb2.ListTasksRequest,
+    task_control_pb2.ListTasksResponse,
+] = ServiceSpec(
+    method,
+    task_control_pb2.GetTaskRequest,
+    task_control_pb2.GetTaskResponse,
+)
+"""
+
 SAMPLES = {
     "positive.py": POSITIVE_SAMPLE,
     "wrong_goal.py": WRONG_GOAL_SAMPLE,
@@ -191,6 +221,7 @@ SAMPLES = {
     "wrong_handler.py": WRONG_HANDLER_SAMPLE,
     "wrong_navigate_goal.py": WRONG_NAVIGATE_GOAL_SAMPLE,
     "wrong_resource_response.py": WRONG_RESOURCE_RESPONSE_SAMPLE,
+    "wrong_task_response.py": WRONG_TASK_RESPONSE_SAMPLE,
 }
 
 
@@ -233,7 +264,12 @@ def run_sample_suite(temporary_root: Path) -> dict[str, list[str]]:
         "exclude": ["**/*_pb2.py", "**/*_pb2.pyi"],
         "extraPaths": [
             str(ROOT / "middleware" / "sdk" / "src"),
-            str(ROOT / "contracts" / "src"),
+            str(ROOT / "examples" / "phase1" / "contracts" / "src"),
+            str(ROOT / "modules" / "common" / "contracts" / "src"),
+            str(ROOT / "modules" / "device_manager" / "contracts" / "src"),
+            str(ROOT / "modules" / "resource_manager" / "contracts" / "src"),
+            str(ROOT / "modules" / "task_control" / "contracts" / "src"),
+            str(ROOT / "modules" / "task_control" / "tasks" / "builtin" / "contracts" / "src"),
         ],
     }
     config_path = temporary_root / "pyrightconfig.json"
@@ -277,6 +313,7 @@ def main() -> int:
         "wrong_handler.py",
         "wrong_navigate_goal.py",
         "wrong_resource_response.py",
+        "wrong_task_response.py",
     ):
         if not errors_by_file.get(negative):
             failures.append(f"Pyright did not reject negative sample {negative}")
@@ -292,8 +329,8 @@ def main() -> int:
 
     print(
         "Contract type gates passed: positive sample clean; "
-        "Compute/Navigate/Resource bindings accepted; Goal, Feedback, Result, handler, "
-        "and resource response substitutions rejected by Pyright strict."
+        "Compute/Navigate/Resource/Task bindings accepted; Goal, Feedback, Result, handler, "
+        "resource, and task response substitutions rejected by Pyright strict."
     )
     return 0
 

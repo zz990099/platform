@@ -1,0 +1,9 @@
+syntax = "proto3";
+
+package command_platform.examples.v1;
+
+message Telemetry {
+  string source_id = 1;
+  double value = 2;
+  uint64 sequence = 3;
+}

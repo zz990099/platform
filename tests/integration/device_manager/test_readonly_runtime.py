@@ -12,8 +12,8 @@ import pytest
 import zenoh
 
 from command_platform.common.v1 import geometry_pb2, task_pb2
-from command_platform.contracts.v1 import ping_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform.examples.v1 import ping_pb2
 from command_platform_sdk import (
     ActionSpec,
     Node,

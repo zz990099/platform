@@ -16,7 +16,7 @@ import pytest
 import zenoh
 
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_sdk import Node, ServiceUnavailableError, open_session
 from tests.support.resource_manager_worker import (
     LOST_ACQUIRE_CLAIM_OTHER,
