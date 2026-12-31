@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import io
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -13,7 +14,9 @@ from scripts.check_contract_install import (
     REQUIRED_ARCHIVE_MEMBERS,
     REQUIRED_SDIST_PROTO_MEMBERS,
     validate_archive,
+    validate_contract_record_ownership,
     validate_standard_result,
+    wheel_record_paths,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,6 +115,56 @@ def test_sdist_archive_must_include_contract_proto_sources(tmp_path: Path) -> No
     )
     with pytest.raises(RuntimeError, match="foreign contract namespace member"):
         validate_archive(foreign, kind="sdist", distribution=distribution)
+
+
+def _write_record_wheel(path: Path, distribution: str, members: set[str]) -> None:
+    dist_info = f"{distribution}-0.1.0.dist-info"
+    all_members = {*members, f"{dist_info}/METADATA"}
+    record_name = f"{dist_info}/RECORD"
+    records = [*sorted(all_members), record_name]
+    with zipfile.ZipFile(path, "w") as archive:
+        for member in sorted(all_members):
+            archive.writestr(member, b"")
+        archive.writestr(
+            record_name,
+            "".join(f"{member},,\n" for member in records),
+        )
+
+
+def test_contract_wheel_records_have_disjoint_domain_ownership(tmp_path: Path) -> None:
+    """Contract RECORD files own only their domain and cannot overwrite each other."""
+    common = tmp_path / "common.whl"
+    device = tmp_path / "device.whl"
+    _write_record_wheel(
+        common,
+        "command_platform_common_contracts",
+        {"command_platform/common/v1/geometry_pb2.py"},
+    )
+    _write_record_wheel(
+        device,
+        "command_platform_device_contracts",
+        {"command_platform/devices/v1/device_pb2.py"},
+    )
+    assert wheel_record_paths(common) == frozenset({"command_platform/common/v1/geometry_pb2.py"})
+    counts = validate_contract_record_ownership(
+        {
+            "command_platform_common_contracts": common,
+            "command_platform_device_contracts": device,
+        }
+    )
+    assert counts == {
+        "command_platform_common_contracts": 1,
+        "command_platform_device_contracts": 1,
+    }
+
+    foreign = tmp_path / "foreign.whl"
+    _write_record_wheel(
+        foreign,
+        "command_platform_device_contracts",
+        {"command_platform/common/v1/geometry_pb2.py"},
+    )
+    with pytest.raises(RuntimeError, match="outside 'command_platform/devices/'"):
+        validate_contract_record_ownership({"command_platform_device_contracts": foreign})
 
 
 def _standard_summary(feedback: list[int]) -> dict[str, object]:

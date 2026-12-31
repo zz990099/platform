@@ -37,6 +37,6 @@ uv run --locked python scripts/check_task_plugin_delivery.py \
   --require-clean
 ```
 
-交付检查会在仓库外分别建立仅插件和宿主两个隔离 venv：仅插件环境必须没有 Task Control、Device Manager、Resource Manager 或 Mock 依赖；宿主环境通过同一插件 wheel 的 entry points 加载两个定义，并确认同一 Action UID 只有一个已校验契约。
+交付检查会先为外部插件 wheel 单独建立无宿主环境并构造 Goal；随后在无 Core 的插件宿主通过 entry points 同时加载内置和外部定义，并在 Task Control 宿主运行后卸载外部插件、以新进程重启，确认内置类型与共享 Action 契约保持有效。宿主 wheel 与 sdist 环境都按声明依赖闭包检查并执行 `pip check`。
 
 相关设计与记录见 [Task Control 设计](../../docs/stage1/design/05.task-control.md) 与 [Phase 5 实施记录](../../docs/stage1/records/phase5/05.phase5-record.md)。

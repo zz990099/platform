@@ -2,13 +2,13 @@
 
 [文档总索引](../README.md) · [Stage 1 基线](../stage1/README.md)
 
-**设计已冻结；Stage 2 Phase 0 正在实施 P2-0-04，Phase 1–8 尚未开工。** Phase 0–8 全部设计、实施方案及联合自审已形成，产品代码按路线门禁和实施方案顺序推进；文档合入、候选自测或单个 PR 合并均不等于产品验收。
+**设计已冻结；Stage 2 Phase 0 正在实施 P2-0-05，Phase 1–8 尚未开工。** Phase 0–8 全部设计、实施方案及联合自审已形成，产品代码按路线门禁和实施方案顺序推进；文档合入、候选自测或单个 PR 合并均不等于产品验收。
 
 Phase 4A 切换 Web 业务协议，4B 装配场景与交互，Phase 5 交付 Web Runtime 和工作台扩展。历史评审记录保留当时结论。
 
 [Phase 0–3 复审修复方案与验收对照](records/reviews/05.phase0-3-corrective-plan.md) · R1–R6 已纳入当前设计和实施方案，保留历史审查结论。前四期共 24 个计划 PR、59 组验收。
 
-[Phase 4/5 联合设计冻结](records/reviews/08.phase4-5-joint-design-freeze.md) · [实施方案联合审查](records/reviews/09.phase4-5-joint-implementation-review.md) · 两期新增 12 个计划 PR、38 组验收。Phase 0–5 共 36 个计划 PR、97 组验收；当前仅 Phase 0 按 P2-0-01–P2-0-04 推进，产品验收尚未完成。
+[Phase 4/5 联合设计冻结](records/reviews/08.phase4-5-joint-design-freeze.md) · [实施方案联合审查](records/reviews/09.phase4-5-joint-implementation-review.md) · 两期新增 12 个计划 PR、38 组验收。Phase 0–5 共 36 个计划 PR、97 组验收；当前仅 Phase 0 按 P2-0-01–P2-0-05 推进，产品验收尚未完成。
 
 [Phase 1–2 联合设计审查与冻结记录](records/reviews/01.phase1-2-joint-design-review.md) · [Phase 1–2 实施方案联合审查](records/reviews/02.phase1-2-joint-implementation-review.md) · [Phase 3 决策及设计复审](records/reviews/03.phase3-design-review.md) · [Stage 2 全量联合复审及 Phase 3 原型](records/reviews/04.phase0-3-joint-implementation-review.md)，产品验收另行开展。
 
@@ -16,7 +16,7 @@ Phase 4A 切换 Web 业务协议，4B 装配场景与交互，Phase 5 交付 Web
 
 | 阶段 | 设计 | 实施方案 | 实际记录 |
 |---|---|---|---|
-| Phase 0 仓库重构 | [设计](design/01.phase0-repository-structure.md) | [实施](implementation/00.phase0-repository-restructure.md) | [P2-0-04 实施中](records/phase0/00.phase0-record.md) |
+| Phase 0 仓库重构 | [设计](design/01.phase0-repository-structure.md) | [实施](implementation/00.phase0-repository-restructure.md) | [P2-0-05 实施中](records/phase0/00.phase0-record.md) |
 | Phase 1 BT Action Server 基础 | [已冻结](design/03.bt-action-server.md) | [实施](implementation/01.phase1-bt-action-server.md) | NOT_STARTED |
 | Phase 2 行为树引擎与 XML DSL | [已冻结](design/04.behavior-tree.md) | [实施](implementation/02.phase2-behavior-tree.md) | NOT_STARTED |
 | Phase 3 契约绑定与标准节点 | [已确认设计](design/05.contract-binding-and-nodes.md) | [实施](implementation/03.phase3-contract-binding-and-nodes.md) | NOT_STARTED |
