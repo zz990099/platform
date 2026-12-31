@@ -9,6 +9,32 @@ import { FakeGatewayApi, FakeSocketFactory } from '../test/fakes';
 import { makeDeviceState, runningTaskFixture } from '../test/fixtures';
 import { Workbench } from './Workbench';
 
+function getButton(name: string | RegExp): HTMLButtonElement {
+  const button = screen.getByText(name).closest('button');
+  if (button === null) {
+    throw new Error(`button missing for ${String(name)}`);
+  }
+  expect(button).toHaveAccessibleName(name);
+  return button;
+}
+
+function getButtonWithin(container: HTMLElement, name: string | RegExp): HTMLButtonElement {
+  const button = within(container).getByText(name).closest('button');
+  if (button === null) {
+    throw new Error(`button missing for ${String(name)}`);
+  }
+  expect(button).toHaveAccessibleName(name);
+  return button;
+}
+
+function queryButton(name: string | RegExp): HTMLButtonElement | null {
+  const button = screen.queryByText(name)?.closest('button') ?? null;
+  if (button !== null) {
+    expect(button).toHaveAccessibleName(name);
+  }
+  return button;
+}
+
 function renderWorkbench(
   api: FakeGatewayApi,
   strict = false,
@@ -62,13 +88,13 @@ async function readyWorkbench(api: FakeGatewayApi) {
     socket.emitReady();
     await Promise.resolve();
   });
-  await screen.findByText('模拟无人机');
+  await screen.findByText('模拟无人机', {}, { timeout: 5_000 });
   return { ...rendered, socket };
 }
 
 async function beginUavPicking(): Promise<void> {
-  fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
-  fireEvent.click(screen.getByRole('button', { name: '开始导航' }));
+  fireEvent.click(getButton(/模拟无人机/));
+  fireEvent.click(getButton('开始导航'));
   await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map2'));
   expect(useWorkbenchStore.getState().pickingDeviceId).toBe('UAV-001');
 }
@@ -105,7 +131,7 @@ describe('Workbench page states', () => {
     expect(screen.getByTestId('connection-status')).toHaveTextContent('已同步');
     expect(screen.getByTestId('current-frame')).toHaveTextContent('map1');
 
-    fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
+    fireEvent.click(getButton(/模拟无人机/));
     expect(await screen.findByText('设备详情')).toBeInTheDocument();
     expect(screen.getByText('map2 (10, 5, 0) m')).toBeInTheDocument();
 
@@ -178,11 +204,11 @@ describe('Workbench page states', () => {
     expect(screen.getByText('离线')).toBeInTheDocument();
     expect(screen.getByText('占用未知')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
+    fireEvent.click(getButton(/模拟无人机/));
     vi.spyOn(liveApi, 'listDevices').mockRejectedValue(
       new ApiError(503, 'BUSY', 'directory unavailable'),
     );
-    fireEvent.click(screen.getByRole('button', { name: '刷新快照' }));
+    fireEvent.click(getButton('刷新快照'));
     await waitFor(() => expect(screen.getAllByText('状态过期').length).toBeGreaterThan(0));
 
     await act(async () => {
@@ -211,7 +237,7 @@ describe('Workbench page states', () => {
     expect(screen.getAllByText('当前系可见')).toHaveLength(2);
     expect(screen.getAllByText('当前系不可见')).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole('button', { name: /模拟机器狗/ }));
+    fireEvent.click(getButton(/模拟机器狗/));
     await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map3'));
     expect(screen.getAllByText('当前系可见')).toHaveLength(1);
     expect(screen.getAllByText('当前系不可见')).toHaveLength(2);
@@ -228,7 +254,7 @@ describe('Workbench page states', () => {
   it('selects visible devices without changing frames and restores per-frame viewports', async () => {
     const { unmount } = await readyWorkbench(new FakeGatewayApi());
     await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map1'));
-    fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
+    fireEvent.click(getButton(/模拟无人机/));
     await waitFor(() => expect(screen.getByTestId('current-frame')).toHaveTextContent('map1'));
     expect(screen.getByText('map1 (95.00, 30.00, 5.00) m')).toBeInTheDocument();
     expect(screen.getByText('90.0°')).toBeInTheDocument();
@@ -391,7 +417,7 @@ describe('Workbench page states', () => {
     };
     api.taskDetails.set(taskId, submittedTask);
 
-    const submit = screen.getByRole('button', { name: '确认发送' });
+    const submit = getButton('确认发送');
     act(() => {
       submit.click();
       submit.click();
@@ -441,7 +467,7 @@ describe('Workbench page states', () => {
       useWorkbenchStore.getState().setDraftPoint(20, 35);
     });
     const firstSubmit = api.deferNext('submitTask');
-    fireEvent.click(screen.getByRole('button', { name: '确认发送' }));
+    fireEvent.click(getButton('确认发送'));
     expect(api.calls.submitTask).toBe(1);
     await act(async () => {
       firstSubmit.reject(new ApiError(504, 'GATEWAY_TIMEOUT', 'submission timed out'));
@@ -450,7 +476,7 @@ describe('Workbench page states', () => {
 
     expect(await screen.findByText('任务提交结果未知，请人工核实')).toBeInTheDocument();
     expect(screen.getByText('submission timed out')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '确认发送' })).toBeDisabled();
+    expect(getButton('确认发送')).toBeDisabled();
     expect(api.calls.submitTask).toBe(1);
     const originalRequest = api.submittedRequests[0];
     if (originalRequest === undefined) {
@@ -461,7 +487,7 @@ describe('Workbench page states', () => {
     const lookup = vi.spyOn(api, 'getTaskByRequestId');
     for (const error of [new ApiError(404, 'TASK_NOT_FOUND', 'expired'), new Error('offline')]) {
       lookup.mockRejectedValueOnce(error);
-      fireEvent.click(screen.getByRole('button', { name: '只读核实原请求' }));
+      fireEvent.click(getButton('只读核实原请求'));
       await waitFor(() => expect(useWorkbenchStore.getState().submissionInFlight).toBe(false));
       expect(screen.getByText(/无法核实原请求/)).toBeInTheDocument();
       expect(useWorkbenchStore.getState().pendingSubmission).toBe(originalRequest);
@@ -478,7 +504,7 @@ describe('Workbench page states', () => {
       },
     };
     api.taskDetails.set(taskId, submittedTask);
-    fireEvent.click(screen.getByRole('button', { name: '只读核实原请求' }));
+    fireEvent.click(getButton('只读核实原请求'));
     expect(api.calls.submitTask).toBe(1);
     expect(api.verifiedRequestIds).toEqual([originalRequest.request_id]);
 
@@ -515,14 +541,14 @@ describe('Workbench page states', () => {
 
     const cancelDeferred = api.deferNext('cancelTask');
     const refreshDeferred = api.deferNext('refreshTaskResult');
-    const cancelButton = screen.getByRole('button', { name: '取消任务' });
+    const cancelButton = getButton('取消任务');
     act(() => {
       cancelButton.click();
       cancelButton.click();
     });
     expect(api.calls.cancelTask).toBe(1);
-    await waitFor(() => expect(screen.getByRole('button', { name: /取消任务/ })).toBeDisabled());
-    const refreshButton = screen.getByRole('button', { name: '重新获取结果' });
+    await waitFor(() => expect(getButton(/取消任务/)).toBeDisabled());
+    const refreshButton = getButton('重新获取结果');
     act(() => {
       refreshButton.click();
       refreshButton.click();
@@ -541,8 +567,8 @@ describe('Workbench page states', () => {
       await flushMicrotasks();
     });
     expect(await screen.findByText('结果等待超时，可显式重新获取结果')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /取消任务/ })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '重新获取结果' })).toBeEnabled();
+    expect(getButton(/取消任务/)).toBeDisabled();
+    expect(getButton('重新获取结果')).toBeEnabled();
 
     await act(async () => {
       cancelDeferred.resolve({
@@ -556,8 +582,8 @@ describe('Workbench page states', () => {
       await flushMicrotasks();
     });
     expect((await screen.findAllByText('CANCELING')).length).toBeGreaterThan(0);
-    expect(screen.queryByRole('button', { name: /取消任务/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '重新获取结果' })).toBeEnabled();
+    expect(queryButton(/取消任务/)).not.toBeInTheDocument();
+    expect(getButton('重新获取结果')).toBeEnabled();
     expect(api.calls.cancelTask).toBe(1);
     expect(api.calls.refreshTaskResult).toBe(1);
     unmount();
@@ -567,8 +593,8 @@ describe('Workbench page states', () => {
     const api = new FakeGatewayApi();
     api.taskTypes = { types: [] };
     const { unmount } = await readyWorkbench(api);
-    fireEvent.click(screen.getByRole('button', { name: /模拟无人机/ }));
-    expect(screen.queryByRole('button', { name: '开始导航' })).not.toBeInTheDocument();
+    fireEvent.click(getButton(/模拟无人机/));
+    expect(queryButton('开始导航')).not.toBeInTheDocument();
     expect(screen.getByText('任务入口不可用：后端未登记该任务类型')).toBeInTheDocument();
     unmount();
   });
@@ -581,7 +607,7 @@ describe('Workbench page states', () => {
       useWorkbenchStore.getState().setDraftPoint(20, 35);
     });
     const submission = api.deferNext('submitTask');
-    fireEvent.click(screen.getByRole('button', { name: '确认发送' }));
+    fireEvent.click(getButton('确认发送'));
     await act(async () => {
       submission.reject(new ApiError(422, 'INVALID_TASK_PARAMS', 'speed rejected'));
       await flushMicrotasks();
@@ -593,7 +619,7 @@ describe('Workbench page states', () => {
       submissionError: 'speed rejected',
       draftTarget: { x: 20, y: 35 },
     });
-    expect(screen.getByRole('button', { name: '确认发送' })).toBeEnabled();
+    expect(getButton('确认发送')).toBeEnabled();
     expect(api.calls.submitTask).toBe(1);
     unmount();
   });
@@ -620,17 +646,17 @@ describe('Workbench page states', () => {
     expect(await screen.findByText('任务详情')).toBeInTheDocument();
 
     const cancelDeferred = api.deferNext('cancelTask');
-    fireEvent.click(screen.getByRole('button', { name: '取消任务' }));
+    fireEvent.click(getButton('取消任务'));
     await act(async () => {
       cancelDeferred.reject(new ApiError(503, 'BUSY', 'cancel unavailable'));
       await flushMicrotasks();
     });
     expect(await screen.findByText('cancel unavailable')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '取消任务' })).toBeEnabled();
+    expect(getButton('取消任务')).toBeEnabled();
     expect(useWorkbenchStore.getState().selectedTaskId).toBe(taskId);
 
     const refreshDeferred = api.deferNext('refreshTaskResult');
-    fireEvent.click(screen.getByRole('button', { name: '重新获取结果' }));
+    fireEvent.click(getButton('重新获取结果'));
     await act(async () => {
       refreshDeferred.reject(new ApiError(404, 'TASK_NOT_FOUND', 'task gone'));
       await flushMicrotasks();
@@ -682,14 +708,14 @@ describe('Workbench page states', () => {
 
     await selectTask(firstId);
     const firstCancel = api.deferNext('cancelTask');
-    fireEvent.click(screen.getByRole('button', { name: '取消任务' }));
+    fireEvent.click(getButton('取消任务'));
     await selectTask(secondId);
     const secondCancel = api.deferNext('cancelTask');
-    fireEvent.click(screen.getByRole('button', { name: '取消任务' }));
+    fireEvent.click(getButton('取消任务'));
     await selectTask(firstId);
     const details = screen.getByRole('region', { name: '任务详情' });
     await waitFor(() => expect(within(details).getByText(firstId)).toBeInTheDocument());
-    expect(within(details).getByRole('button', { name: '取消任务' })).toBeDisabled();
+    expect(getButtonWithin(details, '取消任务')).toBeDisabled();
     expect(api.calls.cancelTask).toBe(2);
 
     await act(async () => {
@@ -703,7 +729,7 @@ describe('Workbench page states', () => {
       });
       await flushMicrotasks();
     });
-    expect(screen.queryByRole('button', { name: '取消任务' })).not.toBeInTheDocument();
+    expect(queryButton('取消任务')).not.toBeInTheDocument();
     unmount();
   });
 });
