@@ -17,7 +17,7 @@ from web_gateway.config import (
     parse_gateway_config,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 WEB_FIXTURES = ROOT / "tests" / "fixtures" / "web"
 VALID_FRAMES = """\
 default_frame: map1

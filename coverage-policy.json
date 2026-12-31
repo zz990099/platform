@@ -7,7 +7,7 @@
   "scopes": [
     {
       "name": "sdk",
-      "include": ["sdk/src/command_platform_sdk/*"],
+      "include": ["middleware/sdk/src/command_platform_sdk/*"],
       "line_min": 90.0,
       "branch_min": 85.0,
       "required": true
@@ -21,14 +21,14 @@
     },
     {
       "name": "runtime_support",
-      "include": ["runtime_support/src/command_platform_runtime/*"],
+      "include": ["modules/common/runtime/src/command_platform_runtime/*"],
       "line_min": 90.0,
       "branch_min": 85.0,
       "required": true
     },
     {
       "name": "state_machine",
-      "include": ["sdk/src/command_platform_sdk/*state_machine*.py"],
+      "include": ["middleware/sdk/src/command_platform_sdk/*state_machine*.py"],
       "line_min": 95.0,
       "branch_min": 95.0,
       "required": true
@@ -42,56 +42,56 @@
     },
     {
       "name": "device_devkit",
-      "include": ["device_devkit/src/device_devkit/*"],
+      "include": ["modules/device_manager/devkit/src/device_devkit/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
     },
     {
       "name": "device_manager",
-      "include": ["device_manager/src/device_manager/*"],
+      "include": ["modules/device_manager/server/src/device_manager/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
     },
     {
       "name": "mock_adapter",
-      "include": ["adapters/mock/src/mock_adapter/*"],
+      "include": ["modules/device_manager/adapters/mock/src/mock_adapter/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
     },
     {
       "name": "resource_manager",
-      "include": ["resource_manager/src/resource_manager/*"],
+      "include": ["modules/resource_manager/server/src/resource_manager/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
     },
     {
       "name": "task_devkit",
-      "include": ["task_devkit/src/task_devkit/*"],
+      "include": ["modules/task_control/devkit/src/task_devkit/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
     },
     {
       "name": "builtin_tasks",
-      "include": ["tasks/builtin/src/builtin_tasks/*"],
+      "include": ["modules/task_control/tasks/builtin/plugin/src/builtin_tasks/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
     },
     {
       "name": "task_control",
-      "include": ["task_control/src/task_control/*"],
+      "include": ["modules/task_control/server/src/task_control/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false
     },
     {
       "name": "web_gateway",
-      "include": ["web_gateway/src/web_gateway/*"],
+      "include": ["modules/web_gateway/server/src/web_gateway/*"],
       "line_min": 0.0,
       "branch_min": 0.0,
       "required": false

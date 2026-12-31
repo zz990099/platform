@@ -43,9 +43,9 @@ def test_real_proto_inventory_and_descriptors_cover_every_logical_file(tmp_path:
     """Current modules and descriptors map every source file by logical path."""
     inventories = check_protos.inventory_proto_modules(ROOT)
     assert [inventory.module for inventory in inventories] == [
-        "sdk/proto",
+        "middleware/sdk/proto",
         "contracts/proto",
-        "adapters/mock/proto",
+        "modules/device_manager/adapters/mock/proto",
     ]
     logical = {name for inventory in inventories for name in inventory.files}
     assert len(logical) == 15
@@ -129,11 +129,14 @@ def test_action_feedback_option_change_is_rejected(tmp_path: Path) -> None:
     for destination in (baseline, current):
         destination.mkdir()
         shutil.copy2(ROOT / "buf.yaml", destination / "buf.yaml")
-        shutil.copytree(ROOT / "sdk" / "proto", destination / "sdk" / "proto")
+        shutil.copytree(
+            ROOT / "middleware" / "sdk" / "proto",
+            destination / "middleware" / "sdk" / "proto",
+        )
         shutil.copytree(ROOT / "contracts" / "proto", destination / "contracts" / "proto")
         shutil.copytree(
-            ROOT / "adapters" / "mock" / "proto",
-            destination / "adapters" / "mock" / "proto",
+            ROOT / "modules" / "device_manager" / "adapters" / "mock" / "proto",
+            destination / "modules" / "device_manager" / "adapters" / "mock" / "proto",
         )
     navigation = (
         current / "contracts" / "proto" / "command_platform" / "devices" / "v1" / "navigation.proto"

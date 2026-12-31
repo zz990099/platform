@@ -23,7 +23,7 @@ from tests.support.web_gateway_fakes import (
 from web_gateway.app import create_app
 from web_gateway.config import GatewayConfig, parse_gateway_config
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 WEB_FIXTURES = ROOT / "tests" / "fixtures" / "web"
 TASKS_FIXTURE = json.loads((WEB_FIXTURES / "tasks.json").read_text(encoding="utf-8"))
 INVALID_FIXTURE = json.loads((WEB_FIXTURES / "invalid-inputs.json").read_text(encoding="utf-8"))

@@ -18,7 +18,7 @@ from resource_manager.__main__ import main
 
 pytestmark = pytest.mark.unit
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 EXAMPLE_CONFIG = ROOT / "examples" / "resource_manager" / "mock.yaml"
 
 

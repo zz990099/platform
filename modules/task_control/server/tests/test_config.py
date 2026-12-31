@@ -16,7 +16,7 @@ from task_control import (
 
 pytestmark = pytest.mark.unit
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 EXAMPLE_CONFIG = ROOT / "examples" / "task_control" / "mock.yaml"
 
 

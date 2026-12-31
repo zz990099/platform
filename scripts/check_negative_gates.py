@@ -74,18 +74,18 @@ def verify_import_gate(temp_root: Path) -> None:
     (import_root / "pyproject.toml").parent.mkdir(parents=True)
     (import_root / "pyproject.toml").write_text(
         '[project]\nname = "fixture"\nversion = "0.0.0"\n\n'
-        '[tool.uv.workspace]\nmembers = ["sdk"]\n',
+        '[tool.uv.workspace]\nmembers = ["middleware/sdk"]\n',
         encoding="utf-8",
     )
-    sdk_root = import_root / "sdk"
-    sdk_root.mkdir()
+    sdk_root = import_root / "middleware" / "sdk"
+    sdk_root.mkdir(parents=True)
     (sdk_root / "pyproject.toml").write_text(
         '[project]\nname = "command-platform-sdk"\nversion = "0.1.0"\n\n'
         "[tool.hatch.build.targets.wheel]\n"
         'packages = ["src/command_platform_sdk"]\n',
         encoding="utf-8",
     )
-    source = import_root / "sdk" / "src" / "command_platform_sdk" / "bad_import.py"
+    source = import_root / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad_import.py"
     source.parent.mkdir(parents=True)
     source.write_text("import command_platform_utils\n", encoding="utf-8")
     result = run(

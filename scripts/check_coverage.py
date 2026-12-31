@@ -289,6 +289,7 @@ def git_added_lines(root: Path, base_ref: str) -> dict[str, set[int]]:
         [
             "git",
             "diff",
+            "--no-renames",
             "--unified=0",
             "--no-color",
             "--diff-filter=AMR",
