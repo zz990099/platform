@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tests.integration.phase8 import test_image_soak
@@ -116,3 +118,16 @@ def test_metric_sum_collects_all_label_series() -> None:
         ]
     )
     assert test_image_soak.metric_sum(metrics, "failures") == 5.0
+
+
+def test_failure_summary_redacts_transport_config_marker(tmp_path: Path) -> None:
+    path = tmp_path / "summary.md"
+    test_image_soak.write_failure_summary(
+        path,
+        run_id="redaction-check",
+        error=RuntimeError("connect_private_key and BEGIN PRIVATE KEY"),
+    )
+    rendered = path.read_text(encoding="utf-8")
+    assert "connect_private_key" not in rendered
+    assert "BEGIN PRIVATE KEY" not in rendered
+    assert "[redacted]" in rendered

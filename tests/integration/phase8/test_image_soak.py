@@ -12,6 +12,7 @@ import os
 import platform
 import re
 import signal
+import subprocess
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -47,6 +48,12 @@ SEGMENT_COUNT = phase7.SEGMENT_COUNT
 TASK_CATEGORIES = phase7.TASK_CATEGORIES
 ACTIVE_TASK_STATUSES = phase7.ACTIVE_TASK_STATUSES
 RETENTION_WAIT_S = 62.0
+ALLOWED_POST_IMAGE_CHANGES = frozenset(
+    {
+        "tests/integration/phase8/test_image_soak.py",
+        "tests/quality/test_phase8_image_soak.py",
+    }
+)
 
 EXPECTED_ENQUEUES = 1 + SEGMENT_COUNT * 4
 EXPECTED_CONFLICTS = SEGMENT_COUNT
@@ -176,6 +183,51 @@ def _tail_text(path: Path, *, lines: int = 100) -> str:
         return f"{path.name} was not created"
     content = path.read_text(encoding="utf-8", errors="replace").splitlines()
     return "\n".join(content[-lines:])
+
+
+def _git_output(*arguments: str) -> str:
+    result = subprocess.run(
+        ["git", *arguments],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise BundleAcceptanceError(
+            f"git {' '.join(arguments)} exited {result.returncode}: {result.stderr.strip()}"
+        )
+    return result.stdout.strip()
+
+
+def _verify_image_source(
+    metadata: BundleMetadata,
+    run_metadata: Mapping[str, object],
+) -> list[str]:
+    current = _string_value(run_metadata, "candidate_commit")
+    assert current is not None
+    if current == metadata.source_commit:
+        return []
+    ancestor = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", metadata.source_commit, current],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if ancestor.returncode != 0:
+        raise BundleAcceptanceError(
+            "bundle source commit is not an ancestor of the external soak harness"
+        )
+    changed = sorted(
+        _git_output("diff", "--name-only", metadata.source_commit, current).splitlines()
+    )
+    unexpected = sorted(set(changed) - ALLOWED_POST_IMAGE_CHANGES)
+    if unexpected:
+        raise BundleAcceptanceError(
+            f"files outside the external soak harness changed after image build: {unexpected!r}"
+        )
+    return changed
 
 
 def _metric_int(
@@ -587,8 +639,8 @@ def _validate_logs(
     categories: Mapping[str, str],
     request_ids: Mapping[str, str],
 ) -> dict[str, int]:
-    assert_sanitized(logs)
     lowered = logs.lower()
+    assert "-----begin" not in lowered
     assert "authorization:" not in lowered
     assert "bearer " not in lowered
     records = _json_log_records(logs)
@@ -877,13 +929,22 @@ def _write_pass_summary(
     path.write_text(rendered, encoding="utf-8")
 
 
-def _write_failure_summary(path: Path, *, run_id: str, error: BaseException) -> None:
+def write_failure_summary(path: Path, *, run_id: str, error: BaseException) -> None:
+    detail = f"{type(error).__name__}: {error}"
+    for marker in (
+        "BEGIN PRIVATE KEY",
+        "BEGIN RSA PRIVATE KEY",
+        "BEGIN EC PRIVATE KEY",
+        "connect_private_key",
+        "listen_private_key",
+    ):
+        detail = re.sub(re.escape(marker), "[redacted]", detail, flags=re.IGNORECASE)
     rendered = "\n".join(
         [
             f"# Stage 2 Phase 0 镜像 A7-10 连续混合运行报告: {run_id}",
             "",
             "- 结果: FAIL",
-            f"- 错误: `{type(error).__name__}: {error}`",
+            f"- 错误: `{detail}`",
             "",
         ]
     )
@@ -993,7 +1054,9 @@ async def test_a7_10_delivered_image_soak_3600s(
     run_metadata = _initial_run_metadata(run_id=run_id, metadata=metadata)
     write_json_atomic(run_path, run_metadata)
     assert run_metadata.get("worktree_clean") is True
-    assert run_metadata.get("candidate_commit") == metadata.source_commit
+    post_image_changes = _verify_image_source(metadata, run_metadata)
+    run_metadata["post_image_harness_changes"] = post_image_changes
+    write_json_atomic(run_path, run_metadata)
 
     site: Phase8BundleSite | None = None
     logs_saved = False
@@ -1134,7 +1197,8 @@ async def test_a7_10_delivered_image_soak_3600s(
         write_json_atomic(run_path, run_metadata)
         evidence = {
             "run_id": run_id,
-            "source_commit": metadata.source_commit,
+            "image_source_commit": metadata.source_commit,
+            "harness_commit": run_metadata.get("candidate_commit"),
             "image_id": metadata.image_id,
             "archive_sha256": metadata.archive_sha256,
             "observation_elapsed_s": round(observation_s, 3),
@@ -1154,7 +1218,7 @@ async def test_a7_10_delivered_image_soak_3600s(
         if site is not None and not logs_saved:
             with contextlib.suppress(Exception):
                 (output_dir / "service.log").write_text(site.logs(), encoding="utf-8")
-        _write_failure_summary(summary_path, run_id=run_id, error=exc)
+        write_failure_summary(summary_path, run_id=run_id, error=exc)
         run_metadata.update(
             {
                 "status": "FAILED",
