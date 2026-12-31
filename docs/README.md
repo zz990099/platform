@@ -1,12 +1,12 @@
 # 指控调度平台文档
 
-**v1.2 · 2026-12-30 · Phase 1–8 已实施 · 当前阶段本机 Mock 验收完成 · 原完整外场扩展项未执行**
+**v1.16 · 2026-12-31 · Stage 1 已完成本机 Mock 验收，外场扩展项未执行 · Stage 2 Phase 0–3 设计与实施方案已复审，Phase 4/5 已冻结并完成实施方案审查，Phase 6、7 设计已冻结并完成实施方案自审，产品实施未启动**
+
+## 1. Stage 1 目录索引
 
 首次建仓请读[公开单仓、VS Code 与 Codex 开发指南](development/1.0.repository-setup.md)。工程实现及专项验证约束按主题查阅[工程参考](development/1.0.engineering-reference.md)。Phase 1–8 已实施；Phase 1–7 工程验收完成，Phase 8 当前本机 Mock 阶段验收通过，原完整外场扩展项未执行；各阶段当前状态以对应实施记录为准。代码、设计和测试计划归同一公开仓库，身份文件、站点配置实值、原始日志及实验归档留在仓库外。
 
 先读[总体设计](design/1.command-platform.md)，再按下表定位工作。当前验证结论以 [Phase 0 实测报告](records/phase0/0.phase0-validation.md) 为准。Z1 单次长等待、Z2 有界入口、Z3 标准生成均已有技术证据；Z4 原方案未通过，双入口对照 33/33 符合预期，并已在 P3-04/A7-09 和 P8 本机交付验收中复验。当前阶段只要求本机单容器部署、本机浏览器访问和三台 Mock 设备；原完整外场扩展项 A8-01、真实异机 A8-03/A8-06、A8-08 未执行。
-
-## 1. 目录索引
 
 | 范围 | 设计 | 实施方案 | 实际记录 |
 |---|---|---|---|
@@ -21,16 +21,46 @@
 | Phase 7 运行期可靠性 | [设计](design/1.8.runtime-reliability.md) | [实施](development/7.phase7-implementation.md) | [P7-01–P7-06 实施记录](records/phase7/7.phase7-record.md) |
 | Phase 8 模拟集成与交付 | [设计和冻结记录](design/1.9.mock-delivery.md) | [实施](development/8.phase8-implementation.md) | [P8-01–P8-06 实施记录](records/phase8/8.phase8-record.md) |
 
-## 2. 后续过程文档怎么放
+## 2. Stage 2 文档索引
+
+Phase 4A 切换 Web 业务协议，4B 装配场景与交互，Phase 5 交付 Web Runtime 和工作台扩展。历史评审记录保留当时结论。
+
+Phase 0–3 复审修复方案与验收对照 · R1–R6 已纳入当前设计和实施方案，保留历史审查结论。前四期共 24 个计划 PR、59 组验收。
+
+Phase 4/5 联合设计冻结 · 实施方案联合审查 · 两期新增 12 个计划 PR、38 组验收。Phase 0–5 共 36 个计划 PR、97 组验收，产品实施与验收均未启动。
+
+Phase 1–2 联合设计审查与冻结记录 · Phase 1–2 实施方案联合审查 · Phase 3 决策及设计复审 · Stage 2 全量联合复审及 Phase 3 原型，产品验收另行开展。
+
+[总体设计](design/2.command-platform.md) · [延期范围](design/2.2.deferred.md) · [实施路线](development/2.stage2-roadmap.md)
+
+| 阶段 | 设计 | 实施方案 | 实际记录 |
+|---|---|---|---|
+| Phase 0 仓库重构 | [设计](design/2.1.phase0-design.md) | [实施](development/2.0.phase0-implementation.md) | NOT_STARTED |
+| Phase 1 BT Action Server 基础 | [已冻结](design/2.3.bt-action-server.md) | [实施](development/2.1.phase1-implementation.md) | NOT_STARTED |
+| Phase 2 行为树引擎与 XML DSL | [已冻结](design/2.4.behavior-tree.md) | [实施](development/2.2.phase2-implementation.md) | NOT_STARTED |
+| Phase 3 契约绑定与标准节点 | [已确认设计](design/2.5.contract-binding-and-nodes.md) | [实施](development/2.3.phase3-implementation.md) | NOT_STARTED |
+| Phase 4 单场景 Web Gateway 与人工交互 | [4A 业务协议](design/2.7.web-protobuf.md) · [已冻结 v0.4](design/2.6.web-gateway-and-interaction.md) · v0.2 历史复审 | [实施](development/2.4.phase4-implementation.md) | NOT_STARTED |
+| Phase 5 Web Runtime 与工作台扩展 | [已冻结 v1.0](design/2.8.web-runtime-and-devkit.md) · 4/5 联合复审 | [实施](development/2.5.phase5-implementation.md) | NOT_STARTED |
+| Phase 6 地理空间与空中巡逻 | [6A 地理与高度](design/2.9.geospatial-and-height-reference.md) · [6B 设备与分区](design/2.10.aircraft-and-area-allocation.md) · [6C 编排与复查](design/2.11.aerial-patrol-orchestration.md) · 联合验证与冻结 | [实施](development/2.6.phase6-implementation.md) · 自审 | NOT_STARTED |
+| Phase 7 离线地理地图与空中巡逻工作台 | [设计](design/2.12.phase7-aerial-workbench.md) · 联合验证 · 冻结 | [实施](development/2.7.phase7-implementation.md) · 自审 | NOT_STARTED |
+| Phase 8 可靠性与工程交付 | [详细设计 v0.3](design/2.13.phase8-reliability-and-delivery-v0.3.md) · 联合复审 · 自审 | 待编制 | NOT_STARTED |
+
+Phase 0–7 共 53 个计划 PR、165 组正式验收，Phase 8 详细设计 v0.3 已自审，未冻结。Stage 2 独立编号，Stage 1 原编号和记录保持不变。新增专题按 `design/2.x.<topic>.md` 编号（2.1 重构、2.2 延期清单、2.3 BT Action Server、2.4 行为树与 XML、2.5 契约绑定与标准节点、2.6 单场景 Web Gateway 与人工交互、2.7 Web 二进制业务协议、2.8 Web Runtime 与 DevKit、2.9–2.11 空中巡逻、2.12 离线地图与工作台）。实施按 `development/2.N.phaseN-implementation.md`。记录按 `records/stage2/phaseN/N.phaseN-record.md`。只链接已存在文件，启动后再登记实际记录。先完成 Stage 2 全部 Phase 的设计及实施方案并经确认，再启动产品代码；各期验收按路线图依次放行。
+
+## 3. Stage 3 增强清单
+
+[增强清单](design/3.1.enhancements.md) · S3-BT-01 错误码与 XML 条件重试，S3-AIR-01 设备检测能力健康状态。均未实施。
+
+## 4. 后续过程文档怎么放
 
 | 位置 | 放什么 | 何时更新 |
 |---|---|---|
 | `docs/design/` | 当前有效的职责、公开接口、例外语义、验收约定与延期范围 | 设计变更经确认时更新。历史联合审查保留当时判断 |
 | `docs/development/` | 怎么实现、PR 切片、先后依赖、预期测试及验收编号 | 实施方法或依赖变化时更新，与实际结果分开 |
-| `docs/records/phaseN/`、`docs/records/stage1/` | 实施期间的进展、偏差、决策依据、失败和复验、阶段验收结论 | 启动该 Phase 后按需创建。保留证据与提交之间的关系 |
+| `docs/records/phaseN/`、`docs/records/stage1/`、`docs/records/stage2/phaseN/` | 实施期间的进展、偏差、决策依据、失败和复验、阶段验收结论 | 启动该 Phase 后按需创建。保留证据与提交之间的关系 |
 | PR、Issue、CI 制品 | 单次代码讨论、缺陷跟踪、完整测试输出、覆盖率、长测和浏览器记录 | 原处留存。正式验收记录引用固定提交及可长期访问的制品地址或摘要 |
 
-**每个实施阶段先用一份记录。** 例如将来启动 Phase 1 时，创建 `docs/records/phase1/1.phase1-record.md`。按现有 PR01–PR11 增量更新，不要求每个 PR 单独写报告。收尾时在同一份文档给出验收结论。只有可独立复用的实验、重大偏差或多轮候选报告需要另附文件。未启动的阶段无需创建空目录。
+**每个实施阶段先用一份记录。** 例如启动 Stage 2 Phase 1 时，创建 `docs/records/stage2/phase1/1.phase1-record.md`。按实施方案的 PR 切片增量更新，不要求每个 PR 单独写报告。收尾时在同一份文档给出验收结论。只有可独立复用的实验、重大偏差或多轮候选报告需要另附文件。未启动的阶段无需创建空目录。
 
 建议保留下表所列字段。按“来源文档 + 用例编号”引用已有验收，不再发明第二套编号。
 
@@ -42,5 +72,5 @@
 
 - 过程记录发现设计问题时，先写明重现条件、影响和建议。确认后才改动设计及依赖它的实施方案，并在记录中反向链接。保留首次失败和后续成功两条证据。
 - 评审意见与运行结果分开。测试未运行、条件不满足、实测失败分别记录，禁止直接改写为通过。单个成功样例不能代表整组用例。
-- 日常日志放在工作目录或 CI。只随文档归档小型、脱敏且对结论必要的证据。Phase 0 离线证据包单独保管，公开报告保留校验值。跨 Phase 联合审查归入 stage1，标明历史状态。正式长期归档保留校验值、配置差异与版本，排除私钥、令牌和未脱敏日志。
-- 设计编号中的 `1.x` 表示第一阶段的专题顺序。实施和过程目录使用工程 Phase 号。1.0 是 Phase 1 的建仓前导指南，无额外 PR 编号。Phase 0 的验证入口沿用现有 §1.1，不另写一份实施方案。
+- 日常日志放在工作目录或 CI。只随文档归档小型、脱敏且对结论必要的证据。Phase 0 离线证据包单独保管，公开报告保留校验值。跨 Phase 联合审查归入对应 Stage 目录，标明历史状态。正式长期归档保留校验值、配置差异与版本，排除私钥、令牌和未脱敏日志。
+- 设计编号中的 `1.x` 表示第一阶段的专题顺序。实施和过程目录使用工程 Phase 号。1.0 是 Phase 1 的建仓前导指南，无额外 PR 编号。Stage 1 Phase 0 的验证入口沿用现有 §1.1，不另写一份实施方案。
