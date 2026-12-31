@@ -186,3 +186,4 @@ def test_real_site_roots_match_services_plugins_and_configuration(tmp_path: Path
     assert "deploy/mock/roots.toml" in build_script
     assert "scripts/check_site_packages.py" in build_script
     assert '--output-dir "${context}/wheels"' in build_script
+    assert '"${repo_root}/.artifacts/stage2/"*' in build_script

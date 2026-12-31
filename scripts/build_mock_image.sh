@@ -11,7 +11,7 @@ working tree.
 Options:
   --version VERSION      Required public application version (for example 0.1.0)
   --zenohd PATH          zenohd v1.10.2 executable
-  --output DIR           New output directory under .artifacts/phase8/
+  --output DIR           New output directory under .artifacts/phase8/ or .artifacts/stage2/
   --tag IMAGE[:TAG]      Docker image tag (default: command-platform-mock:<version>)
   --index-url URL        PyPI index used during image build (default: USTC mirror)
   -h, --help             Show this help
@@ -103,9 +103,9 @@ if [[ "${output}" != /* ]]; then
   output="${repo_root}/${output}"
 fi
 case "${output}" in
-  "${repo_root}/.artifacts/phase8/"*) ;;
+  "${repo_root}/.artifacts/phase8/"* | "${repo_root}/.artifacts/stage2/"*) ;;
   *)
-    echo "build_mock_image: --output must be under .artifacts/phase8/" >&2
+    echo "build_mock_image: --output must be under .artifacts/phase8/ or .artifacts/stage2/" >&2
     exit 2
     ;;
 esac

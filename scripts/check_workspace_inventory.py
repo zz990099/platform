@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import json
 import subprocess
 import sys
@@ -132,6 +133,7 @@ class ProjectInventory:
     scripts: dict[str, str]
     module_commands: tuple[str, ...]
     imported_roots: tuple[str, ...]
+    package_resources: tuple[str, ...]
 
     def as_json(self) -> dict[str, object]:
         stdlib = sys.stdlib_module_names | {"__future__"}
@@ -149,6 +151,7 @@ class ProjectInventory:
             "module_commands": list(self.module_commands),
             "imported_roots": list(self.imported_roots),
             "non_stdlib_imports": [root for root in self.imported_roots if root not in stdlib],
+            "package_resources": list(self.package_resources),
         }
 
 
@@ -276,6 +279,7 @@ def collect_inventory(root: Path) -> dict[str, object]:
         import_roots: list[str] = []
         module_commands: list[str] = []
         all_python_files: list[Path] = []
+        package_resources: list[str] = []
         for package in packages:
             package_path = root / member / package
             if package_path.is_symlink() or not package_path.is_dir():
@@ -288,6 +292,14 @@ def collect_inventory(root: Path) -> dict[str, object]:
                     f"{member} wheel package contains no Python sources: {package}"
                 )
             all_python_files.extend(source_files)
+            package_resources.extend(
+                path.relative_to(root).as_posix()
+                for path in sorted(package_path.rglob("*"))
+                if path.is_file()
+                and path.suffix != ".py"
+                and "__pycache__" not in path.parts
+                and not path.is_symlink()
+            )
             if not (package_path / "py.typed").is_file():
                 raise WorkspaceInventoryError(f"{member} wheel package lacks py.typed: {package}")
             package_parts = Path(package).parts
@@ -324,12 +336,14 @@ def collect_inventory(root: Path) -> dict[str, object]:
                 scripts=_string_mapping(project.get("scripts", {}), label=f"{member} scripts"),
                 module_commands=tuple(sorted(module_commands)),
                 imported_roots=_imported_roots(all_python_files),
+                package_resources=tuple(sorted(package_resources)),
             )
         )
 
     _validate_tool_coverage(root, root_data, projects)
     return {
         "schema_version": 1,
+        "uv_lock_sha256": hashlib.sha256((root / "uv.lock").read_bytes()).hexdigest(),
         "project_count": len(projects),
         "projects": [project.as_json() for project in projects],
         "tracked_external_projects": [
