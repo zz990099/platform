@@ -103,7 +103,10 @@ def test_missing_required_file_and_broken_link_are_rejected(
     ],
 )
 def test_frozen_document_cannot_disappear_with_its_index_link(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], document: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    document: str,
 ) -> None:
     root = _fixture(tmp_path)
     (root / document).unlink()
