@@ -1,6 +1,6 @@
 # 开发与协作入口
 
-本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。本文命令与包路径描述当前 Stage 1 实现。Stage 2 开工前先阅读 [总体设计](docs/design/2.command-platform.md)、[实施路线](docs/development/2.stage2-roadmap.md) 和 [Phase 0 实施方案](docs/development/2.0.phase0-implementation.md)；如未满足全阶段设计与实施方案确认门禁，只能开展文档或无外部副作用的设计验证。Phase 0 实际迁移时按切片同步更新本文和实际检查入口，不提前将目标目录当作现状。
+本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。本文命令与包路径描述当前 Stage 1 实现。Stage 2 开工前先阅读 [总体设计](docs/stage2/design/00.overview.md)、[实施路线](docs/stage2/00.roadmap.md) 和 [Phase 0 实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md)；如未满足全阶段设计与实施方案确认门禁，只能开展文档或无外部副作用的设计验证。Phase 0 实际迁移时按切片同步更新本文和实际检查入口，不提前将目标目录当作现状。
 
 ## 本地环境
 
@@ -21,7 +21,7 @@ uv sync --all-packages --locked
 
 - `sdk/`：通信 SDK，仅依赖 Zenoh 与 Protobuf，不依赖 `utils/` 或业务内部包。
 - `contracts/`：公开契约与标准生成物，可依赖 SDK 的公共 `platform.contract.v1` Proto 定义，不依赖 `utils/`、业务服务或 Core。
-- `runtime_support/`：四个应用共用的站点本地接纳与关闭控制、日志和指标包，仅依赖 Python 标准库。SDK、公共契约、utils 与插件不依赖该包，见[交付设计](docs/design/1.9.mock-delivery.md)。
+- `runtime_support/`：四个应用共用的站点本地接纳与关闭控制、日志和指标包，仅依赖 Python 标准库。SDK、公共契约、utils 与插件不依赖该包，见[交付设计](docs/stage1/design/09.mock-delivery.md)。
 - `utils/`：建立在 SDK 与公共 contracts 之上的平台工具，包含静态 `FrameGraph`，不依赖 runtime、DevKit、Mock、Core 或业务服务。
 - `device_devkit/`：公开设备插件接口包，仅依赖 SDK 与公共 contracts，不依赖 Device Manager Core 或具体 Mock。
 - `device_manager/`：Device Manager Core，可依赖 SDK、公共 contracts、Device DevKit、runtime_support 及 PyYAML，不依赖具体 Mock 实现。
@@ -68,7 +68,7 @@ docker compose -f infra/router/compose.yaml config --quiet
 
 `Node` 接收一个共享原生 Zenoh Session，绝不关闭调用方 Session；其 `create_publisher` / `create_subscription` 资源按创建顺序登记并在关闭时逆序释放。UID 校验不修改输入，拒绝空值、通配符和尾斜杠；Action 端点固定为 `submit`、`cancel`、`get_result`、`feedback`、`status`。订阅回调由原生线程写入有界队列，再合并唤醒 asyncio 事件循环；队列与单条消息上限属于内部保护。
 
-Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求和正常回复使用生成类型与版本化 Query/Reply `attachment` 核对契约全名；原生错误回复走结构化 Error。客户端有界收集原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。wire 格式及错误映射见[SDK 设计 §4.2](docs/design/1.1.phase1-design.md)。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
+Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求和正常回复使用生成类型与版本化 Query/Reply `attachment` 核对契约全名；原生错误回复走结构化 Error。客户端有界收集原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。wire 格式及错误映射见[SDK 设计 §4.2](docs/stage1/design/01.phase1-communication-sdk.md)。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
 
 LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscription(uid, MessageType, callback)`；需要按 Goal ID 分发时使用 `LiveRouter(node, uid, MessageType, key)`，通过 `register(key, callback)` / `unregister(key)` 管理临时同步路由，未登记键直接丢弃并计数，不保留历史或最新值。订阅回调入口为单一有界队列，容量和单条大小属于 Node 内部保护；满时逐出最旧项并计数，`Publisher.close()` / `Subscription.close()` 可重复调用，关闭后不再派发迟到回调。反馈和状态应分别使用独立共享通道，不按 Goal 创建端点。
 
@@ -92,7 +92,7 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 P6-08 的三设备真实站点由 `tests/integration/phase6/` 驱动：测试夹具建立隔离 Router 与真实 Resource Manager、Device Manager、Task Control、Uvicorn Gateway，并以 `vite preview` 托管 `web/dist` 后通过同源代理运行 `web/e2e-real/`。入口为 `uv run --locked pytest -q tests/integration/phase6`（需先完成 Web 依赖安装；夹具会在会话内构建静态产物）。真实浏览器配置独立于 `playwright.config.ts`，测试通过显式文件屏障和虚拟时钟推进，不修改生产代码以暴露测试入口。
 
-P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 tests/integration/phase6/test_two_page_metrics.py`。故障 worker 的 `--faults` 行为、结果调用/取消拒绝标记和 Gateway 队列采样都只存在于测试目录；单/双页面查询、并发和响应时间由浏览器网络层测量，G01–G08 与 W01–W12 的证据索引位于 [Phase 6 实施记录](docs/records/phase6/6.phase6-record.md)，可复现启动/退出顺序见 [Phase 6 示例](examples/phase6/README.md)。
+P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 tests/integration/phase6/test_two_page_metrics.py`。故障 worker 的 `--faults` 行为、结果调用/取消拒绝标记和 Gateway 队列采样都只存在于测试目录；单/双页面查询、并发和响应时间由浏览器网络层测量，G01–G08 与 W01–W12 的证据索引位于 [Phase 6 实施记录](docs/stage1/records/phase6/06.phase6-record.md)，可复现启动/退出顺序见 [Phase 6 示例](examples/phase6/README.md)。
 
 ## 独立交付与示例
 

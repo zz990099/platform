@@ -11,10 +11,10 @@
 ## 文档入口
 
 - [文档总索引与规范优先级](docs/README.md)
-- Stage 1：[总体设计](docs/design/1.command-platform.md) · [本机 Mock 验收与联合审查](docs/records/stage1/1.10.stage1-joint-review.md) · [Phase 0 实测](docs/records/phase0/0.phase0-validation.md)
-- Stage 2：[总体设计](docs/design/2.command-platform.md) · [路线和阶段门禁](docs/development/2.stage2-roadmap.md) · [Phase 0 重构实施方案](docs/development/2.0.phase0-implementation.md) · [Phase 8 设计候选](docs/design/2.13.phase8-reliability-and-delivery-v0.3.md)
-- Stage 3：[增强清单](docs/design/3.1.enhancements.md)
-- [工程协作规则](AGENTS.md) · [开发与验证入口](CONTRIBUTING.md) · [本地开发指南](docs/development/1.0.repository-setup.md)
+- Stage 1：[阶段索引](docs/stage1/README.md) · [总体设计](docs/stage1/design/00.overview.md) · [本机 Mock 验收与联合审查](docs/stage1/records/reviews/01.joint-review.md) · [Phase 0 实测](docs/stage1/records/phase0/00.phase0-validation.md)
+- Stage 2：[阶段索引](docs/stage2/README.md) · [总体设计](docs/stage2/design/00.overview.md) · [路线和阶段门禁](docs/stage2/00.roadmap.md) · [Phase 0 重构实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md) · [Phase 8 设计候选](docs/stage2/design/13.phase8-reliability-and-delivery.md)
+- Stage 3：[增强清单](docs/stage3/00.enhancements.md)
+- [工程协作规则](AGENTS.md) · [开发与验证入口](CONTRIBUTING.md) · [本地开发指南](docs/development/00.repository-setup.md)
 
 当前运行、构建和验收以实际 Stage 1 实现及有效约束为准。Stage 2 是后续目标规范；文档合入不代表产品实施启动。完整 Phase 0–8 设计、实施方案与联合审查经用户确认后，才按路线图逐期实施。
 

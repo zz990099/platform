@@ -13,28 +13,63 @@ REQUIRED = (
     "AGENTS.md",
     "README.md",
     "docs/README.md",
-    "docs/design/1.command-platform.md",
-    "docs/design/1.1.phase1-design.md",
-    "docs/design/1.2.deferred.md",
-    "docs/design/1.3.device-manager.md",
-    "docs/design/1.4.resource-manager.md",
-    "docs/design/1.5.task-control.md",
-    "docs/design/1.6.spatial-model.md",
-    "docs/design/1.7.web-platform.md",
-    "docs/design/1.8.runtime-reliability.md",
-    "docs/design/1.9.mock-delivery.md",
-    "docs/development/1.0.repository-setup.md",
-    "docs/development/1.phase1-implementation.md",
-    "docs/development/2.phase2-implementation.md",
-    "docs/development/3.phase3-implementation.md",
-    "docs/development/4.phase4-implementation.md",
-    "docs/development/5.phase5-implementation.md",
-    "docs/development/6.phase6-implementation.md",
-    "docs/development/7.phase7-implementation.md",
-    "docs/development/8.phase8-implementation.md",
-    "docs/records/phase0/0.phase0-validation.md",
-    "docs/records/stage1/1.10.stage1-joint-review.md",
+    "docs/stage1/design/00.overview.md",
+    "docs/stage1/design/01.phase1-communication-sdk.md",
+    "docs/stage1/design/02.deferred.md",
+    "docs/stage1/design/03.device-manager.md",
+    "docs/stage1/design/04.resource-manager.md",
+    "docs/stage1/design/05.task-control.md",
+    "docs/stage1/design/06.spatial-model.md",
+    "docs/stage1/design/07.web-platform.md",
+    "docs/stage1/design/08.runtime-reliability.md",
+    "docs/stage1/design/09.mock-delivery.md",
+    "docs/development/00.repository-setup.md",
+    "docs/stage1/implementation/01.phase1-engineering-and-communication-sdk.md",
+    "docs/stage1/implementation/02.phase2-device-management.md",
+    "docs/stage1/implementation/03.phase3-resource-management.md",
+    "docs/stage1/implementation/04.phase4-device-action-execution.md",
+    "docs/stage1/implementation/05.phase5-task-control.md",
+    "docs/stage1/implementation/06.phase6-spatial-and-web-platform.md",
+    "docs/stage1/implementation/07.phase7-runtime-reliability.md",
+    "docs/stage1/implementation/08.phase8-mock-delivery.md",
+    "docs/stage1/records/phase0/00.phase0-validation.md",
+    "docs/stage1/records/reviews/01.joint-review.md",
+    "docs/development/01.engineering-reference.md",
+    "docs/stage1/README.md",
+    "docs/stage2/00.roadmap.md",
+    "docs/stage2/README.md",
+    "docs/stage2/design/00.overview.md",
+    "docs/stage2/design/01.phase0-repository-structure.md",
+    "docs/stage2/design/02.deferred.md",
+    "docs/stage2/design/03.bt-action-server.md",
+    "docs/stage2/design/04.behavior-tree.md",
+    "docs/stage2/design/05.contract-binding-and-nodes.md",
+    "docs/stage2/design/06.web-gateway-and-interaction.md",
+    "docs/stage2/design/07.web-protobuf.md",
+    "docs/stage2/design/08.web-runtime-and-devkit.md",
+    "docs/stage2/design/09.geospatial-and-height-reference.md",
+    "docs/stage2/design/10.aircraft-and-area-allocation.md",
+    "docs/stage2/design/11.aerial-patrol-orchestration.md",
+    "docs/stage2/design/12.phase7-aerial-workbench.md",
+    "docs/stage2/design/13.phase8-reliability-and-delivery.md",
+    "docs/stage2/implementation/00.phase0-repository-restructure.md",
+    "docs/stage2/implementation/01.phase1-bt-action-server.md",
+    "docs/stage2/implementation/02.phase2-behavior-tree.md",
+    "docs/stage2/implementation/03.phase3-contract-binding-and-nodes.md",
+    "docs/stage2/implementation/04.phase4-web-gateway-and-interaction.md",
+    "docs/stage2/implementation/05.phase5-web-runtime-and-devkit.md",
+    "docs/stage2/implementation/06.phase6-geospatial-and-aerial-patrol.md",
+    "docs/stage2/implementation/07.phase7-offline-map-and-workbench.md",
+    "docs/stage2/records/reviews/05.phase0-3-corrective-plan.md",
+    "docs/stage2/records/reviews/17.stage2-document-import-review.md",
+    "docs/stage2/records/reviews/18.documentation-layout-review.md",
+    "docs/stage3/00.enhancements.md",
 )
+
+ROOT_INDEX = "docs/README.md"
+STAGE_INDEXES = ("docs/stage1/README.md", "docs/stage2/README.md")
+INDEX_FILES = (ROOT_INDEX, *STAGE_INDEXES)
+LEGACY_DIRS = ("docs/design", "docs/records")
 
 LINK_PATTERN = re.compile(r"!?\[[^\]\n]*\]\(([^)\n]+)\)")
 IGNORED_PARTS = frozenset(
@@ -64,6 +99,15 @@ def markdown_links(markdown_path: Path) -> Iterator[str]:
             yield target
 
 
+def owner_index(relative: str) -> str:
+    """Return the index responsible for a document, excluding index self-links."""
+    for index in STAGE_INDEXES:
+        prefix = index.removesuffix("README.md")
+        if relative.startswith(prefix) and relative != index:
+            return index
+    return ROOT_INDEX
+
+
 def main() -> int:
     """Run documentation checks and return the process exit code."""
     root = Path.cwd().resolve()
@@ -76,6 +120,10 @@ def main() -> int:
     if (root / "docs" / "docs").exists():
         errors.append("invalid nested archive directory: docs/docs")
 
+    for legacy in LEGACY_DIRS:
+        if (root / legacy).exists():
+            errors.append(f"legacy documentation directory is not allowed: {legacy}")
+
     markdown_files = sorted(
         path
         for path in root.rglob("*.md")
@@ -85,7 +133,7 @@ def main() -> int:
         errors.append("no Markdown files found")
 
     relative_link_count = 0
-    index_targets: set[Path] = set()
+    index_targets: dict[str, set[Path]] = {index: set() for index in INDEX_FILES}
 
     for markdown_path in markdown_files:
         relative_markdown = markdown_path.relative_to(root).as_posix()
@@ -123,17 +171,16 @@ def main() -> int:
                 errors.append(f"{relative_markdown}: broken relative link: {raw_target}")
                 continue
 
-            if relative_markdown == "docs/README.md":
-                index_targets.add(resolved)
+            if relative_markdown in index_targets:
+                index_targets[relative_markdown].add(resolved)
 
     for markdown_path in sorted((root / "docs").rglob("*.md")):
-        if markdown_path == root / "docs" / "README.md":
+        relative = markdown_path.relative_to(root).as_posix()
+        if relative == ROOT_INDEX:
             continue
-        if markdown_path.resolve() not in index_targets:
-            errors.append(
-                "docs/README.md is missing an entry for "
-                f"{markdown_path.relative_to(root).as_posix()}"
-            )
+        index = owner_index(relative)
+        if markdown_path.resolve() not in index_targets[index]:
+            errors.append(f"{index} is missing an entry for {relative}")
 
     if errors:
         print("Documentation checks failed:", file=sys.stderr)
@@ -141,11 +188,12 @@ def main() -> int:
             print(f" - {error}", file=sys.stderr)
         return 1
 
+    all_index_targets = {target for targets in index_targets.values() for target in targets}
     print(
         "Documentation checks passed: "
         f"{len(markdown_files)} Markdown files, "
         f"{relative_link_count} relative links, "
-        f"{len(index_targets)} indexed targets."
+        f"{len(all_index_targets)} indexed targets."
     )
     return 0
 

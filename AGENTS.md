@@ -14,16 +14,16 @@
 
 ## 工作方式
 
-- 从 [文档总索引](docs/README.md) 进入，先确认 Stage 和 Phase，不把 Stage 1 的 Phase N 与 Stage 2 的 Phase N 混用。维护当前代码以 Stage 1 有效设计和当前实现为准；Stage 2 未获得明确开工授权及满足 [路线图门禁](docs/development/2.stage2-roadmap.md) 前不得启动产品代码（含 Phase 0）。授权后按已确认的 Stage 2 设计及实施方案逐切片替换对应基线约束，未替换约束继续有效。
+- 从 [文档总索引](docs/README.md) 进入，先确认 Stage 和 Phase，不把 Stage 1 的 Phase N 与 Stage 2 的 Phase N 混用。维护当前代码以 Stage 1 有效设计和当前实现为准；Stage 2 未获得明确开工授权及满足 [路线图门禁](docs/stage2/00.roadmap.md) 前不得启动产品代码（含 Phase 0）。授权后按已确认的 Stage 2 设计及实施方案逐切片替换对应基线约束，未替换约束继续有效。
 - 预检通过后才开始正式工程实施。单独的预检任务完成即停止，等待独立实施指令；已获明确持续实施授权的任务仍须满足上述启动门禁和每个阶段的交接门禁，不因授权跳过检查。
-- 每个切片明确依赖、边界、验收编号和验证命令。发现文档问题先在对应阶段记录原文、复现、影响和最小建议，再按授权修订。Stage 1 实施记录沿用 `docs/records/phaseN/N.phaseN-record.md`；Stage 2 设计与跨期审查记录归 `docs/records/stage2/`，实际实施启动后按 `docs/records/stage2/phaseN/N.phaseN-record.md` 归档。未启动的阶段不建立空实施记录。公开契约、资源安全、权限、验收标准或范围改变须先取得用户决定。
+- 每个切片明确依赖、边界、验收编号和验证命令。发现文档问题先在对应阶段记录原文、复现、影响和最小建议，再按授权修订。Stage 1 实施记录位于 `docs/stage1/records/phaseN/NN.phaseN-record.md`；Stage 2 设计与跨期审查记录归 `docs/stage2/records/reviews/`，实际实施启动后按 `docs/stage2/records/phaseN/NN.phaseN-record.md` 归档。两位 NN 对应 Phase N；未启动的阶段不建立空实施记录。新增文档登记所属 Stage README；共享开发指南位于 `docs/development/`。公开契约、资源安全、权限、验收标准或范围改变须先取得用户决定。
 - 保持单一实现。修改接口时同步迁移调用方、示例和测试，移除失效路径。不为历史实现增加兼容层，不为未确认需求预建抽象。删除本次范围内的死代码和废弃依赖，先核实动态注册、插件和公开导出。避免无关重构。
 - 使用仓库锁定工具与 CI 相同入口。按切片检查格式、静态类型、契约、单元和集成测试、覆盖率及安装边界。异步路径覆盖取消、超时、竞态及清理。禁止降门槛、跳过失败或虚构实测。尚未建立的命令以实施方案为准，落地后更新本文件。
 - 保护无关变更。禁止强推、破坏性清理、提交本机身份备忘、私有提示词、凭据和原始现场日志。公开 PR 和日志必须脱敏。
 
 ## 工程命令与边界
 
-- 基础同步、构建、静态检查、契约、测试、覆盖率、独立安装及前端检查的可执行入口见 [CONTRIBUTING.md](CONTRIBUTING.md)。按当前切片阅读[工程实现与专项验证参考](docs/development/1.0.engineering-reference.md)中对应主题及[文档总索引](docs/README.md)内的设计、实施和历史记录，不必将全部阶段细节纳入每次任务。
+- 基础同步、构建、静态检查、契约、测试、覆盖率、独立安装及前端检查的可执行入口见 [CONTRIBUTING.md](CONTRIBUTING.md)。按当前切片阅读[工程实现与专项验证参考](docs/development/01.engineering-reference.md)中对应主题及[文档总索引](docs/README.md)内的设计、实施和历史记录，不必将全部阶段细节纳入每次任务。
 - 新增或修改的实现约束写入对应现行设计、实施方案和验证入口，并在阶段记录回链，不再累积逐切片过程到本文件。参考内的历史默认值及候选测试摘要不能替代当前设计和新候选验证。
 - 工具版本记录在 `toolchain.lock.json`，Python 固定在 `.python-version`，全部 Python 依赖由根 `pyproject.toml` 与 `uv.lock` 锁定。
 - 当前 Stage 1 实际公共包（Stage 2 Phase 0 重构须随对应生效切片更新本条及检查器）为 `sdk/`、`contracts/`、`runtime_support/`、`utils/`、`device_devkit/`、`device_manager/`、`resource_manager/`、`adapters/mock/`、`task_devkit/`、`tasks/builtin/`、`task_control/`、`web_gateway/`。SDK 只依赖 Zenoh 与 Protobuf，不依赖 runtime/contracts/utils 或业务内部包；contracts 只承载公开协议，可依赖 SDK 的公共 `platform.contract.v1` 定义，不依赖 runtime/utils/业务服务或 Core；`runtime_support` 仅依赖 Python 标准库，提供正式站点共享的本地接纳、Prometheus 文本指标与 JSON 日志实现，不得依赖任何 workspace 包；utils 只依赖公开 SDK、公共 contracts 与静态 YAML 解析，不依赖 runtime/DevKit/Mock/Core；DevKit 仅依赖 SDK 与公共 contracts；Device Manager Core 可依赖 DevKit 与 runtime，但禁止导入具体 Mock 实现；Resource Manager 只依赖 SDK、公共 contracts、runtime 与静态 PyYAML 解析，禁止导入 utils、DevKit、Device Manager Core、Mock 或其他业务包；Mock 仅对 DevKit/SDK/contracts 依赖，禁止导入 runtime、utils 或 Device Manager Core。Task DevKit 只依赖公开 SDK、contracts 与 Protobuf；内置任务只依赖 Task DevKit/SDK/contracts；Task Control 只可依赖公开 SDK/contracts/Task DevKit/runtime 与静态 PyYAML 解析，禁止导入 `builtin_tasks`、Device Manager、Resource Manager、Mock、utils 或其他业务内部包。`web_gateway` 只可依赖公开 SDK/contracts/runtime/utils 与 FastAPI、Pydantic、Uvicorn、`websockets`、PyYAML，禁止导入 `builtin_tasks`、`device_devkit`、`device_manager`、`mock_adapter`、`resource_manager`、`task_control`、`task_devkit`，导入边界还显式禁止导入或经模块属性访问 `ActionClient`。边界由 `scripts/check_import_boundaries.py` 检查，负例不得删减。

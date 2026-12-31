@@ -411,8 +411,8 @@ def test_phase8_docs_match_local_scope_and_configured_supervisor_socket() -> Non
         DEPLOY / "guide" / "operations.md",
         DEPLOY / "guide" / "diagnostics.md",
         DEPLOY / "reports" / "independent-signoff.md",
-        ROOT / "docs" / "design" / "1.9.mock-delivery.md",
-        ROOT / "docs" / "development" / "8.phase8-implementation.md",
+        ROOT / "docs" / "stage1" / "design" / "09.mock-delivery.md",
+        ROOT / "docs" / "stage1" / "implementation" / "08.phase8-mock-delivery.md",
     )
     for doc in supervisor_docs:
         text = doc.read_text(encoding="utf-8")
