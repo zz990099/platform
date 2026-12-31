@@ -2,7 +2,7 @@
 
 [文档总索引](../README.md) · [Stage 1 基线](../stage1/README.md)
 
-**设计已冻结；Stage 2 Phase 0 正在实施 P2-0-06 最终交接，Phase 1–8 尚未开工。** Phase 0–8 全部设计、实施方案及联合自审已形成，产品代码按路线门禁和实施方案顺序推进；文档合入、候选自测或单个 PR 合并均不等于产品验收。
+**设计已冻结；Stage 2 Phase 0 最终候选验收已通过，P2-0-06 待 PR 合并与 main CI 闭环，Phase 1–8 尚未开工。** Phase 0–8 全部设计、实施方案及联合自审已形成，产品代码按路线门禁和实施方案顺序推进；文档合入、候选自测或单个 PR 合并均不等于产品验收。
 
 Phase 4A 切换 Web 业务协议，4B 装配场景与交互，Phase 5 交付 Web Runtime 和工作台扩展。历史评审记录保留当时结论。
 
@@ -16,7 +16,7 @@ Phase 4A 切换 Web 业务协议，4B 装配场景与交互，Phase 5 交付 Web
 
 | 阶段 | 设计 | 实施方案 | 实际记录 |
 |---|---|---|---|
-| Phase 0 仓库重构 | [设计](design/01.phase0-repository-structure.md) | [实施](implementation/00.phase0-repository-restructure.md) | [P2-0-06 实施中](records/phase0/00.phase0-record.md) |
+| Phase 0 仓库重构 | [设计](design/01.phase0-repository-structure.md) | [实施](implementation/00.phase0-repository-restructure.md) | [P2-0-06 候选 PASS，待合并闭环](records/phase0/00.phase0-record.md) |
 | Phase 1 BT Action Server 基础 | [已冻结](design/03.bt-action-server.md) | [实施](implementation/01.phase1-bt-action-server.md) | NOT_STARTED |
 | Phase 2 行为树引擎与 XML DSL | [已冻结](design/04.behavior-tree.md) | [实施](implementation/02.phase2-behavior-tree.md) | NOT_STARTED |
 | Phase 3 契约绑定与标准节点 | [已确认设计](design/05.contract-binding-and-nodes.md) | [实施](implementation/03.phase3-contract-binding-and-nodes.md) | NOT_STARTED |

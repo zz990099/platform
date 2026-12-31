@@ -5,7 +5,7 @@
 | 阶段 | 当前状态 |
 |---|---|
 | Stage 1 | Phase 0–8 工程实现完成；本机单容器部署、本机浏览器访问与三台 Mock 设备验收通过。原完整 Phase 8 外场交付项（离线空缓存、真实异机、独立人员签收）尚未执行。 |
-| Stage 2 | Phase 0–8 设计已冻结、实施方案及联合自审已完成（62 个计划 PR、209 组正式验收）。Phase 0 正在收尾：P2-0-01–05 已合并，P2-0-06 实施中；Phase 1–8 NOT_STARTED，Stage 2 最终验收尚未完成。 |
+| Stage 2 | Phase 0–8 设计已冻结、实施方案及联合自审已完成（62 个计划 PR、209 组正式验收）。Phase 0 最终候选验证通过：P2-0-01–05 已合并，P2-0-06 待 PR 合并与 main CI 闭环；Phase 1–8 NOT_STARTED，Stage 2 最终验收尚未完成。 |
 | Stage 3 | 仅登记后续增强，不属于 Stage 2 实施范围。 |
 
 ## 文档入口
@@ -16,7 +16,7 @@
 - Stage 3：[增强清单](docs/stage3/00.enhancements.md)
 - [工程协作规则](AGENTS.md) · [开发与验证入口](CONTRIBUTING.md) · [本地开发指南](docs/development/00.repository-setup.md)
 
-当前主分支已完成 Stage 2 Phase 0 的 P2-0-01–P2-0-05，正在推进 P2-0-06 最终交接；Phase 1–8 尚未开工，Stage 2 最终验收尚未完成。文档合入、候选自测或单个 PR 合并不等于阶段放行或产品验收；现行实施进度以 [Stage 2 索引](docs/stage2/README.md)与 Phase 0 记录为准。
+当前主分支已完成 Stage 2 Phase 0 的 P2-0-01–P2-0-05；P2-0-06 候选验收已经通过，尚待 PR 合并与 main CI 闭环。Phase 1–8 尚未开工，Stage 2 最终验收尚未完成。文档合入、候选自测或单个 PR 合并不等于阶段放行或产品验收；现行实施进度以 [Stage 2 索引](docs/stage2/README.md)与 Phase 0 记录为准。
 
 ## 快速验证（当前 Stage 1 代码基线）
 
@@ -31,7 +31,7 @@
 - Phase 4：P4-01–P4-04 已实现统一 ActionServer 绑定、设备路由与参数检查、精确 Claim 申请/取消/条件释放、Mock 原始 Frame 导航、会话边界、协作停止与人工确认，以及真实 Resource Manager/Device Manager/测试客户端三进程仲裁、同任务多端点并发、跨任务互斥、跨进程故障注入和双设备并发（A4-01–A4-10）；代码与多进程验证已闭环。
 - Phase 5：P5-01–P5-06 已实现公共任务消息与绑定、Task DevKit、`TaskRegistry`、内置 `MoveToTask`、独立插件交付验证、任务记录与幂等登记、容量和回收、唯一根 Action 跟踪、提交未知、取消竞争、结果等待与显式刷新、Node 进程装配、五个 Service、`tasks/state` 事件与受控关闭，以及四进程真实仲裁、故障注入、手动时钟和 A5-01–A5-12 回归。
 - Phase 6：P6-01–P6-09 已完成 `web_gateway` 公共模型/Protobuf 编解码、静态 Frame 与 Gateway 配置、有界设备/资源聚合、10 个 HTTP 操作、`WS /api/v1/events` 有界广播与慢连接隔离、React/TypeScript 工作台完整交互、真实三设备站点、浏览器断线重连、故障/指标和 G01–G08/W01–W12 验收。
-- Phase 7：P7-01–P7-06 已完成并合并；A7-01–A7-09 取得同候选 PASS 证据，A7-10 的 3600 秒双页面三设备混合运行在真实进程测试站点通过。Stage 1 Phase 8 记录保留交付镜像级 A7-10 缺口；该缺口由 Stage 2 P2-0-06 在最终候选镜像上单独验证。
+- Phase 7：P7-01–P7-06 已完成并合并；A7-01–A7-09 取得同候选 PASS 证据，A7-10 的进程站点 3600 秒双页面三设备运行已通过。Stage 1 Phase 8 曾保留交付镜像级 A7-10 缺口；Stage 2 P2-0-06 已在 `0.1.0-p2006` 最终候选镜像上完成 3600 秒复验并保留独立证据。
 - Phase 8：P8-01–P8-06 已交付；最近本机阶段实测候选为 `a2f937504063186d4b97eef98e006bb962ac72ab`。当前阶段（本机单容器部署、本机浏览器访问、三台 Mock 设备）验收 PASS；原完整外场项 A8-01、真实异机 A8-03/A8-06、A8-08 未执行且不属于当前阶段，不能表述为外场验收通过。
 - 仓库预检：已完成，后续工程改动均通过短分支与 PR 合并。
 

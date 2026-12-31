@@ -50,6 +50,9 @@ ACTIVE_TASK_STATUSES = phase7.ACTIVE_TASK_STATUSES
 RETENTION_WAIT_S = 62.0
 ALLOWED_POST_IMAGE_CHANGES = frozenset(
     {
+        "README.md",
+        "docs/stage2/README.md",
+        "docs/stage2/records/phase0/00.phase0-record.md",
         "tests/integration/phase8/test_image_soak.py",
         "tests/quality/test_phase8_image_soak.py",
     }
