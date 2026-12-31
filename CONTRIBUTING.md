@@ -1,6 +1,6 @@
 # 开发与协作入口
 
-本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。
+本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。本文命令与包路径描述当前 Stage 1 实现。Stage 2 开工前先阅读 [总体设计](docs/design/2.command-platform.md)、[实施路线](docs/development/2.stage2-roadmap.md) 和 [Phase 0 实施方案](docs/development/2.0.phase0-implementation.md)；如未满足全阶段设计与实施方案确认门禁，只能开展文档或无外部副作用的设计验证。Phase 0 实际迁移时按切片同步更新本文和实际检查入口，不提前将目标目录当作现状。
 
 ## 本地环境
 
@@ -39,7 +39,6 @@ uv sync --all-packages --locked
 
 ```bash
 set -euo pipefail
-uv sync --all-packages --locked
 uv sync --all-packages --locked
 uv build --all-packages --out-dir .artifacts/phase1/dist
 git diff --exit-code -- uv.lock

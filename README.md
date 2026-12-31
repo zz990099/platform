@@ -1,21 +1,24 @@
 # command_platform
 
-本仓库是指控调度平台的公开单仓，用于统一保存设计、Phase 0 技术验证、Phase 1–8 实施方案、源码、契约与测试。仓库已完成 Phase 0–8 工程实现；当前阶段已完成本机单容器部署、本机浏览器访问与三台 Mock 设备验收。原完整 Phase 8 外场交付项（断网空缓存 Ubuntu 22.04、真实异机、独立人员签收）作为后续扩展验收保留，尚未执行。
+本仓库是指控调度平台的公开单仓，统一维护源码、契约、测试、设计、实施方案和验收记录。
+
+| 阶段 | 当前状态 |
+|---|---|
+| Stage 1 | Phase 0–8 工程实现完成；本机单容器部署、本机浏览器访问与三台 Mock 设备验收通过。原完整 Phase 8 外场交付项（离线空缓存、真实异机、独立人员签收）尚未执行。 |
+| Stage 2 | Phase 0–7 设计与实施方案已形成，Phase 8 详细设计 v0.3 未冻结，实施方案待编制。产品代码 NOT_STARTED。 |
+| Stage 3 | 仅登记后续增强，不属于 Stage 2 实施范围。 |
 
 ## 文档入口
 
-- [文档总索引](docs/README.md)
-- [公开单仓与 VS Code 本地开发指南](docs/development/1.0.repository-setup.md)
-- [Phase 1 工程基础与通信 SDK 实施方案](docs/development/1.phase1-implementation.md)
-- [Phase 0 技术验证报告](docs/records/phase0/0.phase0-validation.md)
-- [第一阶段 Phase 0–8 联合审查](docs/records/stage1/1.10.stage1-joint-review.md)
-- [工程协作规则](AGENTS.md)
-- [开发与验证入口](CONTRIBUTING.md)
-- [Phase 1 实施记录](docs/records/phase1/1.phase1-record.md)
+- [文档总索引与规范优先级](docs/README.md)
+- Stage 1：[总体设计](docs/design/1.command-platform.md) · [本机 Mock 验收与联合审查](docs/records/stage1/1.10.stage1-joint-review.md) · [Phase 0 实测](docs/records/phase0/0.phase0-validation.md)
+- Stage 2：[总体设计](docs/design/2.command-platform.md) · [路线和阶段门禁](docs/development/2.stage2-roadmap.md) · [Phase 0 重构实施方案](docs/development/2.0.phase0-implementation.md) · [Phase 8 设计候选](docs/design/2.13.phase8-reliability-and-delivery-v0.3.md)
+- Stage 3：[增强清单](docs/design/3.1.enhancements.md)
+- [工程协作规则](AGENTS.md) · [开发与验证入口](CONTRIBUTING.md) · [本地开发指南](docs/development/1.0.repository-setup.md)
 
-设计与验收以 `docs/` 为准。根目录提供项目入口、协作规则、锁定的 workspace 配置及可在 CI 复用的验证入口。
+当前运行、构建和验收以实际 Stage 1 实现及有效约束为准。Stage 2 是后续目标规范；文档合入不代表产品实施启动。完整 Phase 0–8 设计、实施方案与联合审查经用户确认后，才按路线图逐期实施。
 
-## 快速验证
+## 快速验证（当前 Stage 1 代码基线）
 
 ```bash
 uv sync --all-packages --locked
@@ -33,7 +36,7 @@ python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
 ```
 
-## 当前状态
+## Stage 1 当前实现与验收状态
 
 - Phase 0：Z1–Z3 通过；Z4 原共用查询入口未通过，摘要与详情双入口方案已落地，正式服务链路已在 P3-04/A7-09 复验。
 - Phase 1：PR01–PR11 已完成统一质量门禁、标准生成契约、Node/UID、Service、LIVE、Action、`SimpleActionServer`、有界运行与访问控制，以及三包 wheel/sdist 独立安装和示例交付。[独立交付示例](examples/phase1/README.md)可从仓库外目录复制运行。
@@ -46,7 +49,7 @@ docker compose -f infra/router/compose.yaml config --quiet
 - Phase 8：P8-01–P8-06 已交付；最近本机阶段实测候选为 `a2f937504063186d4b97eef98e006bb962ac72ab`。当前阶段（本机单容器部署、本机浏览器访问、三台 Mock 设备）验收 PASS；原完整外场项 A8-01、真实异机 A8-03/A8-06、A8-08 未执行且不属于当前阶段，不能表述为外场验收通过。
 - 仓库预检：已完成，后续工程改动均通过短分支与 PR 合并。
 
-## 本机 Mock 站点
+## Stage 1 本机 Mock 站点
 
 当前阶段使用 `deploy/mock/` 构建并部署单机 Mock 站点。安装、启动、演示和停站见 [部署说明](deploy/mock/README.md) 与 [操作说明](deploy/mock/guide/operations.md)；默认访问地址为 `http://127.0.0.1:8080`。容器内查看 Supervisor 进程时必须使用包内配置：
 
