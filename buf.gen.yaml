@@ -4,13 +4,13 @@ plugins:
   - protoc_builtin: python
     protoc_path: scripts/protoc
     strategy: all
-    out: sdk/src
+    out: middleware/sdk/src
     types:
       - platform.**
   - protoc_builtin: pyi
     protoc_path: scripts/protoc
     strategy: all
-    out: sdk/src
+    out: middleware/sdk/src
     types:
       - platform.**
   - protoc_builtin: python
@@ -28,12 +28,12 @@ plugins:
   - protoc_builtin: python
     protoc_path: scripts/protoc
     strategy: all
-    out: adapters/mock/src
+    out: modules/device_manager/adapters/mock/src
     types:
       - mock_adapter.**
   - protoc_builtin: pyi
     protoc_path: scripts/protoc
     strategy: all
-    out: adapters/mock/src
+    out: modules/device_manager/adapters/mock/src
     types:
       - mock_adapter.**

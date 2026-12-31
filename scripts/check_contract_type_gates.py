@@ -232,7 +232,7 @@ def run_sample_suite(temporary_root: Path) -> dict[str, list[str]]:
         "include": ["."],
         "exclude": ["**/*_pb2.py", "**/*_pb2.pyi"],
         "extraPaths": [
-            str(ROOT / "sdk" / "src"),
+            str(ROOT / "middleware" / "sdk" / "src"),
             str(ROOT / "contracts" / "src"),
         ],
     }

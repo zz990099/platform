@@ -27,7 +27,7 @@ from web_gateway.config import GatewayConfig, parse_gateway_config
 from web_gateway.models import DeviceStateEvent, TaskStateEvent
 from web_gateway.platform_client import PlatformClient
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 

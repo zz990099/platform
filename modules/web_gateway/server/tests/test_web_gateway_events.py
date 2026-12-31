@@ -28,7 +28,7 @@ from web_gateway.events import WebSocketHub
 from web_gateway.models import DeviceStateEvent, TaskStateEvent
 from web_gateway.platform_client import EventConsumer, PlatformClient
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 WEB_FIXTURES = ROOT / "tests" / "fixtures" / "web"
 RAW_EVENTS = cast(
     list[dict[str, Any]],

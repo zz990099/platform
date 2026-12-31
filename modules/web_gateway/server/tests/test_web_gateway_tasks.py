@@ -38,7 +38,7 @@ from web_gateway.models import SubmitTaskRequestJson
 from web_gateway.tasks import TASK_CALL_TIMEOUT_S, TaskService
 from web_gateway.values import UINT32_MAX
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 WEB_FIXTURES = ROOT / "tests" / "fixtures" / "web"
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]

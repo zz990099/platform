@@ -1,7 +1,7 @@
 version: v2
 
 modules:
-  - path: sdk/proto
+  - path: middleware/sdk/proto
     lint:
       use:
         - STANDARD
@@ -27,7 +27,7 @@ modules:
       use:
         - FILE
 
-  - path: adapters/mock/proto
+  - path: modules/device_manager/adapters/mock/proto
     lint:
       use:
         - STANDARD

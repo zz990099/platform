@@ -129,7 +129,13 @@ assert (contracts_root / "tasks" / "v1" / "task_pb2.pyi").is_file()
 
 for entry in sys.path:
     normalized = entry.replace("\\\\", "/")
-    assert not normalized.endswith(("/sdk/src", "/contracts/src", "/utils/src"))
+    assert not normalized.endswith(
+        (
+            "/middleware/sdk/src",
+            "/contracts/src",
+            "/utils/src",
+        )
+    )
 
 compute_method = (
     compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]

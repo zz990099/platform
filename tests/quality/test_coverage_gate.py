@@ -126,7 +126,7 @@ def test_line_only_coverage_report_fails_branch_mode_gate(tmp_path: Path) -> Non
 def test_changed_lines_gate_fails_below_threshold(tmp_path: Path) -> None:
     """Changed executable lines are measured independently from scope totals."""
     project = tmp_path / "git-project"
-    module = project / "sdk" / "src" / "command_platform_sdk" / "module.py"
+    module = project / "middleware" / "sdk" / "src" / "command_platform_sdk" / "module.py"
     module.parent.mkdir(parents=True)
     module.write_text(
         "def baseline() -> int:\n    return 1\n",
@@ -134,7 +134,7 @@ def test_changed_lines_gate_fails_below_threshold(tmp_path: Path) -> None:
     )
     subprocess.run(["git", "init", "-q"], cwd=project, check=True)
     subprocess.run(
-        ["git", "add", "sdk/src/command_platform_sdk/module.py"],
+        ["git", "add", "middleware/sdk/src/command_platform_sdk/module.py"],
         cwd=project,
         check=True,
     )
@@ -174,7 +174,7 @@ def test_changed_lines_gate_fails_below_threshold(tmp_path: Path) -> None:
                     "branch_coverage": True,
                 },
                 "files": {
-                    "sdk/src/command_platform_sdk/module.py": {
+                    "middleware/sdk/src/command_platform_sdk/module.py": {
                         "executed_lines": [1, 2, 4, 5, 6],
                         "missing_lines": [7],
                         "excluded_lines": [],
@@ -196,7 +196,7 @@ def test_changed_lines_gate_fails_below_threshold(tmp_path: Path) -> None:
         [
             {
                 "name": "sdk",
-                "include": ["sdk/src/command_platform_sdk/*"],
+                "include": ["middleware/sdk/src/command_platform_sdk/*"],
                 "line_min": 0.0,
                 "branch_min": 0.0,
                 "required": True,
@@ -225,6 +225,102 @@ def test_changed_lines_gate_fails_below_threshold(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "changed executable lines coverage 75.00% is below 90.00%" in result.stderr
     assert "missing changed lines [7]" in result.stdout
+
+
+def test_pure_file_move_is_measured_as_changed_executable_lines(tmp_path: Path) -> None:
+    """Rename detection cannot turn a source move into a zero-input change gate."""
+    project = tmp_path / "git-project"
+    old_path = project / "legacy" / "module.py"
+    old_path.parent.mkdir(parents=True)
+    old_path.write_text("VALUE = 1\nOTHER = 2\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=project, check=True)
+    subprocess.run(
+        ["git", "add", "legacy/module.py"],
+        cwd=project,
+        check=True,
+    )
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-q",
+            "-m",
+            "baseline",
+        ],
+        cwd=project,
+        check=True,
+    )
+
+    new_path = project / "middleware" / "sdk" / "src" / "command_platform_sdk" / "module.py"
+    new_path.parent.mkdir(parents=True)
+    old_path.rename(new_path)
+    subprocess.run(["git", "add", "-A"], cwd=project, check=True)
+
+    coverage_json = tmp_path / "coverage.json"
+    coverage_json.write_text(
+        json.dumps(
+            {
+                "meta": {
+                    "format": 3,
+                    "version": "7.18.0",
+                    "branch_coverage": True,
+                },
+                "files": {
+                    "middleware/sdk/src/command_platform_sdk/module.py": {
+                        "executed_lines": [],
+                        "missing_lines": [1, 2],
+                        "excluded_lines": [],
+                        "summary": coverage_summary(
+                            covered_lines=0,
+                            statements=2,
+                            covered_branches=0,
+                            branches=0,
+                        ),
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    policy = tmp_path / "policy.json"
+    write_policy(
+        policy,
+        [
+            {
+                "name": "sdk",
+                "include": ["middleware/sdk/src/command_platform_sdk/*"],
+                "line_min": 0.0,
+                "branch_min": 0.0,
+                "required": True,
+            }
+        ],
+    )
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(CHECK_COVERAGE),
+            "--root",
+            str(project),
+            "--coverage-json",
+            str(coverage_json),
+            "--policy",
+            str(policy),
+            "--base-ref",
+            "HEAD",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 1
+    assert "changed executable lines coverage 0.00% is below 90.00%" in result.stderr
+    assert "Changed executable lines: 0/2" in result.stdout
 
 
 def test_missing_or_empty_coverage_report_fails(tmp_path: Path) -> None:
@@ -276,7 +372,7 @@ def test_missing_or_empty_coverage_report_fails(tmp_path: Path) -> None:
 def test_generated_pb2_is_excluded_from_scope_and_changed_lines(tmp_path: Path) -> None:
     """Standard generated files are omitted from scope and changed-line gates."""
     project = tmp_path / "git-project"
-    source_root = project / "sdk" / "src" / "command_platform_sdk"
+    source_root = project / "middleware" / "sdk" / "src" / "command_platform_sdk"
     source_root.mkdir(parents=True)
     generated = source_root / "contract_pb2.py"
     handwritten = source_root / "module.py"
@@ -287,8 +383,8 @@ def test_generated_pb2_is_excluded_from_scope_and_changed_lines(tmp_path: Path) 
         [
             "git",
             "add",
-            "sdk/src/command_platform_sdk/contract_pb2.py",
-            "sdk/src/command_platform_sdk/module.py",
+            "middleware/sdk/src/command_platform_sdk/contract_pb2.py",
+            "middleware/sdk/src/command_platform_sdk/module.py",
         ],
         cwd=project,
         check=True,
@@ -320,7 +416,7 @@ def test_generated_pb2_is_excluded_from_scope_and_changed_lines(tmp_path: Path) 
                     "branch_coverage": True,
                 },
                 "files": {
-                    "sdk/src/command_platform_sdk/module.py": {
+                    "middleware/sdk/src/command_platform_sdk/module.py": {
                         "executed_lines": [1, 2],
                         "missing_lines": [],
                         "excluded_lines": [],
@@ -331,7 +427,7 @@ def test_generated_pb2_is_excluded_from_scope_and_changed_lines(tmp_path: Path) 
                             branches=0,
                         ),
                     },
-                    "sdk/src/command_platform_sdk/contract_pb2.py": {
+                    "middleware/sdk/src/command_platform_sdk/contract_pb2.py": {
                         "executed_lines": [],
                         "missing_lines": [1, 2],
                         "excluded_lines": [],
@@ -353,7 +449,7 @@ def test_generated_pb2_is_excluded_from_scope_and_changed_lines(tmp_path: Path) 
         [
             {
                 "name": "sdk",
-                "include": ["sdk/src/command_platform_sdk/*"],
+                "include": ["middleware/sdk/src/command_platform_sdk/*"],
                 "line_min": 100.0,
                 "branch_min": 100.0,
                 "required": True,

@@ -32,7 +32,7 @@ from web_gateway.errors import GatewayHttpError, stable_error_code, validation_h
 from web_gateway.routes import get_device_service, get_runtime, get_task_service
 from web_gateway.runtime import GatewayRuntime
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 WEB_FIXTURES = ROOT / "tests" / "fixtures" / "web"
 
 pytestmark = pytest.mark.unit

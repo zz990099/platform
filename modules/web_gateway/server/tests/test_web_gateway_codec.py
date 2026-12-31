@@ -40,7 +40,7 @@ from web_gateway.models import (
 )
 from web_gateway.values import rfc3339_to_timestamp
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 WEB_FIXTURES = ROOT / "tests" / "fixtures" / "web"
 
 pytestmark = pytest.mark.unit

@@ -89,7 +89,7 @@ wheels = [
 [[package]]
 name = "command-platform-builtin-tasks"
 version = "0.1.0"
-source = { editable = "tasks/builtin" }
+source = { editable = "modules/task_control/tasks/builtin/plugin" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-sdk" },
@@ -99,8 +99,8 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-sdk", editable = "sdk" },
-    { name = "command-platform-task-devkit", editable = "task_devkit" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "command-platform-task-devkit", editable = "modules/task_control/devkit" },
 ]
 
 [[package]]
@@ -114,14 +114,14 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "protobuf", specifier = "==7.37.1" },
 ]
 
 [[package]]
 name = "command-platform-device-devkit"
 version = "0.1.0"
-source = { editable = "device_devkit" }
+source = { editable = "modules/device_manager/devkit" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-sdk" },
@@ -130,13 +130,13 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
 ]
 
 [[package]]
 name = "command-platform-device-manager"
 version = "0.1.0"
-source = { editable = "device_manager" }
+source = { editable = "modules/device_manager/server" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-device-devkit" },
@@ -148,16 +148,16 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-device-devkit", editable = "device_devkit" },
-    { name = "command-platform-runtime", editable = "runtime_support" },
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-device-devkit", editable = "modules/device_manager/devkit" },
+    { name = "command-platform-runtime", editable = "modules/common/runtime" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "pyyaml", specifier = "==6.0.3" },
 ]
 
 [[package]]
 name = "command-platform-mock-adapter"
 version = "0.1.0"
-source = { editable = "adapters/mock" }
+source = { editable = "modules/device_manager/adapters/mock" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-device-devkit" },
@@ -167,14 +167,14 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-device-devkit", editable = "device_devkit" },
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-device-devkit", editable = "modules/device_manager/devkit" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
 ]
 
 [[package]]
 name = "command-platform-resource-manager"
 version = "0.1.0"
-source = { editable = "resource_manager" }
+source = { editable = "modules/resource_manager/server" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-runtime" },
@@ -185,20 +185,20 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-runtime", editable = "runtime_support" },
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-runtime", editable = "modules/common/runtime" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "pyyaml", specifier = "==6.0.3" },
 ]
 
 [[package]]
 name = "command-platform-runtime"
 version = "0.1.0"
-source = { editable = "runtime_support" }
+source = { editable = "modules/common/runtime" }
 
 [[package]]
 name = "command-platform-sdk"
 version = "0.1.0"
-source = { editable = "sdk" }
+source = { editable = "middleware/sdk" }
 dependencies = [
     { name = "eclipse-zenoh" },
     { name = "protobuf" },
@@ -213,7 +213,7 @@ requires-dist = [
 [[package]]
 name = "command-platform-task-control"
 version = "0.1.0"
-source = { editable = "task_control" }
+source = { editable = "modules/task_control/server" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-runtime" },
@@ -225,16 +225,16 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-runtime", editable = "runtime_support" },
-    { name = "command-platform-sdk", editable = "sdk" },
-    { name = "command-platform-task-devkit", editable = "task_devkit" },
+    { name = "command-platform-runtime", editable = "modules/common/runtime" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "command-platform-task-devkit", editable = "modules/task_control/devkit" },
     { name = "pyyaml", specifier = "==6.0.3" },
 ]
 
 [[package]]
 name = "command-platform-task-devkit"
 version = "0.1.0"
-source = { editable = "task_devkit" }
+source = { editable = "modules/task_control/devkit" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-sdk" },
@@ -243,7 +243,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
 ]
 
 [[package]]
@@ -259,14 +259,14 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "pyyaml", specifier = "==6.0.3" },
 ]
 
 [[package]]
 name = "command-platform-web-gateway"
 version = "0.1.0"
-source = { editable = "web_gateway" }
+source = { editable = "modules/web_gateway/server" }
 dependencies = [
     { name = "command-platform-contracts" },
     { name = "command-platform-runtime" },
@@ -282,8 +282,8 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-runtime", editable = "runtime_support" },
-    { name = "command-platform-sdk", editable = "sdk" },
+    { name = "command-platform-runtime", editable = "modules/common/runtime" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "command-platform-utils", editable = "utils" },
     { name = "fastapi", specifier = "==0.168.4" },
     { name = "pydantic", specifier = "==2.14.4" },
