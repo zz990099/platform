@@ -1,7 +1,6 @@
-"""Public utility package built on the command_platform SDK."""
+"""Public spatial utilities built on the command_platform common contracts."""
 
-from command_platform_utils.simple_action_server import SimpleActionServer
-from command_platform_utils.spatial import (
+from command_platform_spatial.spatial import (
     FrameConfigError,
     FrameGraph,
     FrameUnavailable,
@@ -25,7 +24,6 @@ __all__ = [
     "InvalidQuaternionError",
     "QuaternionValue",
     "RigidTransform",
-    "SimpleActionServer",
     "Vec3",
     "__version__",
     "validate_frame_id",

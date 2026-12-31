@@ -11,12 +11,12 @@ from uuid import UUID
 from google.protobuf import timestamp_pb2
 
 from command_platform.common.v1 import geometry_pb2
-from command_platform_utils import (
+from command_platform_spatial import (
     FrameGraph,
     InvalidFrameIdError,
     InvalidQuaternionError,
 )
-from command_platform_utils import validate_frame_id as command_validate_frame_id
+from command_platform_spatial import validate_frame_id as command_validate_frame_id
 
 UINT32_MAX = 2**32 - 1
 UINT64_MAX = 2**64 - 1

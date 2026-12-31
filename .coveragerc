@@ -3,9 +3,10 @@ branch = True
 parallel = True
 relative_files = True
 source =
+    command_platform_action_utils
     command_platform_runtime
     command_platform_sdk
-    command_platform_utils
+    command_platform_spatial
     device_devkit
     device_manager
     mock_adapter

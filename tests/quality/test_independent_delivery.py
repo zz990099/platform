@@ -37,11 +37,13 @@ def _call_attributes(path: Path) -> set[str]:
 
 
 def test_standard_example_depends_only_on_sdk_and_contracts() -> None:
-    """I01: the standard example imports no utils, Core, or test helpers."""
+    """I01: the standard example imports no optional utility, Core, or test helpers."""
     path = EXAMPLES / "standard_round_trip.py"
     roots = _import_roots(path)
     assert "command_platform_sdk" in roots
     assert "command_platform" in roots
+    assert "command_platform_action_utils" not in roots
+    assert "command_platform_spatial" not in roots
     assert "command_platform_utils" not in roots
     assert "tests" not in roots
     assert "device_manager" not in roots
@@ -49,12 +51,14 @@ def test_standard_example_depends_only_on_sdk_and_contracts() -> None:
     assert {"send_goal", "result"} <= _call_attributes(path)
 
 
-def test_preemption_example_adds_utils_only_for_server() -> None:
-    """I02: the preemption example keeps the ActionClient flow and adds utils."""
+def test_preemption_example_adds_action_utils_only_for_server() -> None:
+    """I02: the preemption example keeps the ActionClient flow and adds action-utils."""
     standard = EXAMPLES / "standard_round_trip.py"
     preemption = EXAMPLES / "preemptible_round_trip.py"
     roots = _import_roots(preemption)
-    assert "command_platform_utils" in roots
+    assert "command_platform_action_utils" in roots
+    assert "command_platform_spatial" not in roots
+    assert "command_platform_utils" not in roots
     assert "tests" not in roots
     assert "device_manager" not in roots
     assert "task_control" not in roots

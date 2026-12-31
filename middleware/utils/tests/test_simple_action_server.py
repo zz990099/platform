@@ -14,6 +14,7 @@ import pytest
 import zenoh
 
 from command_platform.contracts.v1 import compute_pb2
+from command_platform_action_utils import SimpleActionServer
 from command_platform_sdk import (
     AcceptedGoal,
     ActionSpec,
@@ -23,7 +24,6 @@ from command_platform_sdk import (
     UidConflictError,
 )
 from command_platform_sdk.platform.contract.v1 import action_pb2
-from command_platform_utils import SimpleActionServer
 from tests.support.synchronization import ControllableSleep, ManualClock
 
 pytestmark = pytest.mark.unit

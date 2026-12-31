@@ -10,14 +10,14 @@ from uuid import uuid4
 
 import pytest
 
-from command_platform_sdk import AcceptedGoal
-from command_platform_sdk.platform.contract.v1 import action_pb2
-from command_platform_utils.preemption import (
+from command_platform_action_utils.preemption import (
     HandoffWindow,
     build_handoff_window,
     evaluate_preemption,
     validate_handoff_timeout,
 )
+from command_platform_sdk import AcceptedGoal
+from command_platform_sdk.platform.contract.v1 import action_pb2
 
 pytestmark = pytest.mark.unit
 

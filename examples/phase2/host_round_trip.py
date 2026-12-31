@@ -169,8 +169,13 @@ async def _publish_until_event(
 
 
 async def _run(endpoint: str, config_path: Path) -> dict[str, object]:
-    if find_spec("command_platform_utils") is not None:
-        raise RuntimeError("host example must not require command_platform_utils")
+    for forbidden in (
+        "command_platform_action_utils",
+        "command_platform_spatial",
+        "command_platform_utils",
+    ):
+        if find_spec(forbidden) is not None:
+            raise RuntimeError(f"host example must not require {forbidden}")
     command_count = 0
     original_navigate = MockInstance.navigate
 

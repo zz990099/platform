@@ -21,12 +21,12 @@ python standard_round_trip.py --endpoint tcp/127.0.0.1:7447
 
 脚本依次完成 Ping Service、Telemetry LIVE 投递和 Compute Action 的反馈与结果，并输出一行 JSON。也可以把两个 wheel 路径替换为对应的 `.tar.gz` sdist。
 
-## 抢占示例：只增加 utils
+## 抢占示例：只增加 action-utils
 
-保持同一个虚拟环境与已安装的 SDK/contracts，再安装 utils：
+保持同一个虚拟环境与已安装的 SDK/contracts，再安装 action-utils：
 
 ```bash
-python -m pip install <dist-dir>/command_platform_utils-0.1.0-py3-none-any.whl
+python -m pip install <dist-dir>/command_platform_action_utils-0.1.0-py3-none-any.whl
 python preemptible_round_trip.py --endpoint tcp/127.0.0.1:7447
 ```
 
@@ -41,7 +41,8 @@ python preemptible_round_trip.py --endpoint tcp/127.0.0.1:7447
 | Python | 3.12.13 | 运行时 |
 | `command-platform-sdk` | 0.1.0 | wheel 或 sdist |
 | `command-platform-contracts` | 0.1.0 | wheel 或 sdist |
-| `command-platform-utils` | 0.1.0 | 仅抢占示例需要 |
+| `command-platform-action-utils` | 0.1.0 | 仅抢占示例需要；发行元数据只依赖 SDK |
+| `command-platform-spatial` | 0.1.0 | 独立空间环境示例，不由 Phase 1 示例导入 |
 | `eclipse-zenoh` | 1.10.2 | SDK 与示例的直接传输依赖 |
 | `protobuf` | 7.37.1 | 生成消息运行时 |
 | Zenoh Router | 1.10.2 | 外部运行前提，不属于 Python 包 |
@@ -49,6 +50,6 @@ python preemptible_round_trip.py --endpoint tcp/127.0.0.1:7447
 
 ## 验证与限制
 
-仓库的 `scripts/check_contract_install.py` 会在仓库外临时目录创建隔离虚拟环境，清空 `PYTHONPATH`，校验三包 wheel/sdist 的 `py.typed` 与生成 `*.pyi`，依次运行上述两个示例，并输出不含本机绝对路径的制品 SHA-256 与模块来源清单。
+仓库的 `scripts/check_contract_install.py` 会在仓库外临时目录创建隔离虚拟环境，清空 `PYTHONPATH`，校验四包 wheel/sdist 的 `py.typed` 与生成 `*.pyi`，分别验证最小 action-utils 与空间环境，依次运行上述两个示例，并输出不含本机绝对路径的制品 SHA-256 与模块来源清单。
 
 示例使用单用户、内存运行态和 Mock 计算；不包含重启恢复、持久化、自动发布、真实设备连接、复杂调度或前端插件。范围边界见[延期清单](../../docs/stage1/design/02.deferred.md)，协议与接口见[Phase 1 设计](../../docs/stage1/design/01.phase1-communication-sdk.md)。

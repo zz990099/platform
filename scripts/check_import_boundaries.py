@@ -18,8 +18,10 @@ POLICIES: dict[str, frozenset[str]] = {
         {
             "builtin_tasks",
             "command_platform",
+            "command_platform_action_utils",
             "command_platform_contracts",
             "command_platform_runtime",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -33,7 +35,9 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-contracts": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
             "command_platform_runtime",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -44,10 +48,31 @@ POLICIES: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
-    "command-platform-utils": frozenset(
+    "command-platform-action-utils": frozenset(
         {
             "builtin_tasks",
+            "command_platform",
+            "command_platform_contracts",
             "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "command-platform-spatial": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_sdk",
+            "command_platform_utils",
             "device_devkit",
             "device_manager",
             "mock_adapter",
@@ -60,8 +85,10 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-device-devkit": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
             "command_platform_contracts",
             "command_platform_runtime",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_manager",
             "mock_adapter",
@@ -74,6 +101,8 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-device-manager": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_spatial",
             "command_platform_utils",
             "mock_adapter",
             "resource_manager",
@@ -85,6 +114,8 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-resource-manager": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -97,7 +128,9 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-mock-adapter": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
             "command_platform_runtime",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_manager",
             "resource_manager",
@@ -109,7 +142,9 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-task-devkit": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
             "command_platform_runtime",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -121,7 +156,9 @@ POLICIES: dict[str, frozenset[str]] = {
     ),
     "command-platform-builtin-tasks": frozenset(
         {
+            "command_platform_action_utils",
             "command_platform_runtime",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -134,6 +171,8 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-task-control": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_devkit",
             "device_manager",
@@ -145,6 +184,8 @@ POLICIES: dict[str, frozenset[str]] = {
     "command-platform-web-gateway": frozenset(
         {
             "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_utils",
             "device_devkit",
             "device_manager",
             "mock_adapter",
@@ -157,8 +198,10 @@ POLICIES: dict[str, frozenset[str]] = {
         {
             "builtin_tasks",
             "command_platform",
+            "command_platform_action_utils",
             "command_platform_contracts",
             "command_platform_sdk",
+            "command_platform_spatial",
             "command_platform_utils",
             "device_devkit",
             "device_manager",

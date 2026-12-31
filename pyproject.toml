@@ -25,7 +25,9 @@ default-groups = ["dev"]
 members = [
   "contracts",
   "middleware/sdk",
+  "middleware/utils",
   "modules/common/runtime",
+  "modules/common/spatial",
   "modules/device_manager/adapters/mock",
   "modules/device_manager/devkit",
   "modules/device_manager/server",
@@ -34,7 +36,6 @@ members = [
   "modules/task_control/server",
   "modules/task_control/tasks/builtin/plugin",
   "modules/web_gateway/server",
-  "utils",
 ]
 
 [tool.ruff]
@@ -43,7 +44,9 @@ line-length = 100
 src = [
   "contracts/src",
   "middleware/sdk/src",
+  "middleware/utils/src",
   "modules/common/runtime/src",
+  "modules/common/spatial/src",
   "modules/device_manager/adapters/mock/src",
   "modules/device_manager/devkit/src",
   "modules/device_manager/server/src",
@@ -53,7 +56,6 @@ src = [
   "modules/task_control/tasks/builtin/plugin/src",
   "modules/web_gateway/server/src",
   "examples",
-  "utils/src",
   "scripts",
   "tests",
 ]
@@ -73,10 +75,11 @@ select = ["B", "E", "F", "I", "RUF", "SIM", "UP"]
 [tool.ruff.lint.isort]
 known-first-party = [
   "command_platform",
+  "command_platform_action_utils",
   "command_platform_contracts",
   "command_platform_runtime",
   "command_platform_sdk",
-  "command_platform_utils",
+  "command_platform_spatial",
   "builtin_tasks",
   "device_devkit",
   "device_manager",
@@ -98,8 +101,12 @@ include = [
   "examples",
   "middleware/sdk/src",
   "middleware/sdk/tests",
+  "middleware/utils/src",
+  "middleware/utils/tests",
   "modules/common/runtime/src",
   "modules/common/runtime/tests",
+  "modules/common/spatial/src",
+  "modules/common/spatial/tests",
   "modules/device_manager/adapters/mock/src",
   "modules/device_manager/adapters/mock/tests",
   "modules/device_manager/devkit/src",
@@ -116,8 +123,6 @@ include = [
   "modules/task_control/tasks/builtin/plugin/tests",
   "modules/web_gateway/server/src",
   "modules/web_gateway/server/tests",
-  "utils/src",
-  "utils/tests",
   "scripts",
   "tests",
 ]
@@ -134,7 +139,9 @@ testpaths = [
   "tests",
   "contracts",
   "middleware/sdk",
+  "middleware/utils",
   "modules/common/runtime",
+  "modules/common/spatial",
   "modules/device_manager/adapters/mock",
   "modules/device_manager/devkit",
   "modules/device_manager/server",
@@ -143,7 +150,6 @@ testpaths = [
   "modules/task_control/server",
   "modules/task_control/tasks/builtin/plugin",
   "modules/web_gateway/server",
-  "utils",
 ]
 norecursedirs = [".artifacts", ".venv", "build", "dist", "node_modules", "web"]
 addopts = ["-ra", "--strict-markers"]

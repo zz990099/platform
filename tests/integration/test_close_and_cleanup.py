@@ -12,6 +12,7 @@ import pytest
 import zenoh
 
 from command_platform.contracts.v1 import compute_pb2, ping_pb2
+from command_platform_action_utils import SimpleActionServer
 from command_platform_sdk import (
     ActionSpec,
     ActiveGoalsError,
@@ -22,7 +23,6 @@ from command_platform_sdk import (
     open_session,
 )
 from command_platform_sdk.platform.contract.v1 import action_pb2
-from command_platform_utils import SimpleActionServer
 from tests.support.router import RouterEndpoint
 
 pytestmark = pytest.mark.integration
