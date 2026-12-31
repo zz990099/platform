@@ -94,18 +94,25 @@ def test_missing_required_file_and_broken_link_are_rejected(
     assert "broken relative link: design/00.overview.md" in error
 
 
-def test_review_cannot_disappear_with_its_index_link(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    "document",
+    [
+        "docs/stage2/records/reviews/08.phase4-5-joint-design-freeze.md",
+        "docs/stage2/records/reviews/20.stage2-design-freeze.md",
+        "docs/stage2/implementation/08.phase8-reliability-and-delivery.md",
+    ],
+)
+def test_frozen_document_cannot_disappear_with_its_index_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], document: str
 ) -> None:
     root = _fixture(tmp_path)
-    review = "docs/stage2/records/reviews/08.phase4-5-joint-design-freeze.md"
-    (root / review).unlink()
+    (root / document).unlink()
     index = root / "docs/stage2/README.md"
-    target = review.removeprefix("docs/stage2/")
+    target = document.removeprefix("docs/stage2/")
     index.write_text(
         index.read_text(encoding="utf-8").replace(f"[Document]({target})\n", ""),
         encoding="utf-8",
     )
     code, error = _check(root, monkeypatch, capsys)
     assert code != 0
-    assert f"missing required file: {review}" in error
+    assert f"missing required file: {document}" in error

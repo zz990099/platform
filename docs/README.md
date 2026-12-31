@@ -1,13 +1,13 @@
 # 指控调度平台文档
 
-**v1.19 · 2026-12-31 · Stage 1 本机 Mock 验收完成 · Stage 2 Phase 0–7 设计与实施方案已形成 · Phase 8 v0.4 可冻结待确认 · Stage 2 产品实施 NOT_STARTED**
+**v1.20 · 2026-12-31 · Stage 1 本机 Mock 验收完成 · Stage 2 Phase 0–8 设计已冻结、实施方案联合复审通过 · Stage 2 产品实施 NOT_STARTED**
 
 ## 1. 按 Stage 阅读
 
 | 范围 | 文档入口 | 当前状态 |
 |---|---|---|
 | Stage 1 | [阶段索引](stage1/README.md) · [总体设计](stage1/design/00.overview.md) | 当前已实现基线及历史验收，本机 Mock 通过；外场扩展未执行 |
-| Stage 2 | [阶段索引](stage2/README.md) · [总体设计](stage2/design/00.overview.md) · [路线与阶段门禁](stage2/00.roadmap.md) | Phase 0–7 已有方案，Phase 8 v0.4 可冻结待确认、实施方案待编制 |
+| Stage 2 | [阶段索引](stage2/README.md) · [总体设计](stage2/design/00.overview.md) · [路线与阶段门禁](stage2/00.roadmap.md) | Phase 0–8 设计已冻结、实施方案完整，待明确开工授权 |
 | Stage 3 | [增强清单](stage3/00.enhancements.md) | 尚未实施，不属于 Stage 2 验收 |
 
 当前代码与未来设计必须分开。Stage 1 设计和已交付记录描述现有基线；Stage 2 是目标规范，满足路线图门禁且经用户明确授权后，按切片替换对应约束，未替换的约束继续有效。**文档合并不代表产品开工。** 现行设计定义职责、接口与语义；实施方案定义切片和验收；过程记录保存证据与历史结论，不覆盖现行设计。发生冲突先定位 Stage、Phase 与版本，按协作规则记录并评审。
@@ -38,9 +38,9 @@ docs/
 │   ├── README.md
 │   ├── 00.roadmap.md
 │   ├── design/              # 00–13 专题
-│   ├── implementation/      # 00–07 已有，08 待编制
+│   ├── implementation/      # 00–08 对应 Phase
 │   └── records/
-│       └── reviews/         # 01–18；phaseN/ 待实际开工创建
+│       └── reviews/         # 01–21；phaseN/ 待实际开工创建
 └── stage3/
     └── 00.enhancements.md
 ```

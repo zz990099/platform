@@ -14,9 +14,10 @@
 
 ## 工作方式
 
-- 从 [文档总索引](docs/README.md) 进入，先确认 Stage 和 Phase，不把 Stage 1 的 Phase N 与 Stage 2 的 Phase N 混用。维护当前代码以 Stage 1 有效设计和当前实现为准；Stage 2 未获得明确开工授权及满足 [路线图门禁](docs/stage2/00.roadmap.md) 前不得启动产品代码（含 Phase 0）。授权后按已确认的 Stage 2 设计及实施方案逐切片替换对应基线约束，未替换约束继续有效。
+- 从 [文档总索引](docs/README.md) 进入，先确认 Stage 和 Phase，不把 Stage 1 的 Phase N 与 Stage 2 的 Phase N 混用。维护当前代码以 Stage 1 有效设计和当前实现为准。Stage 2 的 [设计冻结记录](docs/stage2/records/reviews/20.stage2-design-freeze.md)、[阶段索引](docs/stage2/README.md) 与 [全期联合复审](docs/stage2/records/reviews/21.phase8-implementation-joint-review.md) 为实施入口；文档基线必须先合入实际 main 并核验 CI，用户明确授权开工且满足 [路线图门禁](docs/stage2/00.roadmap.md) 后才可启动产品代码（含 Phase 0）。授权后从 [Phase 0 实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md) 开始，按已确认 Stage 2 设计及实施方案逐切片替换对应基线约束，未替换约束继续有效。
 - 预检通过后才开始正式工程实施。单独的预检任务完成即停止，等待独立实施指令；已获明确持续实施授权的任务仍须满足上述启动门禁和每个阶段的交接门禁，不因授权跳过检查。
-- 每个切片明确依赖、边界、验收编号和验证命令。发现文档问题先在对应阶段记录原文、复现、影响和最小建议，再按授权修订。Stage 1 实施记录位于 `docs/stage1/records/phaseN/NN.phaseN-record.md`；Stage 2 设计与跨期审查记录归 `docs/stage2/records/reviews/`，实际实施启动后按 `docs/stage2/records/phaseN/NN.phaseN-record.md` 归档。两位 NN 对应 Phase N；未启动的阶段不建立空实施记录。新增文档登记所属 Stage README；共享开发指南位于 `docs/development/`。公开契约、资源安全、权限、验收标准或范围改变须先取得用户决定。
+- 每个切片明确依赖、边界、验收编号和验证命令。发现文档问题先在对应阶段记录原文、复现、影响和最小建议，再按授权修订。Stage 1 实施记录位于 `docs/stage1/records/phaseN/NN.phaseN-record.md`；Stage 2 设计与跨期审查记录归 `docs/stage2/records/reviews/`，实际实施启动后按 `docs/stage2/records/phaseN/NN.phaseN-record.md` 归档。两位 NN 对应 Phase N；未启动的阶段不建立空实施记录。新增文档登记所属 Stage README；共享开发指南位于 `docs/development/`。已冻结方案中的变更按原授权实施（包括 Phase 0 明确许可的破坏性迁移），不因同一已确认决定重复请示；超出冻结公开契约、资源安全、权限、验收标准或范围的变更须先记录影响并取得用户决定。
+- Stage 2 按实施方案的 P2-N-XX 切片和 A2-N-XX 验收推进；计划编号不是 GitHub PR 编号。每切片从实际最新 main 核实已合入/未合入状态、前置证据、当前有效路径和锁，记录对应 PR、BASE/HEAD SHA 及测试。不以计划文字、旧候选 CI 或原型替代真实验收；按路线图和切片表核对前置；仅在方案明确允许（如 Phase 4/5 的独立切片）时提前并行，最终阶段放行门禁不变。持续任务恢复先核对实际远端和本地检查点，再继续未完成切片。
 - 保持单一实现。修改接口时同步迁移调用方、示例和测试，移除失效路径。不为历史实现增加兼容层，不为未确认需求预建抽象。删除本次范围内的死代码和废弃依赖，先核实动态注册、插件和公开导出。避免无关重构。
 - 使用仓库锁定工具与 CI 相同入口。按切片检查格式、静态类型、契约、单元和集成测试、覆盖率及安装边界。异步路径覆盖取消、超时、竞态及清理。禁止降门槛、跳过失败或虚构实测。尚未建立的命令以实施方案为准，落地后更新本文件。
 - 保护无关变更。禁止强推、破坏性清理、提交本机身份备忘、私有提示词、凭据和原始现场日志。公开 PR 和日志必须脱敏。
@@ -43,4 +44,5 @@
 - 提交后重新读取实际 PR 差异，逐项核对验收、风险和测试。以 COMMENT 记录所审 SHA 和结论。同账号自审不能替代规定的独立批准。修复后重新审查。`chatgpt-codex-connector[bot]` 等自动 Codex 审查评论可能因额度或服务状态失败，不属于仓库必需检查或正式审批；应以 MCP 返回的 check runs、review threads、分支规则和实际审批为准。
 - 合并前复核目标、base、head、审批、讨论、冲突与预期检查。仅合并获授权且实际通过的 PR。基线或 head 改变后重新验证。禁止管理员绕过。合并后通过 MCP 回读 merge SHA、单父、合并参数和 `main` push CI，并用 SSH fetch 核对 merge tree 与已审 head tree、共同父版本及 `origin/main` 包含关系，再快进同步本地 `main`。PR 检查绿色不能代替 `main` 合并后检查。
 - Squash 合并后源分支通常不再是 `main` 的祖先。只有确认为同一 fork/仓库、对应 PR 已精确合并、源 head 无追加提交且 squash tree 已完整进入 `main` 后，才可删除源分支：先通过 SSH 删除远端分支，再 prune 并删除本地分支，保留 `main`。不得删除来源不明或未确认合并的分支。
+- Stage 2 最终放行按 [Phase 8 方案](docs/stage2/implementation/08.phase8-reliability-and-delivery.md)；保留上游编号及仍有效行为的复验，已正式替换的旧目录/协议只记录对应关系，不为历史测试复活旧代码。主候选、派生证据、缺材料和可选未执行项分开，正式 PASS 需实际合入、核实最终 main CI 与制品来源。
 - 阶段记录保留失败、修正与证据。预检和持续实施的本地检查点必须放在真实 Git 公共目录的 `command-platform/` 下，不纳入版本库。兼容旧 Git 时用 `git rev-parse --git-common-dir` 并对相对路径相对仓库根解析，禁止假设 `--path-format=absolute` 可用；写入后核对路径确在 Git 元数据目录，且 `git status --porcelain` 不为状态文件产生未跟踪项。恢复时核验远端实际状态，区分已合并、自动验证通过和现场验收通过。

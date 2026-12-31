@@ -1,6 +1,6 @@
 # 开发与协作入口
 
-本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。本文命令与包路径描述当前 Stage 1 实现。Stage 2 开工前先阅读 [总体设计](docs/stage2/design/00.overview.md)、[实施路线](docs/stage2/00.roadmap.md) 和 [Phase 0 实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md)；如未满足全阶段设计与实施方案确认门禁，只能开展文档或无外部副作用的设计验证。Phase 0 实际迁移时按切片同步更新本文和实际检查入口，不提前将目标目录当作现状。
+本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。本文命令与包路径描述当前 Stage 1 实现。Stage 2 的设计已冻结，完整方案见 [阶段索引](docs/stage2/README.md)、[实施路线](docs/stage2/00.roadmap.md) 与[联合自审](docs/stage2/records/reviews/21.phase8-implementation-joint-review.md)。开工前先核实文档已合入实际 main、当前 CI、用户明确授权、对应 Phase 门禁；从 [Phase 0 实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md) 开始，最终按 [Phase 8 实施方案](docs/stage2/implementation/08.phase8-reliability-and-delivery.md) 收口。未获得开工授权时只做文档或无外部副作用的设计验证。Phase 0 实际迁移时按切片同步更新本文和实际检查入口，不提前将目标目录当作现状。
 
 ## 本地环境
 
@@ -39,20 +39,26 @@ uv sync --all-packages --locked
 
 ```bash
 set -euo pipefail
+: "${BASE_SHA:?set actual reviewed base SHA}"
+git rev-parse --verify "${BASE_SHA}^{commit}"
 uv sync --all-packages --locked
-uv build --all-packages --out-dir .artifacts/phase1/dist
+mkdir -p .artifacts
+DIST_DIR="$(mktemp -d "$PWD/.artifacts/verify.XXXXXXXX")"
+uv build --all-packages --out-dir "$DIST_DIR"
 git diff --exit-code -- uv.lock
 uv run --locked pre-commit validate-config
 uv run --locked pre-commit run --all-files --show-diff-on-failure
 uv run --locked python scripts/check_negative_gates.py
-uv run --locked python scripts/check_protos.py origin/main
+uv run --locked python scripts/check_protos.py "$BASE_SHA"
 uv run --locked python scripts/check_contract_type_gates.py
 uv run --locked python scripts/check_contract_install.py \
-  --dist-dir .artifacts/phase1/dist
+  --dist-dir "$DIST_DIR"
 uv run --locked python scripts/check_phase2_delivery.py \
-  --dist-dir .artifacts/phase1/dist
+  --dist-dir "$DIST_DIR"
+uv run --locked python scripts/check_task_plugin_delivery.py \
+  --dist-dir "$DIST_DIR"
 uv run --locked pytest -q web_gateway/tests tests/integration/web_gateway
-bash scripts/run_coverage_checks.sh origin/main
+bash scripts/run_coverage_checks.sh "$BASE_SHA"
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
 ```
@@ -64,7 +70,7 @@ docker compose -f infra/router/compose.yaml config --quiet
 
 覆盖率策略定义在 [coverage-policy.json](coverage-policy.json)，检查器为 `scripts/check_coverage.py`。`scripts/run_coverage_checks.sh` 收集并合并 pytest 及其 Python 子进程的覆盖率，生成 JUnit、JSON、XML 与门禁摘要。
 
-`buf.yaml` 管理 `sdk/proto` 与 `contracts/proto` 两个模块，`buf.gen.yaml` 用 `protoc_builtin` 调用标准 Python 与 pyi 生成器。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
+`buf.yaml` 当前管理 `sdk/proto`、`contracts/proto` 与 `adapters/mock/proto` 三个模块，`buf.gen.yaml` 用 `protoc_builtin` 调用标准 Python 与 pyi 生成器。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
 
 `Node` 接收一个共享原生 Zenoh Session，绝不关闭调用方 Session；其 `create_publisher` / `create_subscription` 资源按创建顺序登记并在关闭时逆序释放。UID 校验不修改输入，拒绝空值、通配符和尾斜杠；Action 端点固定为 `submit`、`cancel`、`get_result`、`feedback`、`status`。订阅回调由原生线程写入有界队列，再合并唤醒 asyncio 事件循环；队列与单条消息上限属于内部保护。
 
@@ -80,7 +86,7 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 ## Web Gateway
 
-`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。真实 Uvicorn 进程依赖锁定的 `websockets==17.4` 提供 WebSocket 协议实现。
+`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；后续 PR #62 增补按 request_id 的只读核实 `/api/v1/tasks/by-request/{request_id}`，不得重投；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。真实 Uvicorn 进程依赖锁定的 `websockets==17.4` 提供 WebSocket 协议实现。
 
 ## Web 工作台
 

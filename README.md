@@ -5,36 +5,22 @@
 | 阶段 | 当前状态 |
 |---|---|
 | Stage 1 | Phase 0–8 工程实现完成；本机单容器部署、本机浏览器访问与三台 Mock 设备验收通过。原完整 Phase 8 外场交付项（离线空缓存、真实异机、独立人员签收）尚未执行。 |
-| Stage 2 | Phase 0–7 设计与实施方案已形成，Phase 8 详细设计 v0.4 已完成联合复审、可冻结待确认，实施方案待编制。产品代码 NOT_STARTED。 |
+| Stage 2 | Phase 0–8 设计已冻结、实施方案及联合自审已完成（62 个计划 PR、209 组正式验收）。产品代码 NOT_STARTED，待明确开工授权。 |
 | Stage 3 | 仅登记后续增强，不属于 Stage 2 实施范围。 |
 
 ## 文档入口
 
 - [文档总索引与规范优先级](docs/README.md)
 - Stage 1：[阶段索引](docs/stage1/README.md) · [总体设计](docs/stage1/design/00.overview.md) · [本机 Mock 验收与联合审查](docs/stage1/records/reviews/01.joint-review.md) · [Phase 0 实测](docs/stage1/records/phase0/00.phase0-validation.md)
-- Stage 2：[阶段索引](docs/stage2/README.md) · [总体设计](docs/stage2/design/00.overview.md) · [路线和阶段门禁](docs/stage2/00.roadmap.md) · [Phase 0 重构实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md) · [Phase 8 设计候选](docs/stage2/design/13.phase8-reliability-and-delivery.md)
+- Stage 2：[阶段索引](docs/stage2/README.md) · [总体设计](docs/stage2/design/00.overview.md) · [路线和阶段门禁](docs/stage2/00.roadmap.md) · [Phase 0 重构实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md) · [Phase 8 冻结设计](docs/stage2/design/13.phase8-reliability-and-delivery.md) · [Phase 8 实施方案](docs/stage2/implementation/08.phase8-reliability-and-delivery.md) · [全期联合自审](docs/stage2/records/reviews/21.phase8-implementation-joint-review.md)
 - Stage 3：[增强清单](docs/stage3/00.enhancements.md)
 - [工程协作规则](AGENTS.md) · [开发与验证入口](CONTRIBUTING.md) · [本地开发指南](docs/development/00.repository-setup.md)
 
-当前运行、构建和验收以实际 Stage 1 实现及有效约束为准。Stage 2 是后续目标规范；文档合入不代表产品实施启动。完整 Phase 0–8 设计、实施方案与联合审查经用户确认后，才按路线图逐期实施。
+当前运行、构建和验收以实际 Stage 1 实现及有效约束为准。Stage 2 是后续目标规范；文档合入不代表产品实施启动。完整 Phase 0–8 设计、实施方案与联合自审已形成；文档基线合入、用户明确产品开工授权及满足相应门禁后，才按路线图逐期实施。
 
 ## 快速验证（当前 Stage 1 代码基线）
 
-```bash
-uv sync --all-packages --locked
-uv run --locked pre-commit run --all-files --show-diff-on-failure
-uv run --locked python scripts/check_negative_gates.py
-uv run --locked python scripts/check_protos.py origin/main
-uv run --locked python scripts/check_contract_type_gates.py
-uv build --all-packages --out-dir .artifacts/phase1/dist
-uv run --locked python scripts/check_contract_install.py \
-  --dist-dir .artifacts/phase1/dist
-uv run --locked python scripts/check_phase2_delivery.py \
-  --dist-dir .artifacts/phase1/dist
-bash scripts/run_coverage_checks.sh origin/main
-python3 scripts/check_docs.py
-docker compose -f infra/router/compose.yaml config --quiet
-```
+先按 [开发与验证入口](CONTRIBUTING.md#验证入口)执行锁定环境、实际 base SHA 检查、全量质量门禁与独立制品验证，再执行对应阶段专项检查。避免使用旧产物目录或把规划中的 Stage 2 路径当成当前代码。
 
 ## Stage 1 当前实现与验收状态
 

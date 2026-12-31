@@ -60,6 +60,7 @@ REQUIRED = (
     "docs/stage2/implementation/05.phase5-web-runtime-and-devkit.md",
     "docs/stage2/implementation/06.phase6-geospatial-and-aerial-patrol.md",
     "docs/stage2/implementation/07.phase7-offline-map-and-workbench.md",
+    "docs/stage2/implementation/08.phase8-reliability-and-delivery.md",
     "docs/stage2/records/reviews/01.phase1-2-joint-design-review.md",
     "docs/stage2/records/reviews/02.phase1-2-joint-implementation-review.md",
     "docs/stage2/records/reviews/03.phase3-design-review.md",
@@ -79,6 +80,8 @@ REQUIRED = (
     "docs/stage2/records/reviews/17.stage2-document-import-review.md",
     "docs/stage2/records/reviews/18.documentation-layout-review.md",
     "docs/stage2/records/reviews/19.stage2-phase0-8-joint-review.md",
+    "docs/stage2/records/reviews/20.stage2-design-freeze.md",
+    "docs/stage2/records/reviews/21.phase8-implementation-joint-review.md",
     "docs/stage3/00.enhancements.md",
 )
 
