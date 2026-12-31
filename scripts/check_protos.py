@@ -1,49 +1,56 @@
 #!/usr/bin/env python3
-"""Run Buf lint, generated-file consistency, breaking, and Action option checks."""
+"""Run Buf lint, generated consistency, logical-path breaking, and option checks."""
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import os
+import shutil
 import subprocess
 import sys
 import tarfile
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
+
+import yaml
+from google.protobuf import descriptor_pb2
 
 ROOT = Path(__file__).resolve().parents[1]
-GENERATED_ROOTS = (
-    Path("sdk/src/command_platform_sdk/platform"),
-    Path("contracts/src/command_platform"),
-    Path("adapters/mock/src/mock_adapter/contracts"),
-)
-CORE_BASELINE_PATHS = ("buf.yaml", "sdk/proto", "contracts/proto")
-OPTIONAL_MODULE_PATHS = ("adapters/mock/proto",)
-PROTO_MODULE_PATHS = ("sdk/proto", "contracts/proto", "adapters/mock/proto")
 FIXED_BASELINE = ROOT / "tests" / "fixtures" / "proto" / "phase1-initial"
 ACTION_OPTION_CHECK = ROOT / "scripts" / "check_action_options.py"
+DESCRIPTOR_IMPORT_PREFIXES = ("google/protobuf/",)
 
 
-def parse_args() -> argparse.Namespace:
-    """Parse an optional base commit or baseline directory."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "base",
-        nargs="?",
-        default=None,
-        help="Base Git commit/tag or prepared proto workspace directory",
-    )
-    return parser.parse_args()
+class ProtoCheckError(RuntimeError):
+    """Raised when Proto ownership or compatibility checks fail."""
+
+
+@dataclass(frozen=True)
+class ModuleInventory:
+    """All Proto files in one Buf module keyed by logical path."""
+
+    module: str
+    files: dict[str, Path]
+
+
+@dataclass(frozen=True)
+class DescriptorInventory:
+    """Descriptor files and declared full names keyed by logical path."""
+
+    files: dict[str, tuple[str, ...]]
 
 
 def run(
     command: list[str],
     *,
-    cwd: Path = ROOT,
+    cwd: Path,
     check: bool = True,
 ) -> subprocess.CompletedProcess[str]:
-    """Run one command and return its captured output."""
+    """Run one command and return captured text."""
     return subprocess.run(
         command,
         cwd=cwd,
@@ -54,22 +61,126 @@ def run(
 
 
 def require_success(result: subprocess.CompletedProcess[str], label: str) -> None:
-    """Raise a concise error when a required command fails."""
+    """Raise a concise error when a command failed."""
     if result.returncode != 0:
         output = (result.stdout or "") + (result.stderr or "")
-        raise RuntimeError(f"{label} failed:\n{output.strip()}")
+        raise ProtoCheckError(f"{label} failed:\n{output.strip()}")
+
+
+def _mapping(value: object, *, label: str) -> dict[str, object]:
+    if not isinstance(value, dict):
+        raise ProtoCheckError(f"{label} must be a mapping")
+    raw = cast(dict[object, object], value)
+    result: dict[str, object] = {}
+    for key, item in raw.items():
+        if not isinstance(key, str):
+            raise ProtoCheckError(f"{label} keys must be strings")
+        result[key] = item
+    return result
+
+
+def parse_buf_modules(buf_yaml_text: str, *, label: str) -> tuple[str, ...]:
+    """Return unique configured module paths from one buf.yaml document."""
+    try:
+        raw = yaml.safe_load(buf_yaml_text)
+    except yaml.YAMLError as exc:
+        raise ProtoCheckError(f"cannot parse {label}: {exc}") from exc
+    data = _mapping(raw, label=label)
+    if data.get("version") != "v2":
+        raise ProtoCheckError(f"{label} version must be v2")
+    raw_modules = data.get("modules")
+    if not isinstance(raw_modules, list) or not raw_modules:
+        raise ProtoCheckError(f"{label} modules must be a non-empty list")
+    modules: list[str] = []
+    for index, raw_module in enumerate(cast(list[object], raw_modules)):
+        module = _mapping(raw_module, label=f"{label} modules[{index}]")
+        raw_path = module.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ProtoCheckError(f"{label} modules[{index}].path must be a string")
+        normalized = Path(raw_path).as_posix().rstrip("/")
+        if (
+            normalized in {"", "."}
+            or Path(normalized).is_absolute()
+            or ".." in Path(normalized).parts
+        ):
+            raise ProtoCheckError(f"{label} module path is unsafe: {raw_path!r}")
+        if normalized in modules:
+            raise ProtoCheckError(f"{label} contains duplicate module path {normalized!r}")
+        modules.append(normalized)
+    return tuple(modules)
+
+
+def parse_buf_modules_from_file(path: Path) -> tuple[str, ...]:
+    """Read module paths from one local buf.yaml."""
+    if path.is_symlink() or not path.is_file():
+        raise ProtoCheckError(f"buf.yaml is missing or not a regular file: {path}")
+    try:
+        parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ProtoCheckError(f"cannot parse {path}: {exc}") from exc
+    data = _mapping(parsed, label=str(path))
+    return _module_paths_from_mapping(data, label=str(path))
+
+
+def _module_paths_from_mapping(data: dict[str, object], *, label: str) -> tuple[str, ...]:
+    if data.get("version") != "v2":
+        raise ProtoCheckError(f"{label} version must be v2")
+    raw_modules = data.get("modules")
+    if not isinstance(raw_modules, list) or not raw_modules:
+        raise ProtoCheckError(f"{label} modules must be a non-empty list")
+    modules: list[str] = []
+    for index, raw_module in enumerate(cast(list[object], raw_modules)):
+        module = _mapping(raw_module, label=f"{label} modules[{index}]")
+        raw_path = module.get("path")
+        if not isinstance(raw_path, str) or not raw_path.strip():
+            raise ProtoCheckError(f"{label} modules[{index}].path must be a string")
+        normalized = Path(raw_path).as_posix().rstrip("/")
+        if (
+            normalized in {"", "."}
+            or Path(normalized).is_absolute()
+            or ".." in Path(normalized).parts
+        ):
+            raise ProtoCheckError(f"{label} module path is unsafe: {raw_path!r}")
+        if normalized in modules:
+            raise ProtoCheckError(f"{label} contains duplicate module path {normalized!r}")
+        modules.append(normalized)
+    return tuple(modules)
+
+
+def git_ref_buf_yaml(repo_root: Path, ref: str) -> str:
+    """Read buf.yaml from one Git revision without using the working tree."""
+    result = run(
+        ["git", "show", f"{ref}:buf.yaml"],
+        cwd=repo_root,
+        check=False,
+    )
+    require_success(result, f"git show {ref}:buf.yaml")
+    return result.stdout
 
 
 def is_proto_workspace(path: Path) -> bool:
-    """Return whether a directory contains the repository proto workspace."""
-    return all((path / relative).exists() for relative in CORE_BASELINE_PATHS)
+    """Return whether a directory contains a valid configured Proto workspace."""
+    if path.is_symlink() or not path.is_dir():
+        return False
+    try:
+        modules = parse_buf_modules_from_file(path / "buf.yaml")
+    except ProtoCheckError:
+        return False
+    return all((path / module).is_dir() for module in modules)
 
 
-def git_has_proto_workspace(ref: str) -> bool:
-    """Return whether a Git revision contains the proto workspace paths."""
-    for relative in CORE_BASELINE_PATHS:
+def git_ref_has_proto_workspace(repo_root: Path, ref: str) -> bool:
+    """Return whether a Git revision contains buf.yaml and all module trees."""
+    try:
+        parsed = yaml.safe_load(git_ref_buf_yaml(repo_root, ref))
+        data = _mapping(parsed, label=f"{ref}:buf.yaml")
+        modules = _module_paths_from_mapping(data, label=f"{ref}:buf.yaml")
+    except (ProtoCheckError, yaml.YAMLError):
+        return False
+    for module in modules:
         result = run(
-            ["git", "cat-file", "-e", f"{ref}:{relative}"],
+            ["git", "cat-file", "-e", f"{ref}:{module}"],
+            cwd=repo_root,
             check=False,
         )
         if result.returncode != 0:
@@ -77,45 +188,51 @@ def git_has_proto_workspace(ref: str) -> bool:
     return True
 
 
-def export_git_baseline(ref: str, destination: Path) -> Path:
-    """Export only the baseline proto workspace from one Git revision."""
+def export_git_baseline(repo_root: Path, ref: str, destination: Path) -> Path:
+    """Export buf.yaml and every configured module tree from one Git revision."""
+    raw = git_ref_buf_yaml(repo_root, ref)
+    try:
+        parsed = yaml.safe_load(raw)
+    except yaml.YAMLError as exc:
+        raise ProtoCheckError(f"cannot parse {ref}:buf.yaml: {exc}") from exc
+    modules = _module_paths_from_mapping(
+        _mapping(parsed, label=f"{ref}:buf.yaml"),
+        label=f"{ref}:buf.yaml",
+    )
     destination.mkdir(parents=True, exist_ok=True)
     archive = destination / "baseline.tar"
-    archive_paths: list[str] = list(CORE_BASELINE_PATHS)
-    for optional_path in OPTIONAL_MODULE_PATHS:
-        result = run(
-            ["git", "cat-file", "-e", f"{ref}:{optional_path}"],
-            check=False,
-        )
-        if result.returncode == 0:
-            archive_paths.append(optional_path)
     result = subprocess.run(
-        ["git", "archive", "--format=tar", ref, "--", *archive_paths],
-        cwd=ROOT,
+        ["git", "archive", "--format=tar", ref, "--", "buf.yaml", *modules],
+        cwd=repo_root,
         check=False,
         capture_output=True,
     )
     if result.returncode != 0:
-        raise RuntimeError(
-            f"git archive {ref} failed:\n{result.stderr.decode('utf-8', errors='replace').strip()}"
-        )
+        detail = result.stderr.decode("utf-8", errors="replace").strip()
+        raise ProtoCheckError(f"git archive {ref} failed:\n{detail}")
     archive.write_bytes(result.stdout)
     try:
         with tarfile.open(archive, mode="r") as tar:
             tar.extractall(destination, filter="data")
     finally:
         archive.unlink(missing_ok=True)
+    if not is_proto_workspace(destination):
+        raise ProtoCheckError(f"exported baseline is not a valid Proto workspace: {destination}")
     return destination
 
 
-def resolve_baseline(base_argument: str | None, temporary_root: Path) -> Path:
-    """Resolve a prepared baseline directory or export it from Git."""
+def resolve_baseline(
+    repo_root: Path,
+    base_argument: str | None,
+    temporary_root: Path,
+) -> Path:
+    """Resolve a prepared directory or export an immutable Git baseline."""
     configured_dir = os.environ.get("BASE_PROTO_DIR")
     if configured_dir:
         directory = Path(configured_dir).expanduser().resolve()
         if not is_proto_workspace(directory):
-            raise RuntimeError(
-                "BASE_PROTO_DIR must contain buf.yaml, sdk/proto, and contracts/proto"
+            raise ProtoCheckError(
+                "BASE_PROTO_DIR must contain buf.yaml and every configured Proto module"
             )
         return directory
 
@@ -125,62 +242,83 @@ def resolve_baseline(base_argument: str | None, temporary_root: Path) -> Path:
         if path.is_dir():
             resolved = path.resolve()
             if not is_proto_workspace(resolved):
-                raise RuntimeError(f"baseline directory lacks proto workspace files: {resolved}")
+                raise ProtoCheckError(f"baseline directory is not a Proto workspace: {resolved}")
             return resolved
 
     git_ref = requested or "origin/main"
-    existence = run(["git", "rev-parse", "--verify", git_ref], check=False)
+    existence = run(["git", "rev-parse", "--verify", git_ref], cwd=repo_root, check=False)
     if existence.returncode != 0:
         if requested is not None:
-            raise RuntimeError(f"base ref or baseline directory does not exist: {requested}")
-    elif git_has_proto_workspace(git_ref):
-        return export_git_baseline(git_ref, temporary_root / "baseline")
+            raise ProtoCheckError(f"base ref or baseline directory does not exist: {requested}")
+    elif git_ref_has_proto_workspace(repo_root, git_ref):
+        return export_git_baseline(repo_root, git_ref, temporary_root / "baseline")
 
     if is_proto_workspace(FIXED_BASELINE):
         print(f"Base contains no proto workspace; using fixed baseline {FIXED_BASELINE}")
         return FIXED_BASELINE
-    raise RuntimeError(
+    raise ProtoCheckError(
         "no proto workspace in the base revision and no fixed baseline fixture is available"
     )
 
 
-def generated_snapshot(root: Path) -> dict[str, str]:
-    """Hash every standard generated Python and stub file under one root."""
+def _generated_output_roots(repo_root: Path) -> tuple[Path, ...]:
+    config_path = repo_root / "buf.gen.yaml"
+    if config_path.is_symlink() or not config_path.is_file():
+        raise ProtoCheckError(f"buf.gen.yaml is missing: {config_path}")
+    try:
+        parsed = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError) as exc:
+        raise ProtoCheckError(f"cannot parse {config_path}: {exc}") from exc
+    data = _mapping(parsed, label="buf.gen.yaml")
+    raw_plugins = data.get("plugins")
+    if not isinstance(raw_plugins, list) or not raw_plugins:
+        raise ProtoCheckError("buf.gen.yaml plugins must be a non-empty list")
+    roots: set[Path] = set()
+    for index, raw_plugin in enumerate(cast(list[object], raw_plugins)):
+        plugin = _mapping(raw_plugin, label=f"buf.gen.yaml plugins[{index}]")
+        raw_out = plugin.get("out")
+        if not isinstance(raw_out, str) or not raw_out.strip():
+            raise ProtoCheckError(f"buf.gen.yaml plugins[{index}] has no out path")
+        output = Path(raw_out)
+        if output.is_absolute() or ".." in output.parts:
+            raise ProtoCheckError(f"buf.gen.yaml out path is unsafe: {raw_out!r}")
+        roots.add(output)
+    if not roots:
+        raise ProtoCheckError("buf.gen.yaml has no generated output roots")
+    return tuple(sorted(roots))
+
+
+def generated_snapshot(repo_root: Path, *, source_root: Path | None = None) -> dict[str, str]:
+    """Hash Python and pyi generated files below configured buf.gen outputs."""
+    base = repo_root if source_root is None else source_root
     snapshot: dict[str, str] = {}
-    for generated_relative_root in GENERATED_ROOTS:
-        generated_root = root / generated_relative_root
+    for generated_root in _generated_output_roots(repo_root):
+        absolute = base / generated_root
+        if not absolute.exists():
+            continue
         for pattern in ("**/*_pb2.py", "**/*_pb2.pyi"):
-            for path in sorted(generated_root.glob(pattern)):
+            for path in sorted(absolute.glob(pattern)):
                 if not path.is_file():
                     continue
-                relative = path.relative_to(root)
-                snapshot[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
+                relative = path.relative_to(base).as_posix()
+                snapshot[relative] = hashlib.sha256(path.read_bytes()).hexdigest()
     return snapshot
 
 
-def check_generated_consistency(temporary_root: Path) -> None:
+def check_generated_consistency(repo_root: Path, temporary_root: Path) -> None:
     """Generate into a temporary tree and compare exact file contents."""
-    workspace_snapshot = generated_snapshot(ROOT)
+    workspace_snapshot = generated_snapshot(repo_root)
+    if not workspace_snapshot:
+        raise ProtoCheckError("workspace contains zero generated Protobuf files")
     generated_root = temporary_root / "generated"
     generated_root.mkdir()
     result = run(
         ["buf", "generate", "-o", str(generated_root)],
+        cwd=repo_root,
         check=False,
     )
     require_success(result, "buf generate")
-
-    temporary_snapshot: dict[str, str] = {}
-    for relative in workspace_snapshot:
-        generated_path = generated_root / relative
-        if generated_path.is_file():
-            temporary_snapshot[relative] = hashlib.sha256(generated_path.read_bytes()).hexdigest()
-
-    # Also discover newly generated files absent from the working tree.
-    for suffix in ("*_pb2.py", "*_pb2.pyi"):
-        for generated_path in generated_root.rglob(suffix):
-            relative = generated_path.relative_to(generated_root).as_posix()
-            temporary_snapshot[relative] = hashlib.sha256(generated_path.read_bytes()).hexdigest()
-
+    temporary_snapshot = generated_snapshot(repo_root, source_root=generated_root)
     if workspace_snapshot != temporary_snapshot:
         changed = sorted(
             {
@@ -189,82 +327,334 @@ def check_generated_consistency(temporary_root: Path) -> None:
                 if workspace_snapshot.get(path) != temporary_snapshot.get(path)
             }
         )
-        raise RuntimeError(
+        raise ProtoCheckError(
             "generated Protobuf files are stale; run `buf generate` and commit the result:\n"
             + "\n".join(f" - {path}" for path in changed)
         )
 
 
-def main() -> int:
-    """Run all protobuf contract checks and return the process exit code."""
-    args = parse_args()
-    try:
-        lint = run(["buf", "lint"], check=False)
-        require_success(lint, "buf lint")
-        print("Buf lint passed.")
-
-        with tempfile.TemporaryDirectory(prefix="cp-proto-check-") as temp_dir:
-            temporary_root = Path(temp_dir)
-            check_generated_consistency(temporary_root)
-            print("Generated Python and pyi files match Buf output.")
-
-            baseline_dir = resolve_baseline(args.base, temporary_root)
-            compared: list[str] = []
-            skipped: list[str] = []
-            for module_path in PROTO_MODULE_PATHS:
-                if not (Path(".") / module_path).is_dir():
-                    continue
-                baseline_module = baseline_dir / module_path
-                if not baseline_module.is_dir():
-                    skipped.append(module_path)
-                    continue
-                breaking = run(
-                    ["buf", "breaking", module_path, "--against", str(baseline_module)],
-                    check=False,
+def inventory_proto_modules(workspace_root: Path) -> tuple[ModuleInventory, ...]:
+    """Map every configured module's Proto files by logical path."""
+    modules = parse_buf_modules_from_file(workspace_root / "buf.yaml")
+    inventories: list[ModuleInventory] = []
+    logical_owners: dict[str, str] = {}
+    for module in modules:
+        module_dir = workspace_root / module
+        if module_dir.is_symlink() or not module_dir.is_dir():
+            raise ProtoCheckError(f"configured Proto module directory is missing: {module}")
+        files: dict[str, Path] = {}
+        for proto in sorted(module_dir.rglob("*.proto")):
+            if proto.is_symlink() or not proto.is_file():
+                raise ProtoCheckError(f"Proto source must be a regular file: {proto}")
+            logical = proto.relative_to(module_dir).as_posix()
+            prior = logical_owners.get(logical)
+            if prior is not None:
+                raise ProtoCheckError(
+                    f"duplicate logical Proto path {logical!r} in {prior} and {module}"
                 )
-                require_success(breaking, f"buf breaking for {module_path}")
-                compared.append(module_path)
-            print("Buf breaking passed for " + ", ".join(compared) + f" against {baseline_dir}.")
-            if skipped:
-                print(
-                    "Buf breaking skipped new module(s) absent from baseline: "
-                    + ", ".join(skipped)
-                    + "."
-                )
+            logical_owners[logical] = module
+            files[logical] = proto
+        if not files:
+            raise ProtoCheckError(f"configured Proto module contains no .proto files: {module}")
+        inventories.append(ModuleInventory(module=module, files=files))
+    return tuple(inventories)
 
-            baseline_image = temporary_root / "baseline.binpb"
-            current_image = temporary_root / "current.binpb"
-            for source, output, label in (
-                (baseline_dir, baseline_image, "baseline descriptor"),
-                (Path("."), current_image, "current descriptor"),
-            ):
-                result = run(
-                    [
-                        "buf",
-                        "build",
-                        str(source),
-                        "--as-file-descriptor-set",
-                        "-o",
-                        str(output),
-                    ],
-                    check=False,
-                )
-                require_success(result, label)
 
-            option_check = run(
+def _collect_message_symbols(
+    descriptor: descriptor_pb2.DescriptorProto,
+    *,
+    prefix: str,
+    output: set[str],
+) -> None:
+    full_name = f"{prefix}.{descriptor.name}" if prefix else descriptor.name
+    output.add(full_name)
+    for nested in descriptor.nested_type:
+        _collect_message_symbols(nested, prefix=full_name, output=output)
+    for enum in descriptor.enum_type:
+        output.add(f"{full_name}.{enum.name}")
+    for extension in descriptor.extension:
+        output.add(f"{full_name}.{extension.name}")
+
+
+def _descriptor_symbols(file_descriptor: descriptor_pb2.FileDescriptorProto) -> set[str]:
+    prefix = file_descriptor.package
+    symbols: set[str] = set()
+    for message in file_descriptor.message_type:
+        _collect_message_symbols(message, prefix=prefix, output=symbols)
+    for enum in file_descriptor.enum_type:
+        symbols.add(f"{prefix}.{enum.name}" if prefix else enum.name)
+    for service in file_descriptor.service:
+        full_service = f"{prefix}.{service.name}" if prefix else service.name
+        symbols.add(full_service)
+        for method in service.method:
+            symbols.add(f"{full_service}.{method.name}")
+    for extension in file_descriptor.extension:
+        symbols.add(f"{prefix}.{extension.name}" if prefix else extension.name)
+    return symbols
+
+
+def descriptor_inventory(
+    workspace_root: Path,
+    expected_logical_files: set[str],
+    *,
+    temporary_root: Path,
+) -> DescriptorInventory:
+    """Build one workspace descriptor set and verify logical/full-name ownership."""
+    output = (
+        temporary_root
+        / f"descriptor-{hashlib.sha256(str(workspace_root).encode()).hexdigest()[:12]}.binpb"
+    )
+    result = run(
+        [
+            "buf",
+            "build",
+            str(workspace_root),
+            "--as-file-descriptor-set",
+            "-o",
+            str(output),
+        ],
+        cwd=workspace_root,
+        check=False,
+    )
+    require_success(result, f"buf build {workspace_root}")
+    descriptor_set = descriptor_pb2.FileDescriptorSet.FromString(output.read_bytes())
+    names = [file.name for file in descriptor_set.file]
+    if len(names) != len(set(names)):
+        duplicates = sorted({name for name in names if names.count(name) > 1})
+        raise ProtoCheckError(f"descriptor set contains duplicate file names: {duplicates!r}")
+    missing = sorted(expected_logical_files - set(names))
+    unexpected = sorted(
+        set(names)
+        - expected_logical_files
+        - {name for name in names if name.startswith(DESCRIPTOR_IMPORT_PREFIXES)}
+    )
+    if missing or unexpected:
+        raise ProtoCheckError(
+            f"descriptor logical paths differ from source inventory: "
+            f"missing={missing!r}, unexpected={unexpected!r}"
+        )
+    symbol_owners: dict[str, str] = {}
+    indexed: dict[str, tuple[str, ...]] = {}
+    for file_descriptor in descriptor_set.file:
+        if file_descriptor.name not in expected_logical_files:
+            continue
+        symbols = _descriptor_symbols(file_descriptor)
+        for symbol in symbols:
+            prior = symbol_owners.get(symbol)
+            if prior is not None and prior != file_descriptor.name:
+                raise ProtoCheckError(
+                    f"descriptor full name {symbol!r} is owned by both "
+                    f"{prior} and {file_descriptor.name}"
+                )
+            symbol_owners[symbol] = file_descriptor.name
+        indexed[file_descriptor.name] = tuple(sorted(symbols))
+    return DescriptorInventory(files=indexed)
+
+
+def prepare_comparison_workspace(
+    current_root: Path,
+    baseline_root: Path,
+    *,
+    temporary_root: Path,
+) -> tuple[Path, dict[str, int]]:
+    """Build a baseline mirror by allocating every original logical file to one current module."""
+    current_inventories = inventory_proto_modules(current_root)
+    baseline_inventories = inventory_proto_modules(baseline_root)
+    current_by_logical = {
+        logical: module_inventory.module
+        for module_inventory in current_inventories
+        for logical in module_inventory.files
+    }
+    baseline_files = {
+        logical: path
+        for module_inventory in baseline_inventories
+        for logical, path in module_inventory.files.items()
+    }
+    unallocated = sorted(set(baseline_files) - set(current_by_logical))
+    if unallocated:
+        raise ProtoCheckError(
+            "baseline logical Proto files were not allocated to any current module: "
+            + ", ".join(unallocated)
+        )
+
+    comparison_root = temporary_root / "comparison-baseline"
+    comparison_root.mkdir(parents=True)
+    modules = [module_inventory.module for module_inventory in current_inventories]
+    (comparison_root / "buf.yaml").write_text(
+        json.dumps(
+            {
+                "version": "v2",
+                "modules": [{"path": module, "breaking": {"use": ["FILE"]}} for module in modules],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    counts = {module: 0 for module in modules}
+    for logical, source in sorted(baseline_files.items()):
+        module = current_by_logical[logical]
+        destination = comparison_root / module / logical
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        counts[module] += 1
+
+    baseline_allocated = sum(counts.values())
+    if baseline_allocated != len(baseline_files):
+        raise ProtoCheckError(
+            f"allocated {baseline_allocated} baseline files, expected {len(baseline_files)}"
+        )
+    for module in modules:
+        (comparison_root / module).mkdir(parents=True, exist_ok=True)
+    return comparison_root, counts
+
+
+def check_descriptor_name_continuity(
+    baseline: DescriptorInventory,
+    current: DescriptorInventory,
+) -> None:
+    """Ensure allocated baseline descriptor full names remain present in current files."""
+    for logical, baseline_symbols in baseline.files.items():
+        current_symbols = set(current.files.get(logical, ()))
+        missing = sorted(set(baseline_symbols) - current_symbols)
+        if missing:
+            raise ProtoCheckError(f"descriptor full names disappeared from {logical}: {missing!r}")
+
+
+def run_buf_breaking(
+    current_root: Path,
+    comparison_root: Path,
+    module_counts: dict[str, int],
+) -> tuple[list[str], list[str]]:
+    """Compare every populated current module against the allocated baseline mirror."""
+    compared: list[str] = []
+    new_modules: list[str] = []
+    for module, baseline_count in module_counts.items():
+        if baseline_count == 0:
+            new_modules.append(module)
+            continue
+        result = run(
+            [
+                "buf",
+                "breaking",
+                module,
+                "--against",
+                str(comparison_root / module),
+            ],
+            cwd=current_root,
+            check=False,
+        )
+        require_success(result, f"buf breaking for {module}")
+        compared.append(module)
+    expected = {module for module, count in module_counts.items() if count > 0}
+    if set(compared) != expected:
+        missing = sorted(expected - set(compared))
+        raise ProtoCheckError(f"buf breaking skipped populated modules: {missing!r}")
+    return compared, new_modules
+
+
+def run_checks(repo_root: Path, base_argument: str | None = None) -> None:
+    """Run all contract checks for one repository root."""
+    lint = run(["buf", "lint"], cwd=repo_root, check=False)
+    require_success(lint, "buf lint")
+    print("Buf lint passed.")
+
+    with tempfile.TemporaryDirectory(prefix="cp-proto-check-") as temp_dir:
+        temporary_root = Path(temp_dir)
+        check_generated_consistency(repo_root, temporary_root)
+        print("Generated Python and pyi files match Buf output.")
+
+        baseline_dir = resolve_baseline(repo_root, base_argument, temporary_root)
+        current_inventories = inventory_proto_modules(repo_root)
+        baseline_inventories = inventory_proto_modules(baseline_dir)
+        current_logical = {
+            logical
+            for module_inventory in current_inventories
+            for logical in module_inventory.files
+        }
+        baseline_logical = {
+            logical
+            for module_inventory in baseline_inventories
+            for logical in module_inventory.files
+        }
+        baseline_descriptors = descriptor_inventory(
+            baseline_dir,
+            baseline_logical,
+            temporary_root=temporary_root,
+        )
+        current_descriptors = descriptor_inventory(
+            repo_root,
+            current_logical,
+            temporary_root=temporary_root,
+        )
+        check_descriptor_name_continuity(baseline_descriptors, current_descriptors)
+
+        comparison_root, module_counts = prepare_comparison_workspace(
+            repo_root,
+            baseline_dir,
+            temporary_root=temporary_root,
+        )
+        compared, new_modules = run_buf_breaking(
+            repo_root,
+            comparison_root,
+            module_counts,
+        )
+        print("Buf breaking passed for " + ", ".join(compared) + f" against {baseline_dir}.")
+        if new_modules:
+            print("New modules with no baseline logical files: " + ", ".join(new_modules) + ".")
+
+        baseline_image = temporary_root / "baseline.binpb"
+        current_image = temporary_root / "current.binpb"
+        for workspace, output, label in (
+            (baseline_dir, baseline_image, "baseline descriptor"),
+            (repo_root, current_image, "current descriptor"),
+        ):
+            result = run(
                 [
-                    sys.executable,
-                    str(ACTION_OPTION_CHECK),
-                    "--baseline",
-                    str(baseline_image),
-                    "--current",
-                    str(current_image),
+                    "buf",
+                    "build",
+                    str(workspace),
+                    "--as-file-descriptor-set",
+                    "-o",
+                    str(output),
                 ],
+                cwd=repo_root,
                 check=False,
             )
-            require_success(option_check, "Action option compatibility check")
-            print((option_check.stdout or "").strip())
-    except (FileNotFoundError, OSError, RuntimeError) as exc:
+            require_success(result, label)
+
+        option_check = run(
+            [
+                sys.executable,
+                str(ACTION_OPTION_CHECK),
+                "--baseline",
+                str(baseline_image),
+                "--current",
+                str(current_image),
+            ],
+            cwd=repo_root,
+            check=False,
+        )
+        require_success(option_check, "Action option compatibility check")
+        print((option_check.stdout or "").strip())
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "base",
+        nargs="?",
+        default=None,
+        help="Base Git commit/tag or prepared proto workspace directory",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        run_checks(ROOT, cast(str | None, args.base))
+    except (OSError, ProtoCheckError) as exc:
         print(str(exc), file=sys.stderr)
         return 1
     return 0

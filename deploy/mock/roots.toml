@@ -1,0 +1,12 @@
+schema_version = 1
+
+# Direct production roots for the single-site Mock image. Workspace
+# dependencies are selected by resolving wheel METADATA from these packages.
+roots = [
+  "command-platform-builtin-tasks",
+  "command-platform-device-manager",
+  "command-platform-mock-adapter",
+  "command-platform-resource-manager",
+  "command-platform-task-control",
+  "command-platform-web-gateway",
+]

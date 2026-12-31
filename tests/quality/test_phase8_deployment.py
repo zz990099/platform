@@ -305,6 +305,7 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
     assert 'ENTRYPOINT ["/opt/platform/bin/site-entrypoint"]' in dockerfile
     assert "/opt/platform/bin/stop-site" in dockerfile
     assert "/run/command-platform/site" in dockerfile
+    assert "/opt/platform/venv/bin/pip check" in dockerfile
     assert "COPY . " not in dockerfile
 
 

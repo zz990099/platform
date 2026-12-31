@@ -40,6 +40,7 @@ RUN python -m venv /opt/platform/venv \
 
 COPY wheels/ /tmp/wheels/
 RUN /opt/platform/venv/bin/pip install --no-cache-dir --no-deps --no-compile /tmp/wheels/*.whl \
+    && /opt/platform/venv/bin/pip check \
     && rm -rf /tmp/wheels
 
 COPY router/zenohd /opt/platform/bin/zenohd

@@ -13,18 +13,54 @@ SCRIPT = ROOT / "scripts" / "check_import_boundaries.py"
 FORBIDDEN_SAMPLE = """\
 import command_platform_utils
 """
+MEMBER_DISTRIBUTIONS = {
+    "adapters/mock": "command-platform-mock-adapter",
+    "contracts": "command-platform-contracts",
+    "device_devkit": "command-platform-device-devkit",
+    "device_manager": "command-platform-device-manager",
+    "resource_manager": "command-platform-resource-manager",
+    "sdk": "command-platform-sdk",
+    "task_control": "command-platform-task-control",
+    "task_devkit": "command-platform-task-devkit",
+    "tasks/builtin": "command-platform-builtin-tasks",
+    "web_gateway": "command-platform-web-gateway",
+}
 
 pytestmark = pytest.mark.unit
 
 
-def test_real_workspace_passes_boundary_check() -> None:
-    """The checked-in workspace has no dependency-direction violations."""
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(ROOT)],
+def run_script(root: Path, source_file: Path | None = None) -> subprocess.CompletedProcess[str]:
+    if source_file is not None:
+        relative = source_file.relative_to(root)
+        parts = relative.parts
+        src_index = parts.index("src")
+        member = Path(*parts[:src_index]).as_posix()
+        package = Path("src", *parts[src_index + 1 : -1]).as_posix()
+        if member not in MEMBER_DISTRIBUTIONS:
+            raise AssertionError(f"test fixture has unknown workspace member: {member}")
+        distribution = MEMBER_DISTRIBUTIONS[member]
+        (root / "pyproject.toml").write_text(
+            '[project]\nname = "fixture"\nversion = "0.0.0"\n\n'
+            f'[tool.uv.workspace]\nmembers = ["{member}"]\n',
+            encoding="utf-8",
+        )
+        (root / member / "pyproject.toml").write_text(
+            f'[project]\nname = "{distribution}"\nversion = "0.1.0"\n\n'
+            "[tool.hatch.build.targets.wheel]\n"
+            f'packages = ["{package}"]\n',
+            encoding="utf-8",
+        )
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(root)],
         check=False,
         capture_output=True,
         text=True,
     )
+
+
+def test_real_workspace_passes_boundary_check() -> None:
+    """The checked-in workspace has no dependency-direction violations."""
+    result = run_script(ROOT)
     assert result.returncode == 0, result.stderr
     assert "Import boundary checks passed" in result.stdout
 
@@ -35,12 +71,7 @@ def test_sdk_importing_utils_is_rejected(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text(FORBIDDEN_SAMPLE, encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'command_platform_utils'" in result.stderr
 
@@ -56,12 +87,7 @@ def test_contracts_importing_public_sdk_protocol_is_allowed(tmp_path: Path) -> N
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 0, result.stderr
 
 
@@ -71,12 +97,7 @@ def test_contracts_importing_business_package_is_rejected(tmp_path: Path) -> Non
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import device_manager\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'device_manager'" in result.stderr
 
@@ -87,12 +108,7 @@ def test_contracts_importing_device_devkit_is_rejected(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text("from device_devkit import DeclarationTable\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'device_devkit'" in result.stderr
 
@@ -103,12 +119,7 @@ def test_device_devkit_importing_core_is_rejected(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import device_manager\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'device_manager'" in result.stderr
 
@@ -119,12 +130,7 @@ def test_device_manager_importing_mock_adapter_is_rejected(tmp_path: Path) -> No
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import mock_adapter\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'mock_adapter'" in result.stderr
 
@@ -135,12 +141,7 @@ def test_mock_adapter_importing_core_is_rejected(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import device_manager\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'device_manager'" in result.stderr
 
@@ -151,12 +152,7 @@ def test_mock_adapter_importing_public_devkit_is_allowed(tmp_path: Path) -> None
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import device_devkit\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 0, result.stderr
 
 
@@ -166,12 +162,7 @@ def test_task_devkit_importing_task_control_is_rejected(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import task_control\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'task_control'" in result.stderr
 
@@ -182,12 +173,7 @@ def test_builtin_tasks_importing_task_control_is_rejected(tmp_path: Path) -> Non
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import task_control\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'task_control'" in result.stderr
 
@@ -198,12 +184,7 @@ def test_task_control_importing_builtin_tasks_is_rejected(tmp_path: Path) -> Non
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import builtin_tasks\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'builtin_tasks'" in result.stderr
 
@@ -214,12 +195,7 @@ def test_builtin_tasks_importing_task_devkit_is_allowed(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import task_devkit\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 0, result.stderr
 
 
@@ -229,12 +205,7 @@ def test_resource_manager_importing_utils_is_rejected(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text("from command_platform_utils import FrameGraph\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'command_platform_utils'" in result.stderr
 
@@ -248,12 +219,7 @@ def test_service_runtime_support_package_is_allowed(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 0, result.stderr
 
 
@@ -266,12 +232,7 @@ def test_sdk_importing_runtime_support_is_rejected(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'command_platform_runtime'" in result.stderr
 
@@ -287,12 +248,7 @@ def test_resource_manager_importing_contracts_and_sdk_is_allowed(tmp_path: Path)
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 0, result.stderr
 
 
@@ -302,12 +258,7 @@ def test_web_gateway_importing_service_core_is_rejected(tmp_path: Path) -> None:
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import task_control\n", encoding="utf-8")
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'task_control'" in result.stderr
 
@@ -323,12 +274,7 @@ def test_web_gateway_importing_public_packages_is_allowed(tmp_path: Path) -> Non
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 0, result.stderr
 
 
@@ -341,12 +287,7 @@ def test_web_gateway_action_client_import_is_rejected(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import symbol 'command_platform_sdk.ActionClient'" in result.stderr
 
@@ -360,11 +301,42 @@ def test_web_gateway_action_client_attribute_is_rejected(tmp_path: Path) -> None
         encoding="utf-8",
     )
 
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT), "--root", str(tmp_path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import symbol 'command_platform_sdk.ActionClient'" in result.stderr
+
+
+def test_missing_boundary_policy_or_source_root_is_rejected(tmp_path: Path) -> None:
+    """Current metadata cannot silently omit a workspace project or source tree."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nversion = "0.0.0"\n\n'
+        '[tool.uv.workspace]\nmembers = ["unknown"]\n',
+        encoding="utf-8",
+    )
+    unknown = tmp_path / "unknown"
+    (unknown / "src" / "unknown_package").mkdir(parents=True)
+    (unknown / "src" / "unknown_package" / "__init__.py").write_text("", encoding="utf-8")
+    (unknown / "pyproject.toml").write_text(
+        '[project]\nname = "command-platform-unknown"\nversion = "0.1.0"\n\n'
+        '[tool.hatch.build.targets.wheel]\npackages = ["src/unknown_package"]\n',
+        encoding="utf-8",
+    )
+    result = run_script(tmp_path)
+    assert result.returncode == 1
+    assert "has no import-boundary policy" in result.stderr
+
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nversion = "0.0.0"\n\n'
+        '[tool.uv.workspace]\nmembers = ["sdk"]\n',
+        encoding="utf-8",
+    )
+    sdk = tmp_path / "sdk"
+    sdk.mkdir()
+    (sdk / "pyproject.toml").write_text(
+        '[project]\nname = "command-platform-sdk"\nversion = "0.1.0"\n\n'
+        '[tool.hatch.build.targets.wheel]\npackages = ["src/missing"]\n',
+        encoding="utf-8",
+    )
+    result = run_script(tmp_path)
+    assert result.returncode == 1
+    assert "package path is missing" in result.stderr

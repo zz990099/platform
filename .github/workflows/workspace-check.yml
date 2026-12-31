@@ -87,6 +87,16 @@ jobs:
           uv run --locked pre-commit validate-config
           uv run --locked pre-commit run --all-files --show-diff-on-failure
 
+      - name: Verify Mock site wheel selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked python scripts/check_site_packages.py \
+            --roots-file deploy/mock/roots.toml \
+            --dist-dir .artifacts/phase1/dist \
+            --workspace-root . \
+            --deploy-dir deploy/mock
+
       - name: Verify web workspace
         shell: bash
         run: |

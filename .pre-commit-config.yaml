@@ -42,3 +42,10 @@ repos:
         language: system
         pass_filenames: false
         always_run: true
+
+      - id: workspace-inventory
+        name: workspace inventory and check coverage
+        entry: uv run --locked python scripts/check_workspace_inventory.py
+        language: system
+        pass_filenames: false
+        always_run: true

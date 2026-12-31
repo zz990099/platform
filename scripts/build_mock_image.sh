@@ -125,10 +125,38 @@ mkdir -p \
   "${context}/bin" \
   "${context}/router"
 
-uv build --all-packages --wheel --out-dir "${context}/wheels"
+all_wheels="${output}/all-wheels"
+uv build --all-packages --wheel --out-dir "${all_wheels}"
+uv run --locked python scripts/check_site_packages.py \
+  --roots-file "${repo_root}/deploy/mock/roots.toml" \
+  --dist-dir "${all_wheels}" \
+  --workspace-root "${repo_root}" \
+  --deploy-dir "${repo_root}/deploy/mock" \
+  --output-dir "${context}/wheels" \
+  --report "${output}/site-selection.json"
+
+mapfile -t selected_packages < <(
+  python3 - "${output}/site-selection.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+report = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+for item in report["closure"]:
+    print(item["name"])
+PY
+)
+if [[ "${#selected_packages[@]}" -eq 0 ]]; then
+  echo "build_mock_image: site selection produced no packages" >&2
+  exit 1
+fi
+export_package_args=()
+for package in "${selected_packages[@]}"; do
+  export_package_args+=(--package "${package}")
+done
 uv export \
   --locked \
-  --all-packages \
+  "${export_package_args[@]}" \
   --no-dev \
   --no-emit-workspace \
   --format requirements-txt \
@@ -212,6 +240,7 @@ payload = {
     "supervisor_version": sys.argv[11],
     "pypi_index_url": sys.argv[12],
     "requirements_sha256": sha256(context / "requirements.txt"),
+    "site_selection_sha256": sha256(manifest_path.parent / "site-selection.json"),
     "wheels": {wheel.name: sha256(wheel) for wheel in wheels},
     "web_files": {
         path.relative_to(context / "web").as_posix(): sha256(path)
