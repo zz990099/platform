@@ -6,7 +6,6 @@ import os
 from pathlib import Path
 
 import pytest
-
 from scripts.check_docs import INDEX_FILES, REQUIRED, ROOT_INDEX, main, owner_index
 
 pytestmark = pytest.mark.unit
