@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import sys
 import threading
+import zipfile
 from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -61,6 +62,51 @@ def _check_site_module() -> Any:
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
     return module
+
+
+def _installed_package_checker() -> Any:
+    module_name = "phase8_installed_packages"
+    existing = sys.modules.get(module_name)
+    if existing is not None:
+        return existing
+    spec = importlib.util.spec_from_file_location(
+        module_name,
+        DEPLOY / "bin" / "check_installed_packages.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_metadata_wheel(
+    directory: Path,
+    *,
+    name: str,
+    version: str,
+    entry_points: tuple[tuple[str, str, str], ...] = (),
+) -> Path:
+    normalized = name.replace("-", "_")
+    dist_info = f"{normalized}-{version}.dist-info"
+    path = directory / f"{normalized}-{version}-py3-none-any.whl"
+    grouped: dict[str, list[str]] = {}
+    for group, entry_name, value in entry_points:
+        grouped.setdefault(group, []).append(f"{entry_name} = {value}")
+    entry_text = "\n\n".join(
+        section + "\n" + "\n".join(entries)
+        for section, entries in (
+            (f"[{group}]", values) for group, values in sorted(grouped.items())
+        )
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr(
+            f"{dist_info}/METADATA",
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
+        )
+        if entry_text:
+            archive.writestr(f"{dist_info}/entry_points.txt", entry_text + "\n")
+    return path
 
 
 def _expected_access_control() -> dict[str, object]:
@@ -306,7 +352,89 @@ def test_supervisor_compose_and_image_enforce_role_policy() -> None:
     assert "/opt/platform/bin/stop-site" in dockerfile
     assert "/run/command-platform/site" in dockerfile
     assert "/opt/platform/venv/bin/pip check" in dockerfile
+    assert "/opt/platform/bin/check_installed_packages.py /tmp/wheels/*.whl" in dockerfile
     assert "COPY . " not in dockerfile
+
+
+def test_image_package_checker_matches_selected_wheels_and_rejects_drift(
+    tmp_path: Path,
+) -> None:
+    """The image check requires exact workspace closure and plugin entry points."""
+    checker = _installed_package_checker()
+    entries = (
+        (
+            "command_platform.tasks",
+            "move_to",
+            "builtin_tasks.move_to:MoveToTask",
+        ),
+    )
+    root_wheel = _write_metadata_wheel(
+        tmp_path,
+        name="command-platform-builtin-tasks",
+        version="0.1.0",
+        entry_points=entries,
+    )
+    dependency_wheel = _write_metadata_wheel(
+        tmp_path,
+        name="command-platform-sdk",
+        version="0.1.0",
+    )
+    root = checker.InstalledDistribution(
+        name="command-platform-builtin-tasks",
+        version="0.1.0",
+        plugin_entry_points=entries,
+    )
+    dependency = checker.InstalledDistribution(
+        name="command-platform-sdk",
+        version="0.1.0",
+        plugin_entry_points=(),
+    )
+    external = checker.InstalledDistribution(
+        name="eclipse-zenoh",
+        version="1.10.2",
+        plugin_entry_points=(),
+    )
+
+    assert (
+        checker.validate_installed_packages(
+            [root_wheel, dependency_wheel],
+            [root, dependency, external],
+        )
+        == 2
+    )
+
+    with pytest.raises(checker.InstalledPackageError, match=r"extra=.*example"):
+        checker.validate_installed_packages(
+            [root_wheel, dependency_wheel],
+            [
+                root,
+                dependency,
+                checker.InstalledDistribution(
+                    name="command-platform-example-contracts",
+                    version="0.1.0",
+                    plugin_entry_points=(),
+                ),
+            ],
+        )
+
+    without_entry_point = checker.InstalledDistribution(
+        name="command-platform-builtin-tasks",
+        version="0.1.0",
+        plugin_entry_points=(),
+    )
+    with pytest.raises(checker.InstalledPackageError, match="entry points"):
+        checker.validate_installed_packages(
+            [root_wheel, dependency_wheel],
+            [without_entry_point, dependency],
+        )
+
+    forbidden_wheel = _write_metadata_wheel(
+        tmp_path,
+        name="command-platform-example-contracts",
+        version="0.1.0",
+    )
+    with pytest.raises(checker.InstalledPackageError, match="forbidden development wheel"):
+        checker.validate_installed_packages([forbidden_wheel], [external])
 
 
 def test_wait_for_port_execs_after_tcp_and_mtls_readiness(tmp_path: Path) -> None:

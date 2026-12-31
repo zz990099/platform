@@ -22,13 +22,16 @@ from scripts.check_contract_install import (  # noqa: E402
     find_one,
     git_source_identity,
     install_files,
+    require_installed_workspace,
     require_mapping,
+    require_pip_check,
     require_str,
     require_success,
     run,
     run_json_program,
     sha256_file,
     temporary_workspace,
+    uninstall_distributions,
 )
 
 PLUGIN_DISTRIBUTIONS = (
@@ -45,7 +48,13 @@ HOST_DISTRIBUTIONS = (
     "command_platform_task_contracts",
     "command_platform_task_control",
 )
+THIRD_PARTY_DISTRIBUTIONS = tuple(
+    distribution
+    for distribution in PLUGIN_DISTRIBUTIONS
+    if distribution != "command_platform_builtin_tasks"
+)
 EXAMPLE_PLUGIN_DISTRIBUTION = "command_platform_example_task_plugin"
+EXAMPLE_PLUGIN_WORKSPACE_DISTRIBUTION = "command-platform-example-task-plugin"
 REQUIRED_WHEEL_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_sdk": ("command_platform_sdk/py.typed",),
     "command_platform_common_contracts": (
@@ -87,6 +96,132 @@ EXPECTED_PLUGIN_ENTRY_POINTS = {
     "example_move_to": "example_task_plugin.example_move_to:ExampleMoveToTask",
     "move_to": "builtin_tasks.move_to:MoveToTask",
 }
+
+THIRD_PARTY_PROGRAM = r"""
+import json
+import platform
+from importlib import metadata
+from importlib.util import find_spec
+from pathlib import Path
+
+import example_task_plugin
+from command_platform.builtin_tasks.v1 import move_to_pb2
+from command_platform.common.v1 import geometry_pb2
+from command_platform.devices.v1 import navigation_pb2
+from task_devkit import TaskDefinition
+
+for forbidden in (
+    "builtin_tasks",
+    "task_control",
+    "device_manager",
+    "device_devkit",
+    "resource_manager",
+    "mock_adapter",
+    "command_platform_action_utils",
+    "command_platform.examples",
+    "command_platform.resources",
+    "command_platform.tasks",
+    "command_platform_runtime",
+    "command_platform_spatial",
+):
+    assert find_spec(forbidden) is None, forbidden
+
+
+def site_relative(module_path):
+    resolved = module_path.resolve()
+    parts = resolved.parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+entries = {
+    entry.name: entry.value
+    for entry in metadata.entry_points(group="command_platform.tasks")
+}
+assert entries == {
+    "example_move_to": "example_task_plugin.example_move_to:ExampleMoveToTask"
+}, entries
+entry = metadata.entry_points(
+    group="command_platform.tasks",
+    name="example_move_to",
+)
+definition_class = next(iter(entry)).load()
+assert issubclass(definition_class, TaskDefinition)
+definition = definition_class()
+params = move_to_pb2.MoveToParams(
+    device_id="UAV-001",
+    target=geometry_pb2.Position(
+        local=geometry_pb2.LocalPosition(frame_id="map2", x=10.0, y=12.0, z=0.0)
+    ),
+    speed_mps=1.5,
+)
+goal = definition.build_goal(params)
+assert isinstance(goal, navigation_pb2.NavigateGoal)
+assert goal.device_id == "UAV-001"
+assert goal.speed_mps == 1.5
+assert goal.target == params.target
+assert not goal.HasField("header")
+
+print(
+    json.dumps(
+        {
+            "action_uid": definition.action_uid,
+            "entry_points": entries,
+            "goal_built": True,
+            "module_origins": {
+                "example_task_plugin": site_relative(
+                    Path(example_task_plugin.__file__)
+                ),
+                "move_to_pb2": site_relative(Path(move_to_pb2.__file__)),
+            },
+            "python_version": platform.python_version(),
+        },
+        sort_keys=True,
+    )
+)
+"""
+
+HOST_WITHOUT_EXTERNAL_PROGRAM = r"""
+import json
+import platform
+from importlib import metadata
+from importlib.util import find_spec
+
+import builtin_tasks
+from command_platform.builtin_tasks.v1 import move_to_pb2
+from command_platform.tasks.v1 import task_control_pb2
+from task_control import TaskRegistry
+
+assert find_spec("example_task_plugin") is None
+entries = {
+    entry.name: entry.value
+    for entry in metadata.entry_points(group="command_platform.tasks")
+}
+assert entries == {
+    "move_to": "builtin_tasks.move_to:MoveToTask",
+}, entries
+registry = TaskRegistry.load()
+assert registry.task_types == ("move_to",)
+assert list(registry.action_specs) == ["navigation/navigate"]
+assert registry.get("example_move_to") is None
+info = registry.task_type_infos()[0]
+assert info.task_type == "move_to"
+assert info.params_type == "command_platform.builtin_tasks.v1.MoveToParams"
+assert info.feedback_type == "command_platform.devices.v1.NavigateFeedback"
+assert info.result_type == "command_platform.devices.v1.NavigateResult"
+
+print(
+    json.dumps(
+        {
+            "entry_points": entries,
+            "external_removed": True,
+            "task_types": list(registry.task_types),
+            "python_version": platform.python_version(),
+        },
+        sort_keys=True,
+    )
+)
+"""
 
 PLUGIN_ONLY_PROGRAM = r"""
 import json
@@ -470,6 +605,20 @@ def validate_wheel(path: Path, *, distribution: str) -> None:
             raise RuntimeError(f"{path.name} contains forbidden sensitive member {member}")
 
 
+def validate_sdist(path: Path, *, distribution: str) -> None:
+    members = archive_members(path, "sdist")
+    for required in REQUIRED_WHEEL_MEMBERS[distribution]:
+        if not any(member.endswith(f"/src/{required}") for member in members):
+            raise RuntimeError(f"{path.name} is missing required member {required}")
+    for member in members:
+        normalized = member.replace("\\", "/").lower()
+        if normalized.endswith(FORBIDDEN_ARCHIVE_SUFFIXES) or Path(normalized).name in {
+            ".env",
+            "id_rsa",
+        }:
+            raise RuntimeError(f"{path.name} contains forbidden sensitive member {member}")
+
+
 def validate_example_wheel(path: Path) -> None:
     members = archive_members(path, "wheel")
     required = "example_task_plugin/example_move_to.py"
@@ -695,14 +844,73 @@ def main() -> int:
                     sha256=sha256_file(example_wheel),
                 )
             )
+            host_sdists: list[tuple[str, Path]] = []
+            for distribution in HOST_DISTRIBUTIONS:
+                sdist_path = find_one(
+                    sorted(dist_dir.glob(f"{distribution}-{EXPECTED_VERSION}.tar.gz")),
+                    f"{distribution} sdist in {dist_dir}",
+                )
+                validate_sdist(sdist_path, distribution=distribution)
+                host_sdists.append((distribution, sdist_path))
+
+            third_party_python = create_venv(temporary_root / "third-party-venv")
+            install_files(
+                third_party_python,
+                [example_wheel],
+                cwd=temporary_root,
+                find_links=dist_dir,
+                label="install third-party task plugin root",
+            )
+            require_installed_workspace(
+                third_party_python,
+                (
+                    *(name.replace("_", "-") for name in THIRD_PARTY_DISTRIBUTIONS),
+                    EXAMPLE_PLUGIN_WORKSPACE_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="third-party task plugin environment",
+            )
+            require_pip_check(
+                third_party_python,
+                cwd=temporary_root,
+                label="third-party task plugin pip check",
+            )
+            third_party_summary = run_probe(
+                third_party_python,
+                THIRD_PARTY_PROGRAM,
+                cwd=temporary_root,
+                label="third-party task plugin Goal construction",
+            )
+            if (
+                third_party_summary.get("goal_built") is not True
+                or third_party_summary.get("action_uid") != "navigation/navigate"
+            ):
+                raise RuntimeError("third-party task plugin Goal probe returned unexpected data")
 
             plugin_python = create_venv(temporary_root / "plugin-venv")
             install_files(
                 plugin_python,
-                [artifact_for(artifacts, distribution) for distribution in PLUGIN_DISTRIBUTIONS]
-                + [example_wheel],
+                [
+                    artifact_for(artifacts, "command_platform_builtin_tasks"),
+                    example_wheel,
+                ],
                 cwd=temporary_root,
-                label="install plugin-only task wheels",
+                find_links=dist_dir,
+                label="install task plugin roots with declared dependencies",
+            )
+            require_installed_workspace(
+                plugin_python,
+                (
+                    *(name.replace("_", "-") for name in PLUGIN_DISTRIBUTIONS),
+                    EXAMPLE_PLUGIN_WORKSPACE_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="task plugin environment",
+            )
+            require_pip_check(
+                plugin_python,
+                cwd=temporary_root,
+                label="task plugin pip check",
             )
             plugin_summary = run_probe(
                 plugin_python,
@@ -715,10 +923,28 @@ def main() -> int:
             host_python = create_venv(temporary_root / "host-venv")
             install_files(
                 host_python,
-                [artifact_for(artifacts, distribution) for distribution in HOST_DISTRIBUTIONS]
-                + [example_wheel],
+                [
+                    artifact_for(artifacts, "command_platform_task_control"),
+                    artifact_for(artifacts, "command_platform_builtin_tasks"),
+                    example_wheel,
+                ],
                 cwd=temporary_root,
-                label="install Task Control host wheels",
+                find_links=dist_dir,
+                label="install Task Control host roots with declared dependencies",
+            )
+            require_installed_workspace(
+                host_python,
+                (
+                    *(name.replace("_", "-") for name in HOST_DISTRIBUTIONS),
+                    EXAMPLE_PLUGIN_WORKSPACE_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="Task Control host environment",
+            )
+            require_pip_check(
+                host_python,
+                cwd=temporary_root,
+                label="Task Control host pip check",
             )
             host_summary = run_probe(
                 host_python,
@@ -727,6 +953,63 @@ def main() -> int:
                 label="validate Task Control host registry",
             )
             validate_host_summary(host_summary)
+
+            uninstall_distributions(
+                host_python,
+                [EXAMPLE_PLUGIN_WORKSPACE_DISTRIBUTION],
+                cwd=temporary_root,
+                label="remove external task plugin from host",
+            )
+            require_installed_workspace(
+                host_python,
+                tuple(name.replace("_", "-") for name in HOST_DISTRIBUTIONS),
+                cwd=temporary_root,
+                label="Task Control host after external plugin removal",
+            )
+            require_pip_check(
+                host_python,
+                cwd=temporary_root,
+                label="Task Control host without external plugin pip check",
+            )
+            removal_summary = run_probe(
+                host_python,
+                HOST_WITHOUT_EXTERNAL_PROGRAM,
+                cwd=temporary_root,
+                label="Task Control host restart without external plugin",
+            )
+            if removal_summary.get("external_removed") is not True or removal_summary.get(
+                "task_types"
+            ) != ["move_to"]:
+                raise RuntimeError("host did not recover cleanly after external plugin removal")
+
+            host_sdist_python = create_venv(temporary_root / "host-sdist-venv")
+            install_files(
+                host_sdist_python,
+                [*(sdist for _distribution, sdist in host_sdists), example_wheel],
+                cwd=temporary_root,
+                label="install Task Control host source distributions",
+            )
+            require_installed_workspace(
+                host_sdist_python,
+                (
+                    *(name.replace("_", "-") for name in HOST_DISTRIBUTIONS),
+                    EXAMPLE_PLUGIN_WORKSPACE_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="Task Control host sdist environment",
+            )
+            require_pip_check(
+                host_sdist_python,
+                cwd=temporary_root,
+                label="Task Control host sdist pip check",
+            )
+            host_sdist_summary = run_probe(
+                host_sdist_python,
+                HOST_PROGRAM,
+                cwd=temporary_root,
+                label="validate Task Control host source distributions",
+            )
+            validate_host_summary(host_sdist_summary)
 
             host_versions = require_mapping(host_summary.get("versions"), "host versions")
             report: dict[str, object] = {
@@ -745,11 +1028,22 @@ def main() -> int:
                     }
                     for artifact in artifacts
                 ],
+                "sdist_artifacts": [
+                    {
+                        "name": sdist.name,
+                        "sha256": sha256_file(sdist),
+                    }
+                    for _distribution, sdist in host_sdists
+                ],
                 "plugin_entry_points": require_mapping(
                     plugin_summary.get("entry_points"),
                     "plugin entry points",
                 ),
                 "module_origins": {
+                    "third_party_only": require_mapping(
+                        third_party_summary.get("module_origins"),
+                        "third-party plugin module origins",
+                    ),
                     "plugin_only": require_mapping(
                         plugin_summary.get("module_origins"),
                         "plugin module origins",
@@ -764,6 +1058,10 @@ def main() -> int:
                     "a5_12_public_entry_points": True,
                     "a5_12_shared_action_contract": True,
                     "a5_12_goal_copy_isolation": True,
+                    "a5_12_third_party_plugin_without_host": True,
+                    "a5_12_host_remove_external_and_restart": True,
+                    "metadata_dependency_closure": True,
+                    "host_sdist_isolated_install": True,
                 },
             }
             if args.report is not None:
@@ -775,8 +1073,9 @@ def main() -> int:
                 )
             print(
                 "Phase 5 task plugin delivery check passed: "
-                f"{len(artifacts)} wheels, plugin-only isolation, shared Action contract, "
-                "and TaskRegistry discovery."
+                f"{len(artifacts)} wheels and {len(host_sdists)} sdists, "
+                "third-party construction, plugin/host isolation, external removal, "
+                "shared Action contract, and TaskRegistry discovery."
             )
     except (OSError, RuntimeError, ValueError, KeyError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)

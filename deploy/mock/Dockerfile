@@ -38,13 +38,14 @@ RUN python -m venv /opt/platform/venv \
         -r /tmp/requirements.txt \
     && rm /tmp/requirements.txt
 
+COPY bin/ /opt/platform/bin/
 COPY wheels/ /tmp/wheels/
 RUN /opt/platform/venv/bin/pip install --no-cache-dir --no-deps --no-compile /tmp/wheels/*.whl \
     && /opt/platform/venv/bin/pip check \
+    && /opt/platform/venv/bin/python /opt/platform/bin/check_installed_packages.py /tmp/wheels/*.whl \
     && rm -rf /tmp/wheels
 
 COPY router/zenohd /opt/platform/bin/zenohd
-COPY bin/ /opt/platform/bin/
 COPY web/ /opt/platform/web/
 COPY config/ /etc/command-platform/site/
 COPY supervisord.conf /etc/command-platform/supervisord.conf

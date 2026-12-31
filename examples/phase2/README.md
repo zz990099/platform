@@ -46,7 +46,7 @@ python host_round_trip.py \
 
 ## 自动交付与跨进程验收
 
-仓库内的完整检查建立三个仓库外隔离 venv（仅插件、宿主 wheel、宿主 sdist），清空 `PYTHONPATH` 并校验归档成员、模块来源、entry points 和正常关闭：
+仓库内的完整检查建立三个仓库外隔离 venv（插件 wheel 根、宿主 wheel 根、宿主 sdist），清空 `PYTHONPATH`，从 wheel METADATA 解析声明的仓内闭包并执行 `pip check`，再校验归档成员、模块来源、entry points 和正常关闭：
 
 ```bash
 uv run --locked python scripts/check_phase2_delivery.py \

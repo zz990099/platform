@@ -26,7 +26,9 @@ from scripts.check_contract_install import (  # noqa: E402
     git_source_identity,
     install_files,
     isolated_router,
+    require_installed_workspace,
     require_mapping,
+    require_pip_check,
     require_str,
     require_success,
     run,
@@ -391,12 +393,21 @@ def main() -> int:
             plugin_python = create_venv(temporary_root / "plugin-venv")
             install_files(
                 plugin_python,
-                [
-                    artifact_for(artifacts, distribution, "wheel")
-                    for distribution in PLUGIN_DISTRIBUTIONS
-                ],
+                [artifact_for(artifacts, "command_platform_mock_adapter", "wheel")],
                 cwd=temporary_root,
-                label="install plugin-only wheels",
+                find_links=dist_dir,
+                label="install plugin root with declared dependencies",
+            )
+            require_installed_workspace(
+                plugin_python,
+                tuple(name.replace("_", "-") for name in PLUGIN_DISTRIBUTIONS),
+                cwd=temporary_root,
+                label="Phase 2 plugin environment",
+            )
+            require_pip_check(
+                plugin_python,
+                cwd=temporary_root,
+                label="Phase 2 plugin pip check",
             )
             plugin_result = run_json_example(
                 plugin_python,
@@ -411,11 +422,23 @@ def main() -> int:
             install_files(
                 host_python,
                 [
-                    artifact_for(artifacts, distribution, "wheel")
-                    for distribution in PHASE2_DISTRIBUTIONS
+                    artifact_for(artifacts, "command_platform_device_manager", "wheel"),
+                    artifact_for(artifacts, "command_platform_mock_adapter", "wheel"),
                 ],
                 cwd=temporary_root,
-                label="install Phase 2 host wheels",
+                find_links=dist_dir,
+                label="install Phase 2 host roots with declared dependencies",
+            )
+            require_installed_workspace(
+                host_python,
+                tuple(name.replace("_", "-") for name in PHASE2_DISTRIBUTIONS),
+                cwd=temporary_root,
+                label="Phase 2 host environment",
+            )
+            require_pip_check(
+                host_python,
+                cwd=temporary_root,
+                label="Phase 2 host pip check",
             )
             sdist_python = create_venv(temporary_root / "sdist-venv")
             install_files(
@@ -426,6 +449,17 @@ def main() -> int:
                 ],
                 cwd=temporary_root,
                 label="install Phase 2 source distributions",
+            )
+            require_installed_workspace(
+                sdist_python,
+                tuple(name.replace("_", "-") for name in PHASE2_DISTRIBUTIONS),
+                cwd=temporary_root,
+                label="Phase 2 sdist environment",
+            )
+            require_pip_check(
+                sdist_python,
+                cwd=temporary_root,
+                label="Phase 2 sdist pip check",
             )
 
             with isolated_router() as router:
@@ -501,6 +535,7 @@ def main() -> int:
                     "d11_sdist_isolated_install": True,
                     "d12_action_write_endpoint_absent": True,
                     "d12_independent_command_count": 0,
+                    "metadata_dependency_closure": True,
                 },
                 "examples": {
                     "plugin_probe": plugin_result,

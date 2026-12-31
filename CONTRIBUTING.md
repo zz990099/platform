@@ -43,7 +43,7 @@ uv sync --all-packages --locked
 
 ## 验证入口
 
-在同一 Bash 会话中设置本次实际评审的完整 `BASE_SHA`。`buf-contracts` hook 不传位置参数，因此导出同值 `BASE_REF`，使 pre-commit、直接契约检查和覆盖率使用同一基线。普通验证拒绝非空 `BASE_PROTO_DIR`（其优先级高于位置参数和 `BASE_REF`），先确认并清除继承值再执行。仅在明确授权的专项离线比较（如 [Stage 2 Phase 0 §5.2](docs/stage2/implementation/00.phase0-repository-restructure.md) 的一次性迁移验证）中，单独传入已核实的基线目录；不替代常规验证。
+在同一 Bash 会话中设置本次实际评审的完整 `BASE_SHA`。`buf-contracts` hook 不传位置参数，因此导出同值 `BASE_REF`，使 pre-commit、直接契约检查和覆盖率使用同一基线。普通验证拒绝非空 `BASE_PROTO_DIR`（其优先级高于位置参数和 `BASE_REF`），先确认并清除继承值再执行。仅在明确授权的专项离线比较中，单独传入经核实且与同一 `BASE_SHA` 对应的基线目录；不替代常规验证。
 
 ```bash
 set -euo pipefail
@@ -120,11 +120,13 @@ P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 
 
 ## 独立交付与示例
 
-`uv build --all-packages` 默认同时为当前 18 个 workspace 项目生成 36 个 wheel 与 sdist。Phase 1 独立交付脚本 `scripts/check_contract_install.py` 校验 SDK、六个契约包、action-utils、spatial 共九包十八归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 example contracts 运行标准示例；单独只用 SDK 与 action-utils 验证导入、元数据与抢占决策后，再加入 action-utils 并保持 ActionClient/契约不变运行抢占示例；另建空间环境加载三维转换并拒绝非法坐标与错误图；最后从所选九包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
+`uv build --all-packages` 默认同时为当前 18 个 workspace 项目生成 36 个 wheel 与 sdist。`scripts/check_contract_install.py` 校验 SDK、六个契约包、action-utils、spatial、Resource Manager 与 Web Gateway 共 11 包 22 个归档的 `py.typed`、生成 `*.pyi`、契约 `.proto` 源与敏感文件边界；每个契约域分别从 wheel 和重建 sdist 的 wheel 安装，运行序列化往返及严格 Pyright 正反例；正、逆序安装全部契约 wheel 后核对 RECORD 路径互斥，卸载并重装叶子示例域；通信环境先只装 SDK 创建 Node，再加入 action-utils 运行 Service、Action 与取消；空间、Resource Manager 和 Gateway 还各有 wheel/sdist 独立环境，Gateway 只经服务入口提交且禁止服务实现与 ActionClient 导入。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
 
 [Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 example contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
 
-Phase 2 独立交付由 `scripts/check_phase2_delivery.py` 检查 SDK、common/device/resource contracts、runtime、DevKit、Device Manager 与 Mock 共八个包的 wheel/sdist。仅插件 venv 不安装 Device Manager Core、resource contracts、action-utils、spatial 或 runtime，必须通过 entry points 构造 Mock Adapter；宿主 venv 再加载同一插件并运行 `DeviceManagerRuntime`，验证目录、Service、LIVE、离线快照、重连、正常关闭和零 Action 写端点。传入 `--report` 生成不含本机路径的制品摘要、版本、entry points 与 `site-packages` 来源清单；Workspace CI 使用同候选构建产物并上传 Phase 2 报告。[Phase 2 示例目录](examples/phase2/README.md)给出仓库外复制运行和跨进程 D12 验收命令。
+Phase 2 独立交付由 `scripts/check_phase2_delivery.py` 检查 SDK、common/device/resource contracts、runtime、DevKit、Device Manager 与 Mock 共八个包的 wheel/sdist，并从 Mock/Device Manager 根 wheel 按 METADATA 解析依赖闭包。仅插件 venv 不安装 Device Manager Core、resource contracts、action-utils、spatial 或 runtime，必须通过 entry points 构造 Mock Adapter；宿主 venv 再加载同一插件并运行 `DeviceManagerRuntime`，验证目录、Service、LIVE、离线快照、重连、正常关闭和零 Action 写端点。传入 `--report` 生成不含本机路径的制品摘要、版本、entry points 与 `site-packages` 来源清单；Workspace CI 使用同候选构建产物并上传 Phase 2 报告。[Phase 2 示例目录](examples/phase2/README.md)给出仓库外复制运行和跨进程 D12 验收命令。
+
+Task 插件交付由 `scripts/check_task_plugin_delivery.py` 从外部插件根 wheel 解析其公开依赖并单独构造 Goal；随后在无 Core 的插件宿主同时加载内置与外部插件，在 Task Control 宿主运行后卸载外部插件并以新进程重启，确认内置类型与 Action 契约保持有效。宿主 wheel/sdist 环境同时验证 9 个正式包的依赖闭包与 `pip check`。
 
 Phase 3 Resource Manager 提供独立配置与进程入口：`uv run --locked python -m resource_manager --config examples/resource_manager/mock.yaml [--ready-file <path>]`。示例配置与角色边界见 [Resource Manager 示例](examples/resource_manager/README.md)；服务自身不提供修改内存的调试端点，丢回复故障注入只在测试夹具中实现。
 

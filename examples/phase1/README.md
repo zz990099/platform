@@ -50,6 +50,6 @@ python preemptible_round_trip.py --endpoint tcp/127.0.0.1:7447
 
 ## 验证与限制
 
-仓库的 `scripts/check_contract_install.py` 会在仓库外临时目录创建隔离虚拟环境，清空 `PYTHONPATH`，校验 SDK、六个契约包、action-utils 与 spatial 共九包 wheel/sdist 的 `py.typed` 与生成 `*.pyi`，分别验证 example contracts、全部产品领域契约、最小 action-utils 与空间环境，依次运行上述两个示例，并输出不含本机绝对路径的制品 SHA-256 与模块来源清单。
+仓库的 `scripts/check_contract_install.py` 会在仓库外临时目录创建隔离虚拟环境，清空 `PYTHONPATH`，校验 11 个交付项目共 22 个 wheel/sdist 的类型标记、生成存根与协议源。每个契约域分别从 wheel 和重建 sdist 的 wheel 验证往返及 Pyright 正反例；多域安装按正、逆序执行并验证 RECORD 所有权和叶子卸载重装；通信、空间、Resource Manager、Web Gateway 环境均按声明依赖独立安装，随后依次运行上述两个示例，并输出不含本机绝对路径的制品 SHA-256 与模块来源清单。
 
 示例使用单用户、内存运行态和 Mock 计算；不包含重启恢复、持久化、自动发布、真实设备连接、复杂调度或前端插件。范围边界见[延期清单](../../docs/stage1/design/02.deferred.md)，协议与接口见[Phase 1 设计](../../docs/stage1/design/01.phase1-communication-sdk.md)。
