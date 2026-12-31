@@ -8,7 +8,7 @@ from typing import Self
 import zenoh
 
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     RESOURCE_SERVICE_BINDINGS,
     validate_acquire_request,
     validate_get_claim_request,

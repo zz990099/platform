@@ -12,11 +12,11 @@ import pytest
 import zenoh
 
 from command_platform.devices.v1 import device_pb2
+from command_platform.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
 from command_platform.resources.v1 import resource_pb2
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform.tasks.v1 import task_control_pb2
-from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_sdk import Node, ServiceClient, open_session
 from tests.support.phase6_site import (
     EXPECTED_DEVICE_IDS,
@@ -157,7 +157,7 @@ async def _probe_real_services(endpoint: str) -> None:
                 timeout=2.0,
             )
             move_to = next(entry for entry in types.types if entry.task_type == "move_to")
-            assert move_to.params_type == "command_platform.tasks.v1.MoveToParams"
+            assert move_to.params_type == "command_platform.builtin_tasks.v1.MoveToParams"
             assert move_to.feedback_type == "command_platform.devices.v1.NavigateFeedback"
             assert move_to.result_type == "command_platform.devices.v1.NavigateResult"
     finally:

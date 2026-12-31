@@ -11,7 +11,7 @@ from uuid import UUID
 import pytest
 
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     ResourceValidationError,
     ResourceValidationReason,
 )

@@ -5,15 +5,20 @@ requires-python = "==3.12.*"
 [manifest]
 members = [
     "command-platform-action-utils",
+    "command-platform-builtin-task-contracts",
     "command-platform-builtin-tasks",
-    "command-platform-contracts",
+    "command-platform-common-contracts",
+    "command-platform-device-contracts",
     "command-platform-device-devkit",
     "command-platform-device-manager",
+    "command-platform-example-contracts",
     "command-platform-mock-adapter",
+    "command-platform-resource-contracts",
     "command-platform-resource-manager",
     "command-platform-runtime",
     "command-platform-sdk",
     "command-platform-spatial",
+    "command-platform-task-contracts",
     "command-platform-task-control",
     "command-platform-task-devkit",
     "command-platform-web-gateway",
@@ -99,26 +104,117 @@ dependencies = [
 requires-dist = [{ name = "command-platform-sdk", editable = "middleware/sdk" }]
 
 [[package]]
+name = "command-platform-builtin-task-contracts"
+version = "0.1.0"
+source = { editable = "modules/task_control/tasks/builtin/contracts" }
+dependencies = [
+    { name = "command-platform-common-contracts" },
+    { name = "protobuf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "protobuf", specifier = "==7.37.1" },
+]
+
+[[package]]
 name = "command-platform-builtin-tasks"
 version = "0.1.0"
 source = { editable = "modules/task_control/tasks/builtin/plugin" }
 dependencies = [
-    { name = "command-platform-contracts" },
+    { name = "command-platform-builtin-task-contracts" },
+    { name = "command-platform-device-contracts" },
     { name = "command-platform-sdk" },
     { name = "command-platform-task-devkit" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
+    { name = "command-platform-builtin-task-contracts", editable = "modules/task_control/tasks/builtin/contracts" },
+    { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "command-platform-task-devkit", editable = "modules/task_control/devkit" },
 ]
 
 [[package]]
-name = "command-platform-contracts"
+name = "command-platform-common-contracts"
 version = "0.1.0"
-source = { editable = "contracts" }
+source = { editable = "modules/common/contracts" }
+dependencies = [
+    { name = "protobuf" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "protobuf", specifier = "==7.37.1" }]
+
+[[package]]
+name = "command-platform-device-contracts"
+version = "0.1.0"
+source = { editable = "modules/device_manager/contracts" }
+dependencies = [
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-sdk" },
+    { name = "protobuf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "protobuf", specifier = "==7.37.1" },
+]
+
+[[package]]
+name = "command-platform-device-devkit"
+version = "0.1.0"
+source = { editable = "modules/device_manager/devkit" }
+dependencies = [
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-device-contracts" },
+    { name = "command-platform-sdk" },
+    { name = "protobuf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "protobuf", specifier = "==7.37.1" },
+]
+
+[[package]]
+name = "command-platform-device-manager"
+version = "0.1.0"
+source = { editable = "modules/device_manager/server" }
+dependencies = [
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-device-contracts" },
+    { name = "command-platform-device-devkit" },
+    { name = "command-platform-resource-contracts" },
+    { name = "command-platform-runtime" },
+    { name = "command-platform-sdk" },
+    { name = "protobuf" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
+    { name = "command-platform-device-devkit", editable = "modules/device_manager/devkit" },
+    { name = "command-platform-resource-contracts", editable = "modules/resource_manager/contracts" },
+    { name = "command-platform-runtime", editable = "modules/common/runtime" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "protobuf", specifier = "==7.37.1" },
+    { name = "pyyaml", specifier = "==6.0.3" },
+]
+
+[[package]]
+name = "command-platform-example-contracts"
+version = "0.1.0"
+source = { editable = "examples/phase1/contracts" }
 dependencies = [
     { name = "command-platform-sdk" },
     { name = "protobuf" },
@@ -131,56 +227,39 @@ requires-dist = [
 ]
 
 [[package]]
-name = "command-platform-device-devkit"
-version = "0.1.0"
-source = { editable = "modules/device_manager/devkit" }
-dependencies = [
-    { name = "command-platform-contracts" },
-    { name = "command-platform-sdk" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-sdk", editable = "middleware/sdk" },
-]
-
-[[package]]
-name = "command-platform-device-manager"
-version = "0.1.0"
-source = { editable = "modules/device_manager/server" }
-dependencies = [
-    { name = "command-platform-contracts" },
-    { name = "command-platform-device-devkit" },
-    { name = "command-platform-runtime" },
-    { name = "command-platform-sdk" },
-    { name = "pyyaml" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
-    { name = "command-platform-device-devkit", editable = "modules/device_manager/devkit" },
-    { name = "command-platform-runtime", editable = "modules/common/runtime" },
-    { name = "command-platform-sdk", editable = "middleware/sdk" },
-    { name = "pyyaml", specifier = "==6.0.3" },
-]
-
-[[package]]
 name = "command-platform-mock-adapter"
 version = "0.1.0"
 source = { editable = "modules/device_manager/adapters/mock" }
 dependencies = [
-    { name = "command-platform-contracts" },
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-device-contracts" },
     { name = "command-platform-device-devkit" },
     { name = "command-platform-sdk" },
+    { name = "protobuf" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
     { name = "command-platform-device-devkit", editable = "modules/device_manager/devkit" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "protobuf", specifier = "==7.37.1" },
+]
+
+[[package]]
+name = "command-platform-resource-contracts"
+version = "0.1.0"
+source = { editable = "modules/resource_manager/contracts" }
+dependencies = [
+    { name = "command-platform-sdk" },
+    { name = "protobuf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "protobuf", specifier = "==7.37.1" },
 ]
 
 [[package]]
@@ -188,7 +267,7 @@ name = "command-platform-resource-manager"
 version = "0.1.0"
 source = { editable = "modules/resource_manager/server" }
 dependencies = [
-    { name = "command-platform-contracts" },
+    { name = "command-platform-resource-contracts" },
     { name = "command-platform-runtime" },
     { name = "command-platform-sdk" },
     { name = "pyyaml" },
@@ -196,7 +275,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
+    { name = "command-platform-resource-contracts", editable = "modules/resource_manager/contracts" },
     { name = "command-platform-runtime", editable = "modules/common/runtime" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "pyyaml", specifier = "==6.0.3" },
@@ -227,14 +306,29 @@ name = "command-platform-spatial"
 version = "0.1.0"
 source = { editable = "modules/common/spatial" }
 dependencies = [
-    { name = "command-platform-contracts" },
+    { name = "command-platform-common-contracts" },
     { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
     { name = "pyyaml", specifier = "==6.0.3" },
+]
+
+[[package]]
+name = "command-platform-task-contracts"
+version = "0.1.0"
+source = { editable = "modules/task_control/contracts" }
+dependencies = [
+    { name = "command-platform-sdk" },
+    { name = "protobuf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "protobuf", specifier = "==7.37.1" },
 ]
 
 [[package]]
@@ -242,19 +336,23 @@ name = "command-platform-task-control"
 version = "0.1.0"
 source = { editable = "modules/task_control/server" }
 dependencies = [
-    { name = "command-platform-contracts" },
+    { name = "command-platform-common-contracts" },
     { name = "command-platform-runtime" },
     { name = "command-platform-sdk" },
+    { name = "command-platform-task-contracts" },
     { name = "command-platform-task-devkit" },
+    { name = "protobuf" },
     { name = "pyyaml" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
     { name = "command-platform-runtime", editable = "modules/common/runtime" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "command-platform-task-contracts", editable = "modules/task_control/contracts" },
     { name = "command-platform-task-devkit", editable = "modules/task_control/devkit" },
+    { name = "protobuf", specifier = "==7.37.1" },
     { name = "pyyaml", specifier = "==6.0.3" },
 ]
 
@@ -263,14 +361,14 @@ name = "command-platform-task-devkit"
 version = "0.1.0"
 source = { editable = "modules/task_control/devkit" }
 dependencies = [
-    { name = "command-platform-contracts" },
     { name = "command-platform-sdk" },
+    { name = "protobuf" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },
+    { name = "protobuf", specifier = "==7.37.1" },
 ]
 
 [[package]]
@@ -278,11 +376,16 @@ name = "command-platform-web-gateway"
 version = "0.1.0"
 source = { editable = "modules/web_gateway/server" }
 dependencies = [
-    { name = "command-platform-contracts" },
+    { name = "command-platform-builtin-task-contracts" },
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-device-contracts" },
+    { name = "command-platform-resource-contracts" },
     { name = "command-platform-runtime" },
     { name = "command-platform-sdk" },
     { name = "command-platform-spatial" },
+    { name = "command-platform-task-contracts" },
     { name = "fastapi" },
+    { name = "protobuf" },
     { name = "pydantic" },
     { name = "pyyaml" },
     { name = "uvicorn" },
@@ -291,11 +394,16 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "command-platform-contracts", editable = "contracts" },
+    { name = "command-platform-builtin-task-contracts", editable = "modules/task_control/tasks/builtin/contracts" },
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
+    { name = "command-platform-resource-contracts", editable = "modules/resource_manager/contracts" },
     { name = "command-platform-runtime", editable = "modules/common/runtime" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "command-platform-spatial", editable = "modules/common/spatial" },
+    { name = "command-platform-task-contracts", editable = "modules/task_control/contracts" },
     { name = "fastapi", specifier = "==0.168.4" },
+    { name = "protobuf", specifier = "==7.37.1" },
     { name = "pydantic", specifier = "==2.14.4" },
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "uvicorn", specifier = "==0.58.0" },

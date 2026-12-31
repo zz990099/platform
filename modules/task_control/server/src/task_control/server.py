@@ -8,7 +8,7 @@ from typing import Self, cast
 import zenoh
 
 from command_platform.tasks.v1 import task_control_pb2, task_pb2
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_runtime import MetricsRegistry, SiteAdmissionGate
 from command_platform_sdk import Node, ServiceHandlerError
 from command_platform_sdk.platform.contract.v1 import error_pb2

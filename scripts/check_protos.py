@@ -23,6 +23,101 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXED_BASELINE = ROOT / "tests" / "fixtures" / "proto" / "phase1-initial"
 ACTION_OPTION_CHECK = ROOT / "scripts" / "check_action_options.py"
 DESCRIPTOR_IMPORT_PREFIXES = ("google/protobuf/",)
+LEGACY_PROTO_MODULES = (
+    "middleware/sdk/proto",
+    "contracts/proto",
+    "modules/device_manager/adapters/mock/proto",
+)
+TARGET_PROTO_MODULES = (
+    "middleware/sdk/proto",
+    "modules/common/contracts/proto",
+    "modules/device_manager/contracts/proto",
+    "modules/resource_manager/contracts/proto",
+    "modules/task_control/contracts/proto",
+    "modules/task_control/tasks/builtin/contracts/proto",
+    "examples/phase1/contracts/proto",
+    "modules/device_manager/adapters/mock/proto",
+)
+LEGACY_CONTRACT_MOVES: dict[str, tuple[str, str]] = {
+    "command_platform/common/v1/geometry.proto": (
+        "modules/common/contracts/proto",
+        "command_platform/common/v1/geometry.proto",
+    ),
+    "command_platform/common/v1/task.proto": (
+        "modules/common/contracts/proto",
+        "command_platform/common/v1/task.proto",
+    ),
+    "command_platform/devices/v1/device.proto": (
+        "modules/device_manager/contracts/proto",
+        "command_platform/devices/v1/device.proto",
+    ),
+    "command_platform/devices/v1/navigation.proto": (
+        "modules/device_manager/contracts/proto",
+        "command_platform/devices/v1/navigation.proto",
+    ),
+    "command_platform/resources/v1/resource.proto": (
+        "modules/resource_manager/contracts/proto",
+        "command_platform/resources/v1/resource.proto",
+    ),
+    "command_platform/tasks/v1/task.proto": (
+        "modules/task_control/contracts/proto",
+        "command_platform/tasks/v1/task.proto",
+    ),
+    "command_platform/tasks/v1/task_control.proto": (
+        "modules/task_control/contracts/proto",
+        "command_platform/tasks/v1/task_control.proto",
+    ),
+    "command_platform/tasks/v1/move_to.proto": (
+        "modules/task_control/tasks/builtin/contracts/proto",
+        "command_platform/builtin_tasks/v1/move_to.proto",
+    ),
+    "command_platform/contracts/v1/compute.proto": (
+        "examples/phase1/contracts/proto",
+        "command_platform/examples/v1/compute.proto",
+    ),
+    "command_platform/contracts/v1/ping.proto": (
+        "examples/phase1/contracts/proto",
+        "command_platform/examples/v1/ping.proto",
+    ),
+    "command_platform/contracts/v1/telemetry.proto": (
+        "examples/phase1/contracts/proto",
+        "command_platform/examples/v1/telemetry.proto",
+    ),
+}
+LEGACY_CONTRACT_REWRITES: dict[str, tuple[tuple[str, str], ...]] = {
+    "command_platform/tasks/v1/move_to.proto": (
+        (
+            "package command_platform.tasks.v1;",
+            "package command_platform.builtin_tasks.v1;",
+        ),
+    ),
+    "command_platform/contracts/v1/compute.proto": (
+        (
+            "package command_platform.contracts.v1;",
+            "package command_platform.examples.v1;",
+        ),
+        (
+            'import "command_platform/contracts/v1/ping.proto";',
+            'import "command_platform/examples/v1/ping.proto";',
+        ),
+        (
+            'feedback_type: ".command_platform.contracts.v1.ComputeFeedback"',
+            'feedback_type: ".command_platform.examples.v1.ComputeFeedback"',
+        ),
+    ),
+    "command_platform/contracts/v1/ping.proto": (
+        (
+            "package command_platform.contracts.v1;",
+            "package command_platform.examples.v1;",
+        ),
+    ),
+    "command_platform/contracts/v1/telemetry.proto": (
+        (
+            "package command_platform.contracts.v1;",
+            "package command_platform.examples.v1;",
+        ),
+    ),
+}
 
 
 class ProtoCheckError(RuntimeError):
@@ -360,6 +455,119 @@ def inventory_proto_modules(workspace_root: Path) -> tuple[ModuleInventory, ...]
     return tuple(inventories)
 
 
+def is_legacy_contract_baseline(inventories: tuple[ModuleInventory, ...]) -> bool:
+    """Return whether inventories describe the pre-P2-0-04 three-module workspace."""
+    return {inventory.module for inventory in inventories} == set(LEGACY_PROTO_MODULES)
+
+
+def _rewrite_legacy_proto(logical: str, text: str) -> str:
+    """Apply only the reviewed package/reference rewrites for migrated contracts."""
+    updated = text
+    for old, new in LEGACY_CONTRACT_REWRITES.get(logical, ()):
+        count = updated.count(old)
+        if count != 1:
+            raise ProtoCheckError(
+                f"expected exactly one {old!r} in legacy {logical}, found {count}"
+            )
+        updated = updated.replace(old, new)
+    return updated
+
+
+def prepare_expected_legacy_baseline(
+    baseline_root: Path,
+    *,
+    temporary_root: Path,
+) -> tuple[Path, dict[str, int]]:
+    """Derive the reviewed eight-module tree solely from the legacy baseline."""
+    inventories = inventory_proto_modules(baseline_root)
+    if not is_legacy_contract_baseline(inventories):
+        raise ProtoCheckError("baseline is not the expected legacy three-module workspace")
+
+    expected_root = temporary_root / "expected-stage2-baseline"
+    expected_root.mkdir(parents=True)
+    (expected_root / "buf.yaml").write_text(
+        json.dumps(
+            {
+                "version": "v2",
+                "modules": [
+                    {"path": module, "breaking": {"use": ["FILE"]}}
+                    for module in TARGET_PROTO_MODULES
+                ],
+            },
+            indent=2,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    moved: set[str] = set()
+    rewritten: set[str] = set()
+    for inventory in inventories:
+        for logical, source in sorted(inventory.files.items()):
+            source_text = source.read_text(encoding="utf-8")
+            if inventory.module == "contracts/proto":
+                target = LEGACY_CONTRACT_MOVES.get(logical)
+                if target is None:
+                    raise ProtoCheckError(f"unexpected legacy contract file: {logical}")
+                target_module, target_logical = target
+                text = _rewrite_legacy_proto(logical, source_text)
+                if text != source_text:
+                    rewritten.add(logical)
+                moved.add(logical)
+            else:
+                target_module = inventory.module
+                target_logical = logical
+                text = source_text
+            if target_module not in TARGET_PROTO_MODULES:
+                raise ProtoCheckError(f"target module is not approved: {target_module}")
+            destination = expected_root / target_module / target_logical
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            destination.write_text(text, encoding="utf-8")
+
+    missing = sorted(set(LEGACY_CONTRACT_MOVES) - moved)
+    if missing:
+        raise ProtoCheckError(f"legacy baseline is missing required contract files: {missing!r}")
+    return expected_root, {
+        "baseline_files": sum(len(inventory.files) for inventory in inventories),
+        "moved_contract_files": len(moved),
+        "rewritten_contract_files": len(rewritten),
+    }
+
+
+def ensure_sources_match_expected(
+    current_root: Path,
+    expected_root: Path,
+) -> None:
+    """Require the candidate Proto sources to equal the reviewed expected tree."""
+    current = {
+        (inventory.module, logical): path
+        for inventory in inventory_proto_modules(current_root)
+        for logical, path in inventory.files.items()
+    }
+    expected = {
+        (inventory.module, logical): path
+        for inventory in inventory_proto_modules(expected_root)
+        for logical, path in inventory.files.items()
+    }
+    missing = sorted(set(expected) - set(current))
+    extra = sorted(set(current) - set(expected))
+    if missing or extra:
+        raise ProtoCheckError(
+            f"candidate Proto inventory differs from expected migration tree: "
+            f"missing={missing!r}, unexpected={extra!r}"
+        )
+    changed = sorted(
+        f"{module}:{logical}"
+        for module, logical in expected
+        if current[module, logical].read_bytes() != expected[module, logical].read_bytes()
+    )
+    if changed:
+        raise ProtoCheckError(
+            "candidate Proto sources contain changes outside the approved migration: "
+            + ", ".join(changed)
+        )
+
+
 def _collect_message_symbols(
     descriptor: descriptor_pb2.DescriptorProto,
     *,
@@ -564,8 +772,8 @@ def run_checks(repo_root: Path, base_argument: str | None = None) -> None:
         check_generated_consistency(repo_root, temporary_root)
         print("Generated Python and pyi files match Buf output.")
 
-        baseline_dir = resolve_baseline(repo_root, base_argument, temporary_root)
         current_inventories = inventory_proto_modules(repo_root)
+        baseline_dir = resolve_baseline(repo_root, base_argument, temporary_root)
         baseline_inventories = inventory_proto_modules(baseline_dir)
         current_logical = {
             logical
@@ -577,6 +785,28 @@ def run_checks(repo_root: Path, base_argument: str | None = None) -> None:
             for module_inventory in baseline_inventories
             for logical in module_inventory.files
         }
+        if is_legacy_contract_baseline(baseline_inventories):
+            descriptor_inventory(
+                baseline_dir,
+                baseline_logical,
+                temporary_root=temporary_root,
+            )
+            baseline_dir, migration = prepare_expected_legacy_baseline(
+                baseline_dir,
+                temporary_root=temporary_root,
+            )
+            ensure_sources_match_expected(repo_root, baseline_dir)
+            baseline_inventories = inventory_proto_modules(baseline_dir)
+            baseline_logical = {
+                logical
+                for module_inventory in baseline_inventories
+                for logical in module_inventory.files
+            }
+            print(
+                "Prepared reviewed P2-0-04 expected baseline: "
+                f"{migration['moved_contract_files']} moved files, "
+                f"{migration['rewritten_contract_files']} namespace rewrites."
+            )
         baseline_descriptors = descriptor_inventory(
             baseline_dir,
             baseline_logical,

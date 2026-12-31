@@ -11,7 +11,7 @@ from uuid import uuid4
 import pytest
 import zenoh
 
-from command_platform.contracts.v1 import compute_pb2, ping_pb2
+from command_platform.examples.v1 import compute_pb2, ping_pb2
 from command_platform_sdk import (
     ActionSpec,
     GoalContext,

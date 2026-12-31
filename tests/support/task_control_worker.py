@@ -24,8 +24,9 @@ if __package__ in (None, ""):
 import task_control.__main__ as main_module
 import task_control.server as server_module
 from builtin_tasks import MoveToTask
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_runtime import MetricsRegistry, SiteAdmissionGate
 from command_platform_sdk import (
     ActionCallError,

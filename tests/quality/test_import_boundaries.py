@@ -14,16 +14,21 @@ FORBIDDEN_SAMPLE = """\
 import command_platform_action_utils
 """
 MEMBER_DISTRIBUTIONS = {
-    "contracts": "command-platform-contracts",
+    "examples/phase1/contracts": "command-platform-example-contracts",
     "middleware/sdk": "command-platform-sdk",
     "middleware/utils": "command-platform-action-utils",
+    "modules/common/contracts": "command-platform-common-contracts",
     "modules/common/spatial": "command-platform-spatial",
     "modules/device_manager/adapters/mock": "command-platform-mock-adapter",
+    "modules/device_manager/contracts": "command-platform-device-contracts",
     "modules/device_manager/devkit": "command-platform-device-devkit",
     "modules/device_manager/server": "command-platform-device-manager",
+    "modules/resource_manager/contracts": "command-platform-resource-contracts",
     "modules/resource_manager/server": "command-platform-resource-manager",
+    "modules/task_control/contracts": "command-platform-task-contracts",
     "modules/task_control/devkit": "command-platform-task-devkit",
     "modules/task_control/server": "command-platform-task-control",
+    "modules/task_control/tasks/builtin/contracts": "command-platform-builtin-task-contracts",
     "modules/task_control/tasks/builtin/plugin": "command-platform-builtin-tasks",
     "modules/web_gateway/server": "command-platform-web-gateway",
 }
@@ -153,10 +158,18 @@ def test_spatial_importing_sdk_is_rejected(tmp_path: Path) -> None:
     assert "forbidden import root 'command_platform_sdk'" in result.stderr
 
 
-def test_contracts_importing_public_sdk_protocol_is_allowed(tmp_path: Path) -> None:
-    """Contracts may reference the public SDK protobuf namespace."""
+def test_device_contracts_importing_public_sdk_protocol_is_allowed(tmp_path: Path) -> None:
+    """Device contracts may reference the public SDK Protobuf namespace."""
     source_file = (
-        tmp_path / "contracts" / "src" / "command_platform_contracts" / "public_protocol.py"
+        tmp_path
+        / "modules"
+        / "device_manager"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "devices"
+        / "v1"
+        / "public_protocol.py"
     )
     source_file.parent.mkdir(parents=True)
     source_file.write_text(
@@ -168,9 +181,18 @@ def test_contracts_importing_public_sdk_protocol_is_allowed(tmp_path: Path) -> N
     assert result.returncode == 0, result.stderr
 
 
-def test_contracts_importing_business_package_is_rejected(tmp_path: Path) -> None:
-    """Contracts still cannot depend on business services or Core internals."""
-    source_file = tmp_path / "contracts" / "src" / "command_platform_contracts" / "bad.py"
+def test_common_contracts_importing_business_package_is_rejected(tmp_path: Path) -> None:
+    """Common contracts cannot depend on business services or Core internals."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "common"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "common"
+        / "bad.py"
+    )
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import device_manager\n", encoding="utf-8")
 
@@ -179,15 +201,116 @@ def test_contracts_importing_business_package_is_rejected(tmp_path: Path) -> Non
     assert "forbidden import root 'device_manager'" in result.stderr
 
 
-def test_contracts_importing_device_devkit_is_rejected(tmp_path: Path) -> None:
-    """Shared resource contracts cannot depend on the device plugin DevKit."""
-    source_file = tmp_path / "contracts" / "src" / "command_platform_contracts" / "bad.py"
+def test_resource_contracts_importing_device_devkit_is_rejected(tmp_path: Path) -> None:
+    """Resource contracts cannot depend on the device plugin DevKit."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "resource_manager"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "resources"
+        / "bad.py"
+    )
     source_file.parent.mkdir(parents=True)
     source_file.write_text("from device_devkit import DeclarationTable\n", encoding="utf-8")
 
     result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'device_devkit'" in result.stderr
+
+
+def test_common_contracts_importing_device_domain_is_rejected(tmp_path: Path) -> None:
+    """Common contracts cannot acquire another domain through the shared namespace."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "common"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "common"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.devices.v1 import device_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import module 'command_platform.devices'" in result.stderr
+
+
+def test_task_contracts_importing_builtin_task_domain_is_rejected(tmp_path: Path) -> None:
+    """Generic task contracts cannot depend on built-in task parameters."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "task_control"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "tasks"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.builtin_tasks.v1 import move_to_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import module 'command_platform.builtin_tasks'" in result.stderr
+
+
+def test_builtin_task_contracts_importing_common_domain_is_allowed(tmp_path: Path) -> None:
+    """Built-in task contracts may use common geometry and TaskHeader types."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "task_control"
+        / "tasks"
+        / "builtin"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "builtin_tasks"
+        / "v1"
+        / "good.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.common.v1 import geometry_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 0, result.stderr
+
+
+def test_example_contracts_importing_other_domain_is_rejected(tmp_path: Path) -> None:
+    """Teaching contracts stay independent from product domain contracts."""
+    source_file = (
+        tmp_path
+        / "examples"
+        / "phase1"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "examples"
+        / "v1"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import command_platform.tasks.v1\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import module 'command_platform.tasks'" in result.stderr
 
 
 def test_device_devkit_importing_core_is_rejected(tmp_path: Path) -> None:
@@ -378,7 +501,7 @@ def test_resource_manager_importing_contracts_and_sdk_is_allowed(tmp_path: Path)
     source_file.parent.mkdir(parents=True)
     source_file.write_text(
         "from command_platform.resources.v1 import resource_pb2\n"
-        "from command_platform_contracts.resources.v1.bindings import validate_claim\n"
+        "from command_platform.resources.v1.bindings import validate_claim\n"
         "from command_platform_sdk import Node\n",
         encoding="utf-8",
     )

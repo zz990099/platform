@@ -16,15 +16,75 @@ plugins:
   - protoc_builtin: python
     protoc_path: scripts/protoc
     strategy: all
-    out: contracts/src
+    out: modules/common/contracts/src
     types:
-      - command_platform.**
+      - command_platform.common.**
   - protoc_builtin: pyi
     protoc_path: scripts/protoc
     strategy: all
-    out: contracts/src
+    out: modules/common/contracts/src
     types:
-      - command_platform.**
+      - command_platform.common.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/device_manager/contracts/src
+    types:
+      - command_platform.devices.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/device_manager/contracts/src
+    types:
+      - command_platform.devices.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/resource_manager/contracts/src
+    types:
+      - command_platform.resources.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/resource_manager/contracts/src
+    types:
+      - command_platform.resources.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/task_control/contracts/src
+    types:
+      - command_platform.tasks.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/task_control/contracts/src
+    types:
+      - command_platform.tasks.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/task_control/tasks/builtin/contracts/src
+    types:
+      - command_platform.builtin_tasks.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/task_control/tasks/builtin/contracts/src
+    types:
+      - command_platform.builtin_tasks.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
+    out: examples/phase1/contracts/src
+    types:
+      - command_platform.examples.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: examples/phase1/contracts/src
+    types:
+      - command_platform.examples.**
   - protoc_builtin: python
     protoc_path: scripts/protoc
     strategy: all

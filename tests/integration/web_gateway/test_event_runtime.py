@@ -13,13 +13,14 @@ import pytest
 import zenoh
 from google.protobuf import any_pb2
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import device_pb2
+from command_platform.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
 from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
-from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_sdk import Node, open_session
 from tests.support.router import RouterEndpoint
 from tests.support.web_gateway_fakes import (

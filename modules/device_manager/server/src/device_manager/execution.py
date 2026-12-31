@@ -13,7 +13,7 @@ from uuid import UUID
 
 from command_platform.common.v1 import task_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     RESOURCE_SERVICE_BINDINGS,
     ResourceValidationError,
     validate_acquire_response,

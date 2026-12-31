@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2
 from command_platform_sdk import ActionSpec
 from task_devkit import InvalidTaskParams, TaskDefinition
 

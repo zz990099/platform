@@ -23,13 +23,13 @@ from typing import Any, cast
 import pytest
 import yaml
 
-from command_platform_contracts.devices.v1.bindings import (
+from command_platform.devices.v1.bindings import (
     DEVICE_CATALOG_SERVICE_BINDINGS as dev,
 )
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     RESOURCE_SERVICE_BINDINGS as res,
 )
-from command_platform_contracts.tasks.v1.bindings import (
+from command_platform.tasks.v1.bindings import (
     TASK_CONTROL_SERVICE_BINDINGS as tasks,
 )
 from command_platform_runtime import SiteControlStore, SiteState

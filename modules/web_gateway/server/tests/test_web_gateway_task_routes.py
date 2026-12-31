@@ -232,7 +232,7 @@ async def test_submit_route_rejects_strict_json_and_model_errors_without_submit(
 
         forged = {
             **TASKS_FIXTURE["submit_request"],
-            "type_url": "type.googleapis.com/command_platform.tasks.v1.MoveToParams",
+            "type_url": "type.googleapis.com/command_platform.builtin_tasks.v1.MoveToParams",
         }
         forged_response = await client.post("/api/v1/tasks", json=forged)
         assert forged_response.status_code == 422

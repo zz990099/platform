@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "Static SE(3) frames and spatial transforms for command_platform"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-  "command-platform-contracts==0.1.0",
+  "command-platform-common-contracts==0.1.0",
   "pyyaml==6.0.3",
 ]
 
@@ -16,4 +16,4 @@ dependencies = [
 packages = ["src/command_platform_spatial"]
 
 [tool.uv.sources]
-command-platform-contracts = { workspace = true }
+command-platform-common-contracts = { workspace = true }

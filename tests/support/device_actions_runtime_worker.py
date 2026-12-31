@@ -18,7 +18,7 @@ import device_manager.manager as manager_module
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_sdk import ActionSpec, GoalContext, Outcome, open_session
 from command_platform_sdk.platform.contract.v1 import action_pb2
 from device_devkit import AdapterContext

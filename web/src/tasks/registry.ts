@@ -7,7 +7,7 @@ import type { DeviceRecord } from '../state/deviceMerge';
 import type { TargetDraft } from '../state/store';
 import { MoveToFeedback, MoveToResult, MoveToTaskForm } from './MoveToTaskForm';
 
-export const MOVE_TO_PARAMS_TYPE = 'command_platform.tasks.v1.MoveToParams';
+export const MOVE_TO_PARAMS_TYPE = 'command_platform.builtin_tasks.v1.MoveToParams';
 export const MOVE_TO_FEEDBACK_TYPE = 'command_platform.devices.v1.NavigateFeedback';
 export const MOVE_TO_RESULT_TYPE = 'command_platform.devices.v1.NavigateResult';
 

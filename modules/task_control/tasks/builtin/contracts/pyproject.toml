@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-builtin-task-contracts"
+version = "0.1.0"
+description = "Built-in task input contracts for command_platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "command-platform-common-contracts==0.1.0",
+  "protobuf==7.37.1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/command_platform"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/proto", "/pyproject.toml", "/src"]
+
+[tool.uv.sources]
+command-platform-common-contracts = { workspace = true }

@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 import zenoh
 
-from command_platform_contracts.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.devices.v1.bindings import DEVICE_CATALOG_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_sdk import open_session
 from tests.support.router import RouterEndpoint
 from web_gateway.config import parse_gateway_config

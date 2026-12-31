@@ -9,10 +9,11 @@ from typing import Any
 
 from google.protobuf import any_pb2, message
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import device_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_sdk import ServiceSpec
 from command_platform_sdk.platform.contract.v1 import error_pb2
 from web_gateway.values import rfc3339_to_timestamp
@@ -56,7 +57,7 @@ def _task_type_infos() -> list[task_control_pb2.TaskTypeInfo]:
             task_type="move_to",
             display_name="前往目标位置",
             description="控制指定设备前往给定坐标",
-            params_type="command_platform.tasks.v1.MoveToParams",
+            params_type="command_platform.builtin_tasks.v1.MoveToParams",
             feedback_type="command_platform.devices.v1.NavigateFeedback",
             result_type="command_platform.devices.v1.NavigateResult",
         )

@@ -13,13 +13,62 @@ modules:
       use:
         - FILE
 
-  - path: contracts/proto
+  - path: modules/common/contracts/proto
+    lint:
+      use:
+        - STANDARD
+    breaking:
+      use:
+        - FILE
+
+  - path: modules/device_manager/contracts/proto
+    lint:
+      use:
+        - STANDARD
+      except:
+        # DeviceCatalog and Navigation use the frozen service and Action names.
+        - SERVICE_SUFFIX
+        - RPC_REQUEST_STANDARD_NAME
+        - RPC_RESPONSE_STANDARD_NAME
+    breaking:
+      use:
+        - FILE
+
+  - path: modules/resource_manager/contracts/proto
+    lint:
+      use:
+        - STANDARD
+      except:
+        # Get and GetClaim intentionally share the Get request/response shapes.
+        - RPC_REQUEST_STANDARD_NAME
+        - RPC_RESPONSE_STANDARD_NAME
+    breaking:
+      use:
+        - FILE
+
+  - path: modules/task_control/contracts/proto
+    lint:
+      use:
+        - STANDARD
+    breaking:
+      use:
+        - FILE
+
+  - path: modules/task_control/tasks/builtin/contracts/proto
+    lint:
+      use:
+        - STANDARD
+    breaking:
+      use:
+        - FILE
+
+  - path: examples/phase1/contracts/proto
     lint:
       use:
         - STANDARD
       except:
         # Action RPCs intentionally use Goal/Result message names and the
-        # frozen design names the sample service Calculator.
+        # teaching service keeps the frozen Calculator name.
         - SERVICE_SUFFIX
         - RPC_REQUEST_STANDARD_NAME
         - RPC_RESPONSE_STANDARD_NAME

@@ -4,8 +4,8 @@
 
 ## 文件
 
-- `plugin_probe.py`：只安装 SDK、contracts、DevKit 与 Mock 四个 wheel。脚本通过 `command_platform.resources` / `command_platform.adapters` entry points 加载 Mock，实例化一个设备并检查目录、状态更新和 `mock/diagnostics` 事件；同时断言 `device_manager`、`command_platform_action_utils`、`command_platform_spatial`、旧 `command_platform_utils` 与 `command_platform_runtime` 不可导入。
-- `host_round_trip.py`：在插件依赖上增加 Device Manager 后启动 `DeviceManagerRuntime`，通过 entry points 加载同一 Mock，执行空目录、双设备发现、固定 `ServiceClient` 查询、状态快照、诊断事件、离线、重连和 Action 写端点缺失检查。显式接收 `--endpoint` 与 `--config`。
+- `plugin_probe.py`：只安装 SDK、common/device contracts、DevKit 与 Mock 五个 wheel。脚本通过 `command_platform.resources` / `command_platform.adapters` entry points 加载 Mock，实例化一个设备并检查目录、状态更新和 `mock/diagnostics` 事件；同时断言 Core、Resource/Task/Example contracts、工具、空间包、旧导入根与 runtime 不可导入。
+- `host_round_trip.py`：在插件依赖上增加 resource contracts、runtime 与 Device Manager 后启动 `DeviceManagerRuntime`，通过 entry points 加载同一 Mock，执行空目录、双设备发现、固定 `ServiceClient` 查询、状态快照、诊断事件、离线、重连和 Action 写端点缺失检查。显式接收 `--endpoint` 与 `--config`。
 - `device-manager.yaml`：两个共享总线和发现资源、两个 Mock Adapter 配置，对应 `UAV-001` 与 `UAV-002`。
 
 ## 从仓库外运行
@@ -16,29 +16,33 @@
 uv build --all-packages --out-dir .artifacts/phase1/dist
 ```
 
-插件环境只安装四个公开 wheel：
+插件环境只安装五个公开 wheel：
 
 ```bash
 python -m venv /tmp/cp-phase2-plugin
 source /tmp/cp-phase2-plugin/bin/activate
 python -m pip install \
   <dist-dir>/command_platform_sdk-0.1.0-py3-none-any.whl \
-  <dist-dir>/command_platform_contracts-0.1.0-py3-none-any.whl \
+  <dist-dir>/command_platform_common_contracts-0.1.0-py3-none-any.whl \
+  <dist-dir>/command_platform_device_contracts-0.1.0-py3-none-any.whl \
   <dist-dir>/command_platform_device_devkit-0.1.0-py3-none-any.whl \
   <dist-dir>/command_platform_mock_adapter-0.1.0-py3-none-any.whl
 python plugin_probe.py
 ```
 
-宿主环境再安装 Device Manager wheel，并连接一个可达的 Zenoh 1.10.2 Router：
+宿主环境再安装 resource contracts、runtime 与 Device Manager wheel，并连接一个可达的 Zenoh 1.10.2 Router：
 
 ```bash
-python -m pip install <dist-dir>/command_platform_device_manager-0.1.0-py3-none-any.whl
+python -m pip install \
+  <dist-dir>/command_platform_resource_contracts-0.1.0-py3-none-any.whl \
+  <dist-dir>/command_platform_runtime-0.1.0-py3-none-any.whl \
+  <dist-dir>/command_platform_device_manager-0.1.0-py3-none-any.whl
 python host_round_trip.py \
   --endpoint tcp/127.0.0.1:7447 \
   --config device-manager.yaml
 ```
 
-宿主示例不需要 `command_platform_action_utils`、`command_platform_spatial` 或旧 `command_platform_utils`，也不会创建 ActionServer 或调用设备写操作。
+宿主示例不需要 action-utils、spatial、task/example contracts 或旧导入根，也不会创建 ActionServer 或调用设备写操作。
 
 ## 自动交付与跨进程验收
 

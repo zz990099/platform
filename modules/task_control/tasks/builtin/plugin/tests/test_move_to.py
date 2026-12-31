@@ -8,9 +8,9 @@ from threading import Barrier
 import pytest
 
 from builtin_tasks import MoveToTask
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2
 from task_devkit import InvalidTaskParams
 
 pytestmark = pytest.mark.unit

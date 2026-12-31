@@ -20,19 +20,24 @@ uv sync --all-packages --locked
 ## 包边界
 
 - `middleware/sdk/`：通信 SDK，仅依赖 Zenoh 与 Protobuf，不依赖 Action 工具、空间工具或业务内部包。
-- `contracts/`：公开契约与标准生成物，可依赖 SDK 的公共 `platform.contract.v1` Proto 定义，不依赖 Action 工具、空间工具、业务服务或 Core。
-- `modules/common/runtime/`：四个应用共用的站点本地接纳与关闭控制、日志和指标包，仅依赖 Python 标准库。SDK、公共契约、Action 工具、空间工具与插件不依赖该包，见[交付设计](docs/stage1/design/09.mock-delivery.md)。
+- `modules/common/contracts/`：公共 geometry 与 TaskHeader 契约，仅依赖 Protobuf。
+- `modules/device_manager/contracts/`：设备目录与导航契约及 DeviceCatalog 绑定，依赖 common contracts、SDK 与 Protobuf。
+- `modules/resource_manager/contracts/`：资源 Claim 协议及纯校验绑定，依赖 SDK 与 Protobuf。
+- `modules/task_control/contracts/`：通用任务状态与控制 Service 协议及绑定，依赖 SDK 与 Protobuf。
+- `modules/task_control/tasks/builtin/contracts/`：内置任务参数契约，依赖 common contracts 与 Protobuf。
+- `examples/phase1/contracts/`：独立教学协议，依赖 SDK 与 Protobuf；不得进入生产站点闭包。
+- `modules/common/runtime/`：四个应用共用的站点本地接纳与关闭控制、日志和指标包，仅依赖 Python 标准库。SDK、契约、工具、空间包与插件不依赖该包，见[交付设计](docs/stage1/design/09.mock-delivery.md)。
 - `middleware/utils/`：建立在公开 SDK 之上的 Action 工具，提供 `SimpleActionServer` 与抢占协调，不依赖 contracts、空间工具、runtime、DevKit、Mock、Core 或业务服务。
 - `modules/common/spatial/`：建立在公共 common 契约与静态 PyYAML 解析之上的空间工具，提供几何类型、校验与 `FrameGraph`，不依赖 SDK、runtime、DevKit、Mock、Core 或业务服务。
-- `modules/device_manager/devkit/`：公开设备插件接口包，仅依赖 SDK 与公共 contracts，不依赖 Device Manager Core 或具体 Mock。
-- `modules/device_manager/server/`：Device Manager Core，可依赖 SDK、公共 contracts、Device DevKit、runtime_support 及 PyYAML，不依赖具体 Mock 实现。
-- `modules/resource_manager/server/`：Resource Manager 内存仲裁与独立服务包，依赖 SDK、公共 contracts、runtime_support 与静态 PyYAML 配置解析，不依赖 Action 工具、空间工具、DevKit、Device Manager Core 或具体 Mock。
-- `modules/device_manager/adapters/mock/`：Mock 插件包，依赖 SDK、公共 contracts 与 DevKit，不导入 Device Manager Core。
-- `modules/web_gateway/server/`：Web Gateway 应用包，依赖公开 SDK、contracts、spatial、runtime_support 与 FastAPI/Pydantic/Uvicorn/`websockets`/PyYAML；禁止导入 Action 工具、服务内部实现、Task 插件执行层和 `ActionClient`。
+- `modules/device_manager/devkit/`：公开设备插件接口包，依赖 SDK、common/device contracts 与 Protobuf，不依赖 Device Manager Core 或具体 Mock。
+- `modules/device_manager/server/`：Device Manager Core，依赖 SDK、common/device/resource contracts、Device DevKit、runtime、PyYAML 与 Protobuf，不依赖具体 Mock 实现。
+- `modules/resource_manager/server/`：Resource Manager 内存仲裁与独立服务包，依赖 SDK、resource contracts、runtime 与静态 PyYAML 配置解析，不依赖 common/device contracts、Action 工具、空间工具、DevKit、Device Manager Core 或具体 Mock。
+- `modules/device_manager/adapters/mock/`：Mock 插件包，依赖 SDK、common/device contracts、DevKit 与 Protobuf，不导入 Device Manager Core。
+- `modules/web_gateway/server/`：Web Gateway 应用包，依赖 SDK、common/device/resource/task/builtin-task contracts、spatial、runtime 与 FastAPI/Pydantic/Uvicorn/`websockets`/PyYAML/Protobuf；禁止导入 example contracts、Action 工具、服务内部实现、Task 插件执行层和 `ActionClient`。
 - `web/`：React/TypeScript 工作台静态工程，只经 Gateway HTTP/WS 访问平台数据，不连接 Zenoh；开发与生产构建使用同源 `/api/v1`。
-- `contracts/src/command_platform_contracts/devices/v1/bindings.py` 是 DeviceCatalog 查询与 `devices/state` 的唯一公共绑定来源；Device Manager 与 Gateway 共用 `devices/list`、`devices/get`。
-- `modules/task_control/devkit/`：公开任务插件边界，仅依赖 SDK、公共 contracts；`modules/task_control/tasks/builtin/plugin/` 额外依赖 Task DevKit。二者不依赖业务 Core 或 runtime_support。
-- `modules/task_control/server/`：Task Control 应用包，依赖公开 SDK、contracts、Task DevKit、runtime_support 与静态 PyYAML 配置解析，不依赖其他业务内部实现。业务服务不得把私有模块暴露成插件 API。
+- `modules/device_manager/contracts/src/command_platform/devices/v1/bindings.py` 是 DeviceCatalog 查询与 `devices/state` 的唯一公共绑定来源；Device Manager 与 Gateway 共用 `devices/list`、`devices/get`。
+- `modules/task_control/devkit/`：公开任务插件边界，仅依赖 SDK 与 Protobuf；`modules/task_control/tasks/builtin/plugin/` 依赖 Task DevKit、SDK、builtin-task contracts 与 device contracts。二者不依赖业务 Core 或 runtime。
+- `modules/task_control/server/`：Task Control 应用包，依赖 SDK、common/task contracts、Task DevKit、runtime、静态 PyYAML 与 Protobuf，不依赖其他业务内部实现。业务服务不得把私有模块暴露成插件 API。
 
 依赖方向由 `scripts/check_import_boundaries.py` 检查，并配有负例测试。
 
@@ -79,11 +84,11 @@ docker compose -f infra/router/compose.yaml config --quiet
 隔离 Router 配置位于 [infra/router/compose.yaml](infra/router/compose.yaml)，默认仅绑定宿主机回环地址。
 `tests/conftest.py` 的 `isolated_router` 优先使用 `ZENOHD_BIN` 或本地 `.artifacts/toolchain/zenohd/bin/zenohd`，否则启动独立 Compose 项目；可用 `ROUTER_BACKEND=compose` 强制验证容器后端。`isolated_client` 与 `isolated_server` 分别启动独立 worker 进程，使用显式就绪文件确认已连接 Router，并在夹具退出时回收进程与临时目录。
 
-包内单元测试放在 `middleware/sdk/tests/`、`middleware/utils/tests/`、`contracts/tests/`、`modules/common/spatial/tests/`、`modules/device_manager/server/tests/`、`modules/resource_manager/server/tests/` 等各包测试目录；跨进程用例放在 `tests/integration/`，故障注入放在 `tests/fault/`，并设置对应的 pytest marker。`tests/support` 会被加入子进程覆盖率的 `PYTHONPATH`，其中不得创建名为 `coverage.py` 的模块，否则会遮蔽 `coverage` 包。
+包内单元测试放在 `middleware/sdk/tests/`、`middleware/utils/tests/`、`modules/common/contracts/tests/`、`modules/common/spatial/tests/`、`modules/device_manager/server/tests/`、`modules/resource_manager/server/tests/` 等各包测试目录；跨进程用例放在 `tests/integration/`，故障注入放在 `tests/fault/`，并设置对应的 pytest marker。`tests/support` 会被加入子进程覆盖率的 `PYTHONPATH`，其中不得创建名为 `coverage.py` 的模块，否则会遮蔽 `coverage` 包。
 
 覆盖率策略定义在 [coverage-policy.json](coverage-policy.json)，检查器为 `scripts/check_coverage.py`。`scripts/run_coverage_checks.sh` 收集并合并 pytest 及其 Python 子进程的覆盖率，生成 JUnit、JSON、XML 与门禁摘要。
 
-`buf.yaml` 当前管理 `middleware/sdk/proto`、`contracts/proto` 与 `modules/device_manager/adapters/mock/proto` 三个模块，`buf.gen.yaml` 用 `protoc_builtin` 调用标准 Python 与 pyi 生成器。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
+`buf.yaml` 当前管理 `middleware/sdk/proto`、6 个契约项目的 `proto/` 与 `modules/device_manager/adapters/mock/proto` 共八个模块，`buf.gen.yaml` 用 `protoc_builtin` 按领域输出标准 Python 与 pyi 生成器结果。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
 
 `Node` 接收一个共享原生 Zenoh Session，绝不关闭调用方 Session；其 `create_publisher` / `create_subscription` 资源按创建顺序登记并在关闭时逆序释放。UID 校验不修改输入，拒绝空值、通配符和尾斜杠；Action 端点固定为 `submit`、`cancel`、`get_result`、`feedback`、`status`。订阅回调由原生线程写入有界队列，再合并唤醒 asyncio 事件循环；队列与单条消息上限属于内部保护。
 
@@ -115,11 +120,11 @@ P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 
 
 ## 独立交付与示例
 
-`uv build --all-packages` 默认同时为当前 workspace 各包生成 wheel 与 sdist。Phase 1 独立交付脚本 `scripts/check_contract_install.py` 校验 SDK、contracts、action-utils、spatial 八个归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 contracts 运行标准示例；单独只用 SDK 与 action-utils 验证导入、元数据与抢占决策后，再加入 action-utils 并保持 ActionClient/契约不变运行抢占示例；另建空间环境加载三维转换并拒绝非法坐标与错误图；最后从四包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
+`uv build --all-packages` 默认同时为当前 18 个 workspace 项目生成 36 个 wheel 与 sdist。Phase 1 独立交付脚本 `scripts/check_contract_install.py` 校验 SDK、六个契约包、action-utils、spatial 共九包十八归档的 `py.typed`、生成 `*.pyi` 与敏感文件边界，在仓库外临时目录建立清空 `PYTHONPATH` 的隔离虚拟环境：先只装 SDK 与 example contracts 运行标准示例；单独只用 SDK 与 action-utils 验证导入、元数据与抢占决策后，再加入 action-utils 并保持 ActionClient/契约不变运行抢占示例；另建空间环境加载三维转换并拒绝非法坐标与错误图；最后从所选九包 sdist 安装验证模块来源。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
 
-[Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
+[Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 example contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
 
-Phase 2 独立交付由 `scripts/check_phase2_delivery.py` 检查五个相关包的 wheel/sdist。仅插件 venv 不安装 Device Manager Core、action-utils、spatial 或 runtime，必须通过 entry points 构造 Mock Adapter；宿主 venv 再加载同一插件并运行 `DeviceManagerRuntime`，验证目录、Service、LIVE、离线快照、重连、正常关闭和零 Action 写端点。传入 `--report` 生成不含本机路径的制品摘要、版本、entry points 与 `site-packages` 来源清单；Workspace CI 使用同候选构建产物并上传 Phase 2 报告。[Phase 2 示例目录](examples/phase2/README.md)给出仓库外复制运行和跨进程 D12 验收命令。
+Phase 2 独立交付由 `scripts/check_phase2_delivery.py` 检查 SDK、common/device/resource contracts、runtime、DevKit、Device Manager 与 Mock 共八个包的 wheel/sdist。仅插件 venv 不安装 Device Manager Core、resource contracts、action-utils、spatial 或 runtime，必须通过 entry points 构造 Mock Adapter；宿主 venv 再加载同一插件并运行 `DeviceManagerRuntime`，验证目录、Service、LIVE、离线快照、重连、正常关闭和零 Action 写端点。传入 `--report` 生成不含本机路径的制品摘要、版本、entry points 与 `site-packages` 来源清单；Workspace CI 使用同候选构建产物并上传 Phase 2 报告。[Phase 2 示例目录](examples/phase2/README.md)给出仓库外复制运行和跨进程 D12 验收命令。
 
 Phase 3 Resource Manager 提供独立配置与进程入口：`uv run --locked python -m resource_manager --config examples/resource_manager/mock.yaml [--ready-file <path>]`。示例配置与角色边界见 [Resource Manager 示例](examples/resource_manager/README.md)；服务自身不提供修改内存的调试端点，丢回复故障注入只在测试夹具中实现。
 

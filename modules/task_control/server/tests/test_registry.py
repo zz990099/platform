@@ -10,9 +10,9 @@ import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool, message, message_factory
 
 from builtin_tasks import MoveToTask
-from command_platform.contracts.v1 import compute_pb2
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2
+from command_platform.examples.v1 import compute_pb2
 from command_platform_sdk import ActionSpec
 from command_platform_sdk.platform.contract.v1 import options_pb2
 from task_control import TASK_PLUGIN_GROUP, TaskRegistry, TaskRegistryError
@@ -230,7 +230,7 @@ def test_registry_loads_installed_builtin_move_to_through_entry_points() -> None
     assert info.task_type == "move_to"
     assert info.display_name == "前往目标位置"
     assert info.description == "控制指定设备前往给定坐标"
-    assert info.params_type == "command_platform.tasks.v1.MoveToParams"
+    assert info.params_type == "command_platform.builtin_tasks.v1.MoveToParams"
     assert info.feedback_type == "command_platform.devices.v1.NavigateFeedback"
     assert info.result_type == "command_platform.devices.v1.NavigateResult"
 

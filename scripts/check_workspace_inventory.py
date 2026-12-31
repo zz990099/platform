@@ -23,16 +23,21 @@ ROOT = Path(__file__).resolve().parents[1]
 CURRENT_DISTRIBUTIONS = frozenset(
     {
         "command-platform-builtin-tasks",
+        "command-platform-builtin-task-contracts",
         "command-platform-action-utils",
-        "command-platform-contracts",
+        "command-platform-common-contracts",
+        "command-platform-device-contracts",
         "command-platform-device-devkit",
         "command-platform-device-manager",
+        "command-platform-example-contracts",
         "command-platform-mock-adapter",
+        "command-platform-resource-contracts",
         "command-platform-resource-manager",
         "command-platform-runtime",
         "command-platform-sdk",
         "command-platform-spatial",
         "command-platform-task-control",
+        "command-platform-task-contracts",
         "command-platform-task-devkit",
         "command-platform-web-gateway",
     }
@@ -45,6 +50,7 @@ REQUIRED_COVERAGE_MINIMUMS: dict[str, tuple[float, float, bool]] = {
     "runtime_support": (90.0, 85.0, True),
     "state_machine": (95.0, 95.0, True),
     "preemption": (95.0, 95.0, True),
+    "contract_bindings": (90.0, 85.0, True),
 }
 REQUIRED_PRECOMMIT_HOOKS = frozenset(
     {
@@ -302,7 +308,7 @@ def collect_inventory(root: Path) -> dict[str, object]:
                 and "__pycache__" not in path.parts
                 and not path.is_symlink()
             )
-            if not (package_path / "py.typed").is_file():
+            if not list(package_path.rglob("py.typed")):
                 raise WorkspaceInventoryError(f"{member} wheel package lacks py.typed: {package}")
             package_parts = Path(package).parts
             if len(package_parts) < 2 or package_parts[0] != "src":

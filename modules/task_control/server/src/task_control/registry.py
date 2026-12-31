@@ -14,7 +14,7 @@ from google.protobuf import message
 
 from command_platform.common.v1 import task_pb2
 from command_platform.tasks.v1 import task_control_pb2
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_sdk import ActionSpec, InvalidUidError, action_endpoints, validate_uid
 from task_devkit import TaskDefinition
 

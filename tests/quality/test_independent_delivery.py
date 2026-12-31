@@ -3,10 +3,18 @@
 from __future__ import annotations
 
 import ast
+import io
+import tarfile
 from pathlib import Path
 
 import pytest
-from scripts.check_contract_install import validate_standard_result
+from scripts.check_contract_install import (
+    EXPECTED_VERSION,
+    REQUIRED_ARCHIVE_MEMBERS,
+    REQUIRED_SDIST_PROTO_MEMBERS,
+    validate_archive,
+    validate_standard_result,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples" / "phase1"
@@ -42,6 +50,7 @@ def test_standard_example_depends_only_on_sdk_and_contracts() -> None:
     roots = _import_roots(path)
     assert "command_platform_sdk" in roots
     assert "command_platform" in roots
+    assert "command_platform_contracts" not in roots
     assert "command_platform_action_utils" not in roots
     assert "command_platform_spatial" not in roots
     assert "command_platform_utils" not in roots
@@ -57,6 +66,8 @@ def test_preemption_example_adds_action_utils_only_for_server() -> None:
     preemption = EXAMPLES / "preemptible_round_trip.py"
     roots = _import_roots(preemption)
     assert "command_platform_action_utils" in roots
+    assert "command_platform" in roots
+    assert "command_platform_contracts" not in roots
     assert "command_platform_spatial" not in roots
     assert "command_platform_utils" not in roots
     assert "tests" not in roots
@@ -66,6 +77,41 @@ def test_preemption_example_adds_action_utils_only_for_server() -> None:
     assert "SimpleActionServer" in preemption.read_text(encoding="utf-8")
     assert {"send_goal", "result"} <= _call_attributes(preemption)
     assert {"send_goal", "result"} <= _call_attributes(standard)
+
+
+def test_sdist_archive_must_include_contract_proto_sources(tmp_path: Path) -> None:
+    """Each contract sdist retains the complete Proto source for its domain."""
+    distribution = "command_platform_common_contracts"
+    archive_root = f"{distribution}-{EXPECTED_VERSION}"
+    members = {
+        f"{archive_root}/src/{member}" for member in REQUIRED_ARCHIVE_MEMBERS[distribution]
+    } | {f"{archive_root}/proto/{member}" for member in REQUIRED_SDIST_PROTO_MEMBERS[distribution]}
+
+    def write_archive(path: Path, names: set[str]) -> None:
+        with tarfile.open(path, "w:gz") as archive:
+            for name in sorted(names):
+                info = tarfile.TarInfo(name)
+                archive.addfile(info, io.BytesIO())
+
+    valid = tmp_path / "valid.tar.gz"
+    write_archive(valid, members)
+    validate_archive(valid, kind="sdist", distribution=distribution)
+
+    missing = tmp_path / "missing-proto.tar.gz"
+    write_archive(
+        missing,
+        {name for name in members if not name.endswith("/task.proto")},
+    )
+    with pytest.raises(RuntimeError, match=r"missing required Proto source .*task\.proto"):
+        validate_archive(missing, kind="sdist", distribution=distribution)
+
+    foreign = tmp_path / "foreign-domain.tar.gz"
+    write_archive(
+        foreign,
+        members | {f"{archive_root}/src/command_platform/devices/v1/device_pb2.py"},
+    )
+    with pytest.raises(RuntimeError, match="foreign contract namespace member"):
+        validate_archive(foreign, kind="sdist", distribution=distribution)
 
 
 def _standard_summary(feedback: list[int]) -> dict[str, object]:

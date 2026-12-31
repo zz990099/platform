@@ -9,8 +9,8 @@ from typing import Any, Protocol, cast
 import pytest
 from google.protobuf import descriptor_pb2, descriptor_pool, message, message_factory
 
-from command_platform.contracts.v1 import compute_pb2, ping_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform.examples.v1 import compute_pb2, ping_pb2
 from command_platform_sdk import ActionSpec, GoalContext, Outcome, ServiceSpec
 from device_devkit import (
     PLATFORM_RESERVED_UIDS,
@@ -326,7 +326,7 @@ def _compute_spec() -> ActionSpec[
     compute_pb2.ComputeResult,
 ]:
     dynamic_goal = _dynamic_message(
-        "command_platform.contracts.v1.ComputeGoal",
+        "command_platform.examples.v1.ComputeGoal",
         (("header", "TaskHeader"), ("device_id", "string")),
     )
     return ActionSpec(
@@ -339,7 +339,7 @@ def _compute_spec() -> ActionSpec[
 
 def _ping_spec() -> ServiceSpec[message.Message, ping_pb2.PingReply]:
     dynamic_request = _dynamic_message(
-        "command_platform.contracts.v1.PingRequest",
+        "command_platform.examples.v1.PingRequest",
         (("device_id", "string"),),
     )
     return ServiceSpec(PING_METHOD, dynamic_request, ping_pb2.PingReply)

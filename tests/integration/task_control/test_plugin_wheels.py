@@ -24,7 +24,8 @@ from task_control import TASK_PLUGIN_GROUP, TaskRegistry, TaskRegistryError
 pytestmark = pytest.mark.integration
 
 _PUBLIC_DEPENDENCIES = (
-    "command-platform-contracts==0.1.0",
+    "command-platform-builtin-task-contracts==0.1.0",
+    "command-platform-device-contracts==0.1.0",
     "command-platform-sdk==0.1.0",
     "command-platform-task-devkit==0.1.0",
 )
@@ -229,7 +230,7 @@ def _wheel_on_path(site_root: Path) -> Generator[None]:
 
 _NAVIGATE_IMPORTS = """\
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform_sdk import ActionSpec
 from task_devkit import TaskDefinition
 
@@ -301,7 +302,7 @@ def test_external_wheel_missing_task_header_fails_startup(
 ) -> None:
     """An external Goal without the standard TaskHeader field is rejected."""
     source = """\
-from command_platform.contracts.v1 import compute_pb2
+from command_platform.examples.v1 import compute_pb2
 from command_platform_sdk import ActionSpec
 from task_devkit import TaskDefinition
 

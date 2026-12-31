@@ -12,9 +12,10 @@ import pytest
 from google.protobuf import message
 
 import task_control.server as server_module
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_sdk import ActionSpec, Outcome, ServiceHandlerError, SubmissionUnknown
 from command_platform_sdk.platform.contract.v1 import action_pb2, error_pb2
 from task_control import (

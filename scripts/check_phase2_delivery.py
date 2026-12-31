@@ -36,7 +36,9 @@ from scripts.check_contract_install import (  # noqa: E402
 
 PHASE2_DISTRIBUTIONS = (
     "command_platform_sdk",
-    "command_platform_contracts",
+    "command_platform_common_contracts",
+    "command_platform_device_contracts",
+    "command_platform_resource_contracts",
     "command_platform_runtime",
     "command_platform_device_devkit",
     "command_platform_device_manager",
@@ -44,7 +46,8 @@ PHASE2_DISTRIBUTIONS = (
 )
 PLUGIN_DISTRIBUTIONS = (
     "command_platform_sdk",
-    "command_platform_contracts",
+    "command_platform_common_contracts",
+    "command_platform_device_contracts",
     "command_platform_device_devkit",
     "command_platform_mock_adapter",
 )
@@ -54,13 +57,20 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform_sdk/platform/contract/v1/action_pb2.pyi",
         "command_platform_sdk/platform/contract/v1/error_pb2.pyi",
     ),
-    "command_platform_contracts": (
-        "command_platform/py.typed",
+    "command_platform_common_contracts": (
+        "command_platform/common/py.typed",
+        "command_platform/common/v1/geometry_pb2.pyi",
+        "command_platform/common/v1/task_pb2.pyi",
+    ),
+    "command_platform_device_contracts": (
+        "command_platform/devices/py.typed",
         "command_platform/devices/v1/device_pb2.pyi",
         "command_platform/devices/v1/navigation_pb2.pyi",
+    ),
+    "command_platform_resource_contracts": (
+        "command_platform/resources/py.typed",
         "command_platform/resources/v1/resource_pb2.pyi",
-        "command_platform_contracts/resources/v1/bindings.py",
-        "command_platform_contracts/py.typed",
+        "command_platform/resources/v1/bindings.py",
     ),
     "command_platform_device_devkit": (
         "device_devkit/py.typed",
@@ -235,15 +245,17 @@ def validate_plugin_probe_result(summary: dict[str, object]) -> None:
         summary.get("module_origins"),
         "plugin module origins",
         expected_names={
-            "command_platform_contracts",
+            "common_geometry_pb2",
             "command_platform_sdk",
             "device_devkit",
+            "device_pb2",
             "mock_adapter",
         },
     )
     versions = require_mapping(summary.get("versions"), "plugin versions")
     for package in (
-        "command-platform-contracts",
+        "command-platform-common-contracts",
+        "command-platform-device-contracts",
         "command-platform-device-devkit",
         "command-platform-mock-adapter",
         "command-platform-sdk",
@@ -334,19 +346,23 @@ def validate_host_round_trip_result(summary: dict[str, object]) -> None:
         summary.get("module_origins"),
         "host module origins",
         expected_names={
-            "command_platform_contracts",
+            "common_geometry_pb2",
             "command_platform_sdk",
             "device_devkit",
             "device_manager",
+            "device_pb2",
             "mock_adapter",
+            "resource_pb2",
         },
     )
     versions = require_mapping(summary.get("versions"), "host versions")
     for package in (
-        "command-platform-contracts",
+        "command-platform-common-contracts",
+        "command-platform-device-contracts",
         "command-platform-device-devkit",
         "command-platform-device-manager",
         "command-platform-mock-adapter",
+        "command-platform-resource-contracts",
         "command-platform-sdk",
     ):
         if versions.get(package) != EXPECTED_VERSION:

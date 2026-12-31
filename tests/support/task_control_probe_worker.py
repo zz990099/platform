@@ -18,15 +18,16 @@ import zenoh
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     RESOURCE_SERVICE_BINDINGS,
     validate_get_resource_response,
 )
-from command_platform_contracts.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
+from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
 from command_platform_sdk import (
     Node,
     ServiceClient,
@@ -784,7 +785,7 @@ class _Probe:
             raise AssertionError(f"missing task types: {sorted(by_type)!r}")
         shared = by_type["shared_move"]
         if (
-            shared.params_type != "command_platform.tasks.v1.MoveToParams"
+            shared.params_type != "command_platform.builtin_tasks.v1.MoveToParams"
             or shared.feedback_type != "command_platform.devices.v1.NavigateFeedback"
             or shared.result_type != "command_platform.devices.v1.NavigateResult"
         ):
@@ -1306,8 +1307,16 @@ class _Probe:
             "steps": self._steps,
             "events": self._events,
             "versions": {
-                "command-platform-contracts": version("command-platform-contracts"),
+                "command-platform-builtin-task-contracts": version(
+                    "command-platform-builtin-task-contracts"
+                ),
+                "command-platform-common-contracts": version("command-platform-common-contracts"),
+                "command-platform-device-contracts": version("command-platform-device-contracts"),
+                "command-platform-resource-contracts": version(
+                    "command-platform-resource-contracts"
+                ),
                 "command-platform-sdk": version("command-platform-sdk"),
+                "command-platform-task-contracts": version("command-platform-task-contracts"),
                 "command-platform-task-control": version("command-platform-task-control"),
                 "command-platform-device-manager": version("command-platform-device-manager"),
                 "command-platform-resource-manager": version("command-platform-resource-manager"),

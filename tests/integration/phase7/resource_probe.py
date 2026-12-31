@@ -9,7 +9,7 @@ from dataclasses import dataclass
 import zenoh
 
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
+from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform_sdk import Node, ServiceClient, open_session
 from tests.support.phase6_site import SITE_ID
 

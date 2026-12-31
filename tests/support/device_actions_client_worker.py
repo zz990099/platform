@@ -18,7 +18,7 @@ import zenoh
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform_contracts.resources.v1.bindings import (
+from command_platform.resources.v1.bindings import (
     RESOURCE_SERVICE_BINDINGS,
     validate_acquire_response,
     validate_get_claim_response,
@@ -1115,9 +1115,11 @@ async def _run(endpoint: str, scenario: Scenario, control_dir: Path) -> dict[str
         "scenario": scenario,
         "site_id": SITE_ID,
         "versions": {
-            "command-platform-contracts": version("command-platform-contracts"),
+            "command-platform-common-contracts": version("command-platform-common-contracts"),
+            "command-platform-device-contracts": version("command-platform-device-contracts"),
             "command-platform-device-manager": version("command-platform-device-manager"),
             "command-platform-mock-adapter": version("command-platform-mock-adapter"),
+            "command-platform-resource-contracts": version("command-platform-resource-contracts"),
             "command-platform-resource-manager": version("command-platform-resource-manager"),
             "command-platform-sdk": version("command-platform-sdk"),
         },

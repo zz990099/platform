@@ -12,10 +12,11 @@ from typing import Any, cast
 import pytest
 from google.protobuf import any_pb2, duration_pb2, timestamp_pb2
 
+from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform.resources.v1 import resource_pb2
-from command_platform.tasks.v1 import move_to_pb2, task_control_pb2, task_pb2
+from command_platform.tasks.v1 import task_control_pb2, task_pb2
 from command_platform_sdk.platform.contract.v1 import action_pb2
 from web_gateway.codec import (
     CodecError,
@@ -178,7 +179,7 @@ def test_move_to_submit_request_matches_p5_generated_message() -> None:
         params=_pack_message(_move_to_params()),
     )
     assert actual == expected
-    assert actual.params.TypeName() == "command_platform.tasks.v1.MoveToParams"
+    assert actual.params.TypeName() == "command_platform.builtin_tasks.v1.MoveToParams"
     assert codec.decode_any(actual.params) == raw_request["params"]
     assert codec.message_to_json(_move_to_params()) == raw_request["params"]
 
@@ -257,7 +258,9 @@ def test_submit_request_rejects_invalid_payloads_and_catalog_conditions() -> Non
     original = _task_type_infos()[0]
     copied_catalog = codec.task_type_catalog([original])
     original.params_type = "mutated.Type"
-    assert copied_catalog.task_types[0].params_type == "command_platform.tasks.v1.MoveToParams"
+    assert (
+        copied_catalog.task_types[0].params_type == "command_platform.builtin_tasks.v1.MoveToParams"
+    )
 
 
 def test_strict_json_parsing_rejects_nonfinite_duplicates_and_non_objects() -> None:
@@ -310,7 +313,7 @@ def test_any_pack_unpack_success_and_readable_diagnostics() -> None:
     assert unavailable.value.code == "PAYLOAD_TYPE_UNAVAILABLE"
 
     malformed = any_pb2.Any(
-        type_url="type.googleapis.com/command_platform.tasks.v1.MoveToParams",
+        type_url="type.googleapis.com/command_platform.builtin_tasks.v1.MoveToParams",
         value=b"\xff",
     )
     with pytest.raises(CodecError, match="bytes could not be decoded") as bad_bytes:
@@ -327,7 +330,7 @@ def test_message_registry_is_fixed_and_rejects_duplicates() -> None:
     """P6-01: only explicitly installed business payload classes are resolvable."""
     registry = MessageRegistry()
     for full_name in (
-        "command_platform.tasks.v1.MoveToParams",
+        "command_platform.builtin_tasks.v1.MoveToParams",
         "command_platform.devices.v1.NavigateFeedback",
         "command_platform.devices.v1.NavigateResult",
     ):
