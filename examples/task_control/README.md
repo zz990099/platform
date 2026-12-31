@@ -39,4 +39,4 @@ uv run --locked python scripts/check_task_plugin_delivery.py \
 
 交付检查会在仓库外分别建立仅插件和宿主两个隔离 venv：仅插件环境必须没有 Task Control、Device Manager、Resource Manager 或 Mock 依赖；宿主环境通过同一插件 wheel 的 entry points 加载两个定义，并确认同一 Action UID 只有一个已校验契约。
 
-相关设计与记录见 [Task Control 设计](../../docs/design/1.5.task-control.md) 与 [Phase 5 实施记录](../../docs/records/phase5/5.phase5-record.md)。
+相关设计与记录见 [Task Control 设计](../../docs/stage1/design/05.task-control.md) 与 [Phase 5 实施记录](../../docs/stage1/records/phase5/05.phase5-record.md)。

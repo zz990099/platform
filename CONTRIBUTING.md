@@ -1,6 +1,6 @@
 # 开发与协作入口
 
-本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。
+本仓库采用公开单仓。协作、GitHub MCP、SSH、PR 审查与合并规则以 [AGENTS.md](AGENTS.md) 为准，设计与验收以 [docs/README.md](docs/README.md) 为准。本文命令与包路径描述当前 Stage 1 实现。Stage 2 的设计已冻结，完整方案见 [阶段索引](docs/stage2/README.md)、[实施路线](docs/stage2/00.roadmap.md) 与[联合自审](docs/stage2/records/reviews/21.phase8-implementation-joint-review.md)。开工前先核实文档已合入实际 main、当前 CI、用户明确授权、对应 Phase 门禁；从 [Phase 0 实施方案](docs/stage2/implementation/00.phase0-repository-restructure.md) 开始，最终按 [Phase 8 实施方案](docs/stage2/implementation/08.phase8-reliability-and-delivery.md) 收口。未获得开工授权时只做文档或无外部副作用的设计验证。Phase 0 实际迁移时按切片同步更新本文和实际检查入口，不提前将目标目录当作现状。
 
 ## 本地环境
 
@@ -21,7 +21,7 @@ uv sync --all-packages --locked
 
 - `sdk/`：通信 SDK，仅依赖 Zenoh 与 Protobuf，不依赖 `utils/` 或业务内部包。
 - `contracts/`：公开契约与标准生成物，可依赖 SDK 的公共 `platform.contract.v1` Proto 定义，不依赖 `utils/`、业务服务或 Core。
-- `runtime_support/`：四个应用共用的站点本地接纳与关闭控制、日志和指标包，仅依赖 Python 标准库。SDK、公共契约、utils 与插件不依赖该包，见[交付设计](docs/design/1.9.mock-delivery.md)。
+- `runtime_support/`：四个应用共用的站点本地接纳与关闭控制、日志和指标包，仅依赖 Python 标准库。SDK、公共契约、utils 与插件不依赖该包，见[交付设计](docs/stage1/design/09.mock-delivery.md)。
 - `utils/`：建立在 SDK 与公共 contracts 之上的平台工具，包含静态 `FrameGraph`，不依赖 runtime、DevKit、Mock、Core 或业务服务。
 - `device_devkit/`：公开设备插件接口包，仅依赖 SDK 与公共 contracts，不依赖 Device Manager Core 或具体 Mock。
 - `device_manager/`：Device Manager Core，可依赖 SDK、公共 contracts、Device DevKit、runtime_support 及 PyYAML，不依赖具体 Mock 实现。
@@ -37,23 +37,35 @@ uv sync --all-packages --locked
 
 ## 验证入口
 
+在同一 Bash 会话中设置本次实际评审的完整 `BASE_SHA`。`buf-contracts` hook 不传位置参数，因此导出同值 `BASE_REF`，使 pre-commit、直接契约检查和覆盖率使用同一基线。普通验证拒绝非空 `BASE_PROTO_DIR`（其优先级高于位置参数和 `BASE_REF`），先确认并清除继承值再执行。仅在明确授权的专项离线比较（如 [Stage 2 Phase 0 §5.2](docs/stage2/implementation/00.phase0-repository-restructure.md) 的一次性迁移验证）中，单独传入已核实的基线目录；不替代常规验证。
+
 ```bash
 set -euo pipefail
+: "${BASE_SHA:?set actual reviewed base SHA}"
+git rev-parse --verify "${BASE_SHA}^{commit}"
+if [[ -n "${BASE_PROTO_DIR:-}" ]]; then
+  printf '%s\n' 'Unexpected BASE_PROTO_DIR; unset it before normal validation.' >&2
+  exit 1
+fi
+export BASE_REF="$BASE_SHA"
 uv sync --all-packages --locked
-uv sync --all-packages --locked
-uv build --all-packages --out-dir .artifacts/phase1/dist
+mkdir -p .artifacts
+DIST_DIR="$(mktemp -d "$PWD/.artifacts/verify.XXXXXXXX")"
+uv build --all-packages --out-dir "$DIST_DIR"
 git diff --exit-code -- uv.lock
 uv run --locked pre-commit validate-config
 uv run --locked pre-commit run --all-files --show-diff-on-failure
 uv run --locked python scripts/check_negative_gates.py
-uv run --locked python scripts/check_protos.py origin/main
+uv run --locked python scripts/check_protos.py "$BASE_SHA"
 uv run --locked python scripts/check_contract_type_gates.py
 uv run --locked python scripts/check_contract_install.py \
-  --dist-dir .artifacts/phase1/dist
+  --dist-dir "$DIST_DIR"
 uv run --locked python scripts/check_phase2_delivery.py \
-  --dist-dir .artifacts/phase1/dist
+  --dist-dir "$DIST_DIR"
+uv run --locked python scripts/check_task_plugin_delivery.py \
+  --dist-dir "$DIST_DIR"
 uv run --locked pytest -q web_gateway/tests tests/integration/web_gateway
-bash scripts/run_coverage_checks.sh origin/main
+bash scripts/run_coverage_checks.sh "$BASE_SHA"
 python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
 ```
@@ -65,11 +77,11 @@ docker compose -f infra/router/compose.yaml config --quiet
 
 覆盖率策略定义在 [coverage-policy.json](coverage-policy.json)，检查器为 `scripts/check_coverage.py`。`scripts/run_coverage_checks.sh` 收集并合并 pytest 及其 Python 子进程的覆盖率，生成 JUnit、JSON、XML 与门禁摘要。
 
-`buf.yaml` 管理 `sdk/proto` 与 `contracts/proto` 两个模块，`buf.gen.yaml` 用 `protoc_builtin` 调用标准 Python 与 pyi 生成器。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
+`buf.yaml` 当前管理 `sdk/proto`、`contracts/proto` 与 `adapters/mock/proto` 三个模块，`buf.gen.yaml` 用 `protoc_builtin` 调用标准 Python 与 pyi 生成器。生成物 `*_pb2.py`、`*_pb2.pyi` 必须提交且不得手改，不进入 Ruff 或覆盖率；`scripts/check_protos.py` 会在临时目录重新生成并逐文件比对，再执行 Buf breaking 与自定义 Action 选项兼容检查。目标分支尚无 Proto 时，仅使用 `tests/fixtures/proto/phase1-initial` 作为首个固定基线。
 
 `Node` 接收一个共享原生 Zenoh Session，绝不关闭调用方 Session；其 `create_publisher` / `create_subscription` 资源按创建顺序登记并在关闭时逆序释放。UID 校验不修改输入，拒绝空值、通配符和尾斜杠；Action 端点固定为 `submit`、`cancel`、`get_result`、`feedback`、`status`。订阅回调由原生线程写入有界队列，再合并唤醒 asyncio 事件循环；队列与单条消息上限属于内部保护。
 
-Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求和正常回复使用生成类型与版本化 Query/Reply `attachment` 核对契约全名；原生错误回复走结构化 Error。客户端有界收集原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。wire 格式及错误映射见[SDK 设计 §4.2](docs/design/1.1.phase1-design.md)。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
+Service 客户端通过 `node.create_client(uid, spec)` 并使用 `await client.call(request, timeout=...)` 发起一元请求；Service 服务端通过 `node.create_service(uid, spec, handler, capacity=...)` 注册异步 handler。请求和正常回复使用生成类型与版本化 Query/Reply `attachment` 核对契约全名；原生错误回复走结构化 Error。客户端有界收集原生可见回复并区分唯一成功、明确拒绝、无匹配服务、超时/结果不明、多回复与协议错误，不自动重发写请求。wire 格式及错误映射见[SDK 设计 §4.2](docs/stage1/design/01.phase1-communication-sdk.md)。服务端默认每服务 64 个并发 handler，容量耗尽回 BUSY，handler 异常或返回错型回 INTERNAL；Node 改用 `AsyncExitStack` 管理 Service/Client 等异步资源，关闭时取消并回收在途 Query。
 
 LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscription(uid, MessageType, callback)`；需要按 Goal ID 分发时使用 `LiveRouter(node, uid, MessageType, key)`，通过 `register(key, callback)` / `unregister(key)` 管理临时同步路由，未登记键直接丢弃并计数，不保留历史或最新值。订阅回调入口为单一有界队列，容量和单条大小属于 Node 内部保护；满时逐出最旧项并计数，`Publisher.close()` / `Subscription.close()` 可重复调用，关闭后不再派发迟到回调。反馈和状态应分别使用独立共享通道，不按 Goal 创建端点。
 
@@ -81,7 +93,7 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 ## Web Gateway
 
-`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。真实 Uvicorn 进程依赖锁定的 `websockets==17.4` 提供 WebSocket 协议实现。
+`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；后续 PR #62 增补按 request_id 的只读核实 `/api/v1/tasks/by-request/{request_id}`，不得重投；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。真实 Uvicorn 进程依赖锁定的 `websockets==17.4` 提供 WebSocket 协议实现。
 
 ## Web 工作台
 
@@ -93,7 +105,7 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 P6-08 的三设备真实站点由 `tests/integration/phase6/` 驱动：测试夹具建立隔离 Router 与真实 Resource Manager、Device Manager、Task Control、Uvicorn Gateway，并以 `vite preview` 托管 `web/dist` 后通过同源代理运行 `web/e2e-real/`。入口为 `uv run --locked pytest -q tests/integration/phase6`（需先完成 Web 依赖安装；夹具会在会话内构建静态产物）。真实浏览器配置独立于 `playwright.config.ts`，测试通过显式文件屏障和虚拟时钟推进，不修改生产代码以暴露测试入口。
 
-P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 tests/integration/phase6/test_two_page_metrics.py`。故障 worker 的 `--faults` 行为、结果调用/取消拒绝标记和 Gateway 队列采样都只存在于测试目录；单/双页面查询、并发和响应时间由浏览器网络层测量，G01–G08 与 W01–W12 的证据索引位于 [Phase 6 实施记录](docs/records/phase6/6.phase6-record.md)，可复现启动/退出顺序见 [Phase 6 示例](examples/phase6/README.md)。
+P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 tests/integration/phase6/test_two_page_metrics.py`。故障 worker 的 `--faults` 行为、结果调用/取消拒绝标记和 Gateway 队列采样都只存在于测试目录；单/双页面查询、并发和响应时间由浏览器网络层测量，G01–G08 与 W01–W12 的证据索引位于 [Phase 6 实施记录](docs/stage1/records/phase6/06.phase6-record.md)，可复现启动/退出顺序见 [Phase 6 示例](examples/phase6/README.md)。
 
 ## 独立交付与示例
 

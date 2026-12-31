@@ -51,4 +51,4 @@ python preemptible_round_trip.py --endpoint tcp/127.0.0.1:7447
 
 仓库的 `scripts/check_contract_install.py` 会在仓库外临时目录创建隔离虚拟环境，清空 `PYTHONPATH`，校验三包 wheel/sdist 的 `py.typed` 与生成 `*.pyi`，依次运行上述两个示例，并输出不含本机绝对路径的制品 SHA-256 与模块来源清单。
 
-示例使用单用户、内存运行态和 Mock 计算；不包含重启恢复、持久化、自动发布、真实设备连接、复杂调度或前端插件。范围边界见[延期清单](../../docs/design/1.2.deferred.md)，协议与接口见[Phase 1 设计](../../docs/design/1.1.phase1-design.md)。
+示例使用单用户、内存运行态和 Mock 计算；不包含重启恢复、持久化、自动发布、真实设备连接、复杂调度或前端插件。范围边界见[延期清单](../../docs/stage1/design/02.deferred.md)，协议与接口见[Phase 1 设计](../../docs/stage1/design/01.phase1-communication-sdk.md)。
