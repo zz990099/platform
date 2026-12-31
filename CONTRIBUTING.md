@@ -81,6 +81,8 @@ python3 scripts/check_docs.py
 docker compose -f infra/router/compose.yaml config --quiet
 ```
 
+交付镜像的 A7-10 长测使用独立、不可修改的离线包副本，入口和固定 3600 秒时限见 [Phase 8 验收说明](tests/integration/phase8/README.md#交付镜像-a7-10-连续长测)。该入口不属于常规覆盖率作业，不得缩短时间、拼接短跑或在运行镜像中加入测试控制接口。
+
 隔离 Router 配置位于 [infra/router/compose.yaml](infra/router/compose.yaml)，默认仅绑定宿主机回环地址。
 `tests/conftest.py` 的 `isolated_router` 优先使用 `ZENOHD_BIN` 或本地 `.artifacts/toolchain/zenohd/bin/zenohd`，否则启动独立 Compose 项目；可用 `ROUTER_BACKEND=compose` 强制验证容器后端。`isolated_client` 与 `isolated_server` 分别启动独立 worker 进程，使用显式就绪文件确认已连接 Router，并在夹具退出时回收进程与临时目录。
 
@@ -104,7 +106,7 @@ LIVE 使用 `node.create_publisher(uid, MessageType)` 与 `node.create_subscript
 
 ## Web Gateway
 
-`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；后续 PR #62 增补按 request_id 的只读核实 `/api/v1/tasks/by-request/{request_id}`，不得重投；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。真实 Uvicorn 进程依赖锁定的 `websockets==17.4` 提供 WebSocket 协议实现。
+`uv run --locked python -m web_gateway --config examples/web_gateway/mock.yaml` 启动单 Worker FastAPI/Uvicorn 进程。Gateway YAML 包含 `site_id`、`router.endpoint`、`frames_file`、`device_queries.{max_concurrency,single_timeout_ms,total_timeout_ms}` 与 `websocket.queue_capacity`；相对 `frames_file` 以配置文件目录为基准。启动时固定创建一个 Node、8 个 ServiceClient 与 2 个 LIVE Subscription，不创建 ActionClient。P6-02 提供 `/api/v1/frames`、`/api/v1/devices` 与 `/api/v1/devices/{device_id}`；设备聚合共享并发上限与每轮总期限，单项失败保留其他设备并以 `state_error`、`UNKNOWN`/`resource_error` 表达，目录不可用返回结构化错误。P6-03 新增 `/api/v1/task-types`、`/api/v1/tasks`、`/api/v1/tasks/{task_id}`、取消和显式结果刷新路由：提交先按 `tasks/list_types` 与本地公共契约严格编码 `Any`，单次调用不重发；后续 PR #62 增补按 request_id 的只读核实 `/api/v1/tasks/by-request/{request_id}`，不得重投；普通详情固定 `refresh_result=false`，显式刷新固定 `true`；FastAPI/SDK 错误统一返回 `code`、`message` 和按需 `field`，TaskInfo 中的 `FAILED`/UNKNOWN 保持正常 200/202 状态。P6-04 提供 `WS /api/v1/events`：先发 `ready`，再广播 `device.state`/`task.state`；每连接有界队列与独立发送协程，慢连接满队只关闭自身，迟到回调不重建队列，重连不重放历史。生产 `WebSocketHub` 在进程指标中导出连接数、当前待发帧、发送任务数及启动以来队列峰值，供真实镜像长测核对清退；该观测只读，不增加测试控制端点。真实 Uvicorn 进程依赖锁定的 `websockets==17.4` 提供 WebSocket 协议实现。
 
 ## Web 工作台
 

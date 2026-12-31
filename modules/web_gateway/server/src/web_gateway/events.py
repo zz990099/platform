@@ -77,6 +77,7 @@ class WebSocketHub:
         self._loop_thread_id = threading.get_ident()
         self._connections: set[_Connection] = set()
         self._closed = False
+        self._max_queue_depth = 0
 
     @property
     def is_closed(self) -> bool:
@@ -119,12 +120,12 @@ class WebSocketHub:
         connection = _Connection(websocket=websocket, queue=queue)
         connection.serve_task = asyncio.current_task()
         self._connections.add(connection)
-        self._update_connection_gauge()
         sender_task = asyncio.create_task(
             self._sender_loop(connection),
             name="gateway-ws-sender",
         )
         connection.sender_task = sender_task
+        self._update_runtime_metrics()
         receiver_task = asyncio.create_task(
             self._receiver_loop(websocket),
             name="gateway-ws-receiver",
@@ -145,7 +146,7 @@ class WebSocketHub:
         finally:
             connection.closed = True
             self._connections.discard(connection)
-            self._update_connection_gauge()
+            self._update_runtime_metrics()
             await self._stop_task(sender_task)
             await self._stop_task(receiver_task)
 
@@ -156,7 +157,7 @@ class WebSocketHub:
         self._closed = True
         connections = list(self._connections)
         self._connections.clear()
-        self._update_connection_gauge()
+        self._update_runtime_metrics()
         current = asyncio.current_task()
         tasks: list[asyncio.Task[None]] = []
         for connection in connections:
@@ -176,6 +177,7 @@ class WebSocketHub:
         if self._closed or not self._connections:
             return
         payload = event.model_dump_json(exclude_none=True)
+        published = False
         for connection in tuple(self._connections):
             if connection.closed:
                 continue
@@ -189,13 +191,16 @@ class WebSocketHub:
                     self._overflow_connection(connection)
                 continue
             connection.queue.put_nowait(payload)
+            published = True
+        if published:
+            self._update_runtime_metrics()
 
     def _overflow_connection(self, connection: _Connection) -> None:
         connection.closed = True
         if connection.closing_code is None:
             connection.closing_code = _TRY_AGAIN_CODE
         self._connections.discard(connection)
-        self._update_connection_gauge()
+        self._update_runtime_metrics()
         sender = connection.sender_task
         current = asyncio.current_task()
         if sender is not None and sender is not current and not sender.done():
@@ -208,6 +213,7 @@ class WebSocketHub:
                 payload = await connection.queue.get()
                 if first_frame:
                     connection.ready_dequeued = True
+                self._update_runtime_metrics()
                 await connection.websocket.send_text(payload)
                 if first_frame:
                     connection.ready_delivered = True
@@ -247,13 +253,42 @@ class WebSocketHub:
         except Exception as exc:
             _LOGGER.debug("WebSocket close failed: %s", exc)
 
-    def _update_connection_gauge(self) -> None:
-        if self._metrics is not None:
-            self._metrics.set(
-                "command_platform_gateway_websocket_connections",
-                len(self._connections),
-                help="Current WebSocket connections held by the Web Gateway",
-            )
+    @staticmethod
+    def _business_queue_depth(connection: _Connection) -> int:
+        reserved_ready = 0 if connection.ready_dequeued else 1
+        return max(0, connection.queue.qsize() - reserved_ready)
+
+    def _update_runtime_metrics(self) -> None:
+        if self._metrics is None:
+            return
+        connections = tuple(self._connections)
+        depths = tuple(self._business_queue_depth(connection) for connection in connections)
+        self._max_queue_depth = max(self._max_queue_depth, max(depths, default=0))
+        open_senders = sum(
+            1
+            for connection in connections
+            if connection.sender_task is not None and not connection.sender_task.done()
+        )
+        self._metrics.set(
+            "command_platform_gateway_websocket_connections",
+            len(connections),
+            help="Current WebSocket connections held by the Web Gateway",
+        )
+        self._metrics.set(
+            "command_platform_gateway_websocket_queued_frames",
+            sum(depths),
+            help="Current queued WebSocket broadcast frames across Gateway connections",
+        )
+        self._metrics.set(
+            "command_platform_gateway_websocket_sender_tasks",
+            open_senders,
+            help="Open WebSocket sender tasks held by the Web Gateway",
+        )
+        self._metrics.set(
+            "command_platform_gateway_websocket_max_queue_depth",
+            self._max_queue_depth,
+            help="Maximum WebSocket broadcast queue depth observed by the Web Gateway",
+        )
 
 
 __all__ = ["PublishedEvent", "WebSocketHub", "WebSocketLike"]

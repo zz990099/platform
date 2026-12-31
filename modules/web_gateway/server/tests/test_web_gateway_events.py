@@ -114,17 +114,59 @@ def test_websocket_hub_requires_positive_queue_capacity() -> None:
 
 @pytest.mark.asyncio
 async def test_websocket_hub_tracks_connection_gauge() -> None:
-    """The internal metric follows accepted, overflowing, and closed connections."""
+    """The internal metrics follow accepted, active, and closed connections."""
     metrics = MetricsRegistry()
     hub = WebSocketHub(queue_capacity=4, metrics=metrics)
     assert metrics.get("command_platform_gateway_websocket_connections") is None
+    assert metrics.get("command_platform_gateway_websocket_queued_frames") is None
+    assert metrics.get("command_platform_gateway_websocket_sender_tasks") is None
+    assert metrics.get("command_platform_gateway_websocket_max_queue_depth") is None
     websocket = FakeWebSocket()
     task = asyncio.create_task(hub.serve(websocket))
     await _wait_sent(websocket, 1)
     assert metrics.get("command_platform_gateway_websocket_connections") == 1.0
+    assert metrics.get("command_platform_gateway_websocket_queued_frames") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_sender_tasks") == 1.0
+    assert metrics.get("command_platform_gateway_websocket_max_queue_depth") == 0.0
+
+    hub.publish(DEVICE_EVENT)
+    await _wait_sent(websocket, 2)
+    assert metrics.get("command_platform_gateway_websocket_queued_frames") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_max_queue_depth") == 1.0
+
     websocket.disconnect.set()
     await asyncio.wait_for(task, timeout=2.0)
     assert metrics.get("command_platform_gateway_websocket_connections") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_queued_frames") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_sender_tasks") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_max_queue_depth") == 1.0
+
+
+@pytest.mark.asyncio
+async def test_websocket_hub_queue_metrics_are_bounded_and_reset_on_overflow() -> None:
+    """Queue depth metrics expose bounded pressure and return to zero on isolation."""
+    metrics = MetricsRegistry()
+    hub = WebSocketHub(queue_capacity=2, metrics=metrics)
+    websocket = FakeWebSocket(pause_after=1)
+    task = asyncio.create_task(hub.serve(websocket))
+    await _wait_sent(websocket, 1)
+
+    hub.publish(DEVICE_EVENT)
+    await asyncio.wait_for(websocket.paused_started.wait(), timeout=2.0)
+    hub.publish(DEVICE_EVENT)
+    hub.publish(DEVICE_EVENT)
+    assert metrics.get("command_platform_gateway_websocket_connections") == 1.0
+    assert metrics.get("command_platform_gateway_websocket_queued_frames") == 2.0
+    assert metrics.get("command_platform_gateway_websocket_sender_tasks") == 1.0
+    assert metrics.get("command_platform_gateway_websocket_max_queue_depth") == 2.0
+
+    hub.publish(DEVICE_EVENT)
+    await asyncio.wait_for(task, timeout=2.0)
+    assert websocket.close_codes == [1013]
+    assert metrics.get("command_platform_gateway_websocket_connections") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_queued_frames") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_sender_tasks") == 0.0
+    assert metrics.get("command_platform_gateway_websocket_max_queue_depth") == 2.0
 
 
 @pytest.mark.asyncio
