@@ -69,7 +69,7 @@ def verify_type_gate(temp_root: Path) -> None:
 
 
 def verify_import_gate(temp_root: Path) -> None:
-    """Confirm the boundary checker rejects an SDK import of utils."""
+    """Confirm the boundary checker rejects an SDK import of action utilities."""
     import_root = temp_root / "import_project"
     (import_root / "pyproject.toml").parent.mkdir(parents=True)
     (import_root / "pyproject.toml").write_text(
@@ -87,7 +87,7 @@ def verify_import_gate(temp_root: Path) -> None:
     )
     source = import_root / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad_import.py"
     source.parent.mkdir(parents=True)
-    source.write_text("import command_platform_utils\n", encoding="utf-8")
+    source.write_text("import command_platform_action_utils\n", encoding="utf-8")
     result = run(
         [
             sys.executable,
@@ -98,7 +98,10 @@ def verify_import_gate(temp_root: Path) -> None:
         temp_root,
     )
     output = result.stdout + result.stderr
-    if result.returncode == 0 or "forbidden import root 'command_platform_utils'" not in output:
+    if (
+        result.returncode == 0
+        or "forbidden import root 'command_platform_action_utils'" not in output
+    ):
         raise RuntimeError(f"E03 import-boundary negative was not rejected as expected:\n{output}")
     print("E03 import-boundary negative rejected as expected.")
 

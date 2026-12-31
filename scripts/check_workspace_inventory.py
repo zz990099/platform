@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CURRENT_DISTRIBUTIONS = frozenset(
     {
         "command-platform-builtin-tasks",
+        "command-platform-action-utils",
         "command-platform-contracts",
         "command-platform-device-devkit",
         "command-platform-device-manager",
@@ -30,16 +31,17 @@ CURRENT_DISTRIBUTIONS = frozenset(
         "command-platform-resource-manager",
         "command-platform-runtime",
         "command-platform-sdk",
+        "command-platform-spatial",
         "command-platform-task-control",
         "command-platform-task-devkit",
-        "command-platform-utils",
         "command-platform-web-gateway",
     }
 )
 EXTERNAL_TRACKED_PROJECTS = frozenset({"examples/task_control/example_plugin/pyproject.toml"})
 REQUIRED_COVERAGE_MINIMUMS: dict[str, tuple[float, float, bool]] = {
     "sdk": (90.0, 85.0, True),
-    "utils": (90.0, 85.0, True),
+    "action_utils": (90.0, 85.0, True),
+    "spatial": (90.0, 85.0, True),
     "runtime_support": (90.0, 85.0, True),
     "state_machine": (95.0, 95.0, True),
     "preemption": (95.0, 95.0, True),

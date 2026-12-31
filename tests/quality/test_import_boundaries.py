@@ -11,11 +11,13 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "check_import_boundaries.py"
 FORBIDDEN_SAMPLE = """\
-import command_platform_utils
+import command_platform_action_utils
 """
 MEMBER_DISTRIBUTIONS = {
     "contracts": "command-platform-contracts",
     "middleware/sdk": "command-platform-sdk",
+    "middleware/utils": "command-platform-action-utils",
+    "modules/common/spatial": "command-platform-spatial",
     "modules/device_manager/adapters/mock": "command-platform-mock-adapter",
     "modules/device_manager/devkit": "command-platform-device-devkit",
     "modules/device_manager/server": "command-platform-device-manager",
@@ -65,15 +67,90 @@ def test_real_workspace_passes_boundary_check() -> None:
     assert "Import boundary checks passed" in result.stdout
 
 
-def test_sdk_importing_utils_is_rejected(tmp_path: Path) -> None:
-    """A negative sample proves the boundary checker catches reversals."""
+def test_sdk_importing_action_utils_is_rejected(tmp_path: Path) -> None:
+    """The SDK remains independent from higher-level Action utilities."""
     source_file = tmp_path / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad.py"
     source_file.parent.mkdir(parents=True)
     source_file.write_text(FORBIDDEN_SAMPLE, encoding="utf-8")
 
     result = run_script(tmp_path, source_file)
     assert result.returncode == 1
+    assert "forbidden import root 'command_platform_action_utils'" in result.stderr
+
+
+def test_sdk_importing_legacy_utils_is_rejected(tmp_path: Path) -> None:
+    """The removed aggregate utility root cannot reappear in middleware."""
+    source_file = tmp_path / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import command_platform_utils\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
     assert "forbidden import root 'command_platform_utils'" in result.stderr
+
+
+def test_sdk_importing_spatial_is_rejected(tmp_path: Path) -> None:
+    """The SDK remains independent from spatial utilities."""
+    source_file = tmp_path / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import command_platform_spatial\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform_spatial'" in result.stderr
+
+
+def test_action_utils_importing_sdk_is_allowed(tmp_path: Path) -> None:
+    """Action utilities may build on the public SDK."""
+    source_file = (
+        tmp_path / "middleware" / "utils" / "src" / "command_platform_action_utils" / "good.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("from command_platform_sdk import Node\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 0, result.stderr
+
+
+def test_action_utils_importing_contracts_is_rejected(tmp_path: Path) -> None:
+    """Action utilities must not acquire contracts or business dependencies."""
+    source_file = (
+        tmp_path / "middleware" / "utils" / "src" / "command_platform_action_utils" / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("from command_platform.common.v1 import task_pb2\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform'" in result.stderr
+
+
+def test_spatial_importing_common_contracts_is_allowed(tmp_path: Path) -> None:
+    """Spatial utilities may use common geometry contracts."""
+    source_file = (
+        tmp_path / "modules" / "common" / "spatial" / "src" / "command_platform_spatial" / "good.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.common.v1 import geometry_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 0, result.stderr
+
+
+def test_spatial_importing_sdk_is_rejected(tmp_path: Path) -> None:
+    """Spatial utilities do not depend directly on the SDK."""
+    source_file = (
+        tmp_path / "modules" / "common" / "spatial" / "src" / "command_platform_spatial" / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import command_platform_sdk\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform_sdk'" in result.stderr
 
 
 def test_contracts_importing_public_sdk_protocol_is_allowed(tmp_path: Path) -> None:
@@ -245,17 +322,17 @@ def test_builtin_tasks_importing_task_devkit_is_allowed(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_resource_manager_importing_utils_is_rejected(tmp_path: Path) -> None:
-    """Resource Manager cannot depend on platform utility or device packages."""
+def test_resource_manager_importing_spatial_is_rejected(tmp_path: Path) -> None:
+    """Resource Manager cannot depend on spatial or device packages."""
     source_file = (
         tmp_path / "modules" / "resource_manager" / "server" / "src" / "resource_manager" / "bad.py"
     )
     source_file.parent.mkdir(parents=True)
-    source_file.write_text("from command_platform_utils import FrameGraph\n", encoding="utf-8")
+    source_file.write_text("from command_platform_spatial import FrameGraph\n", encoding="utf-8")
 
     result = run_script(tmp_path, source_file)
     assert result.returncode == 1
-    assert "forbidden import root 'command_platform_utils'" in result.stderr
+    assert "forbidden import root 'command_platform_spatial'" in result.stderr
 
 
 def test_service_runtime_support_package_is_allowed(tmp_path: Path) -> None:
@@ -311,7 +388,7 @@ def test_resource_manager_importing_contracts_and_sdk_is_allowed(tmp_path: Path)
 
 
 def test_web_gateway_importing_service_core_is_rejected(tmp_path: Path) -> None:
-    """Gateway depends only on public contracts, SDK, utils, and generic Web libraries."""
+    """Gateway depends only on public contracts, SDK, spatial, and generic Web libraries."""
     source_file = tmp_path / "modules" / "web_gateway" / "server" / "src" / "web_gateway" / "bad.py"
     source_file.parent.mkdir(parents=True)
     source_file.write_text("import task_control\n", encoding="utf-8")
@@ -322,20 +399,31 @@ def test_web_gateway_importing_service_core_is_rejected(tmp_path: Path) -> None:
 
 
 def test_web_gateway_importing_public_packages_is_allowed(tmp_path: Path) -> None:
-    """Gateway may use the public SDK, contracts, and static utilities."""
+    """Gateway may use the public SDK, contracts, and spatial utilities."""
     source_file = (
         tmp_path / "modules" / "web_gateway" / "server" / "src" / "web_gateway" / "good.py"
     )
     source_file.parent.mkdir(parents=True)
     source_file.write_text(
         "from command_platform.resources.v1 import resource_pb2\n"
-        "from command_platform_utils import FrameGraph\n"
+        "from command_platform_spatial import FrameGraph\n"
         "from command_platform_sdk import Node, ServiceClient\n",
         encoding="utf-8",
     )
 
     result = run_script(tmp_path, source_file)
     assert result.returncode == 0, result.stderr
+
+
+def test_web_gateway_importing_action_utils_is_rejected(tmp_path: Path) -> None:
+    """Gateway must not acquire server-side Action utilities."""
+    source_file = tmp_path / "modules" / "web_gateway" / "server" / "src" / "web_gateway" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import command_platform_action_utils\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform_action_utils'" in result.stderr
 
 
 def test_web_gateway_action_client_import_is_rejected(tmp_path: Path) -> None:

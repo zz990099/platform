@@ -10,10 +10,11 @@ import pytest
 from scripts import check_workspace_inventory
 
 import builtin_tasks
+import command_platform_action_utils
 import command_platform_contracts
 import command_platform_runtime
 import command_platform_sdk
-import command_platform_utils
+import command_platform_spatial
 import device_devkit
 import device_manager
 import mock_adapter
@@ -29,9 +30,10 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_public_package_modules_are_importable() -> None:
     """Each workspace package exposes its package and version."""
     assert command_platform_contracts.__version__ == "0.1.0"
+    assert command_platform_action_utils.__version__ == "0.1.0"
     assert command_platform_runtime.__version__ == "0.1.0"
     assert command_platform_sdk.__version__ == "0.1.0"
-    assert command_platform_utils.__version__ == "0.1.0"
+    assert command_platform_spatial.__version__ == "0.1.0"
     assert builtin_tasks.__version__ == "0.1.0"
     assert device_devkit.__version__ == "0.1.0"
     assert device_manager.__version__ == "0.1.0"
@@ -44,10 +46,11 @@ def test_public_package_modules_are_importable() -> None:
 
 def test_distribution_metadata_matches_workspace_packages() -> None:
     """Installed distributions expose the expected public package names."""
+    assert version("command-platform-action-utils") == "0.1.0"
     assert version("command-platform-contracts") == "0.1.0"
     assert version("command-platform-runtime") == "0.1.0"
     assert version("command-platform-sdk") == "0.1.0"
-    assert version("command-platform-utils") == "0.1.0"
+    assert version("command-platform-spatial") == "0.1.0"
     assert version("command-platform-builtin-tasks") == "0.1.0"
     assert version("command-platform-device-devkit") == "0.1.0"
     assert version("command-platform-device-manager") == "0.1.0"
@@ -61,7 +64,7 @@ def test_distribution_metadata_matches_workspace_packages() -> None:
 def test_workspace_inventory_and_check_coverage() -> None:
     """Every current project is discovered and covered by configured quality gates."""
     inventory = check_workspace_inventory.collect_inventory(ROOT)
-    assert inventory["project_count"] == 12
+    assert inventory["project_count"] == 13
     raw_projects = inventory["projects"]
     assert isinstance(raw_projects, list)
     distributions: set[str] = set()

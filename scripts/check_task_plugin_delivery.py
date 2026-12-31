@@ -108,7 +108,9 @@ assert metadata.version("command-platform-example-task-plugin") == "0.1.0"
 forbidden = ("task_control", "device_manager", "resource_manager", "mock_adapter")
 core_available = {name: find_spec(name) is not None for name in forbidden}
 assert not any(core_available.values()), core_available
+assert find_spec("command_platform_action_utils") is None
 assert find_spec("command_platform_runtime") is None
+assert find_spec("command_platform_spatial") is None
 
 entries = sorted(
     (entry.name, entry.value)
@@ -262,6 +264,8 @@ assert metadata.version("command-platform-task-devkit") == "0.1.0"
 forbidden = ("device_manager", "resource_manager", "mock_adapter")
 host_core_available = {name: find_spec(name) is not None for name in forbidden}
 assert not any(host_core_available.values()), host_core_available
+assert find_spec("command_platform_action_utils") is None
+assert find_spec("command_platform_spatial") is None
 
 entry_points = dict(
     sorted(

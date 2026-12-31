@@ -11,7 +11,7 @@ from typing import cast
 import pytest
 
 from command_platform.common.v1 import geometry_pb2
-from command_platform_utils import (
+from command_platform_spatial import (
     FrameConfigError,
     FrameGraph,
     FrameUnavailable,
@@ -24,7 +24,7 @@ from command_platform_utils import (
     validate_frame_id,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[4]
 FIXTURE_PATH = ROOT / "tests" / "fixtures" / "geometry" / "transforms.json"
 CONFIG_PATH = ROOT / "configs" / "frames.yaml"
 

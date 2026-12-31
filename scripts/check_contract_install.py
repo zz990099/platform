@@ -27,7 +27,8 @@ EXPECTED_VERSION = "0.1.0"
 PACKAGE_DISTRIBUTIONS = (
     "command_platform_sdk",
     "command_platform_contracts",
-    "command_platform_utils",
+    "command_platform_action_utils",
+    "command_platform_spatial",
 )
 REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_sdk": (
@@ -62,9 +63,14 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform_contracts/devices/v1/bindings.py",
         "command_platform_contracts/py.typed",
     ),
-    "command_platform_utils": (
-        "command_platform_utils/py.typed",
-        "command_platform_utils/simple_action_server.py",
+    "command_platform_action_utils": (
+        "command_platform_action_utils/py.typed",
+        "command_platform_action_utils/preemption.py",
+        "command_platform_action_utils/simple_action_server.py",
+    ),
+    "command_platform_spatial": (
+        "command_platform_spatial/py.typed",
+        "command_platform_spatial/spatial.py",
     ),
 }
 FORBIDDEN_ARCHIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
@@ -103,6 +109,8 @@ assert version("command-platform-sdk") == "0.1.0"
 assert version("command-platform-contracts") == "0.1.0"
 assert version("eclipse-zenoh") == "1.10.2"
 assert version("protobuf") == "7.37.1"
+assert find_spec("command_platform_action_utils") is None
+assert find_spec("command_platform_spatial") is None
 assert find_spec("command_platform_utils") is None
 
 sdk_root = Path(command_platform_sdk.__file__).resolve().parent
@@ -132,7 +140,9 @@ for entry in sys.path:
     assert not normalized.endswith(
         (
             "/middleware/sdk/src",
+            "/middleware/utils/src",
             "/contracts/src",
+            "/modules/common/spatial/src",
             "/utils/src",
         )
     )
@@ -228,15 +238,179 @@ print(
 )
 """
 
-UTILS_PROGRAM = """\
+ACTION_UTILS_PROGRAM = """\
 import json
-from importlib.metadata import version
+from importlib.metadata import requires, version
+from importlib.util import find_spec
 from pathlib import Path
 
+import command_platform_action_utils
 import command_platform_sdk
-import command_platform_utils
-from command_platform.contracts.v1 import compute_pb2
-from command_platform_utils import SimpleActionServer
+from command_platform_action_utils import SimpleActionServer
+from command_platform_action_utils.preemption import evaluate_preemption
+
+
+def site_relative(module_path: Path) -> str:
+    resolved = module_path.resolve()
+    parts = resolved.parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+assert version("command-platform-sdk") == "0.1.0"
+assert version("command-platform-action-utils") == "0.1.0"
+assert requires("command-platform-action-utils") == ["command-platform-sdk==0.1.0"]
+assert find_spec("command_platform_contracts") is None
+assert find_spec("command_platform_runtime") is None
+assert find_spec("command_platform_spatial") is None
+assert find_spec("command_platform_utils") is None
+assert find_spec("yaml") is None
+assert SimpleActionServer.__module__ == "command_platform_action_utils.simple_action_server"
+assert evaluate_preemption(None, None, None) is False
+
+action_utils_root = Path(command_platform_action_utils.__file__).resolve().parent
+assert "site-packages" in action_utils_root.parts
+assert (action_utils_root / "py.typed").is_file()
+assert "site-packages" in Path(command_platform_sdk.__file__).resolve().parts
+
+print(
+    json.dumps(
+        {
+            "module_origins": {
+                "command_platform_action_utils": site_relative(
+                    Path(command_platform_action_utils.__file__)
+                ),
+                "command_platform_sdk": site_relative(
+                    Path(command_platform_sdk.__file__)
+                ),
+            },
+            "versions": {
+                "command-platform-action-utils": version(
+                    "command-platform-action-utils"
+                ),
+                "command-platform-sdk": version("command-platform-sdk"),
+            },
+        },
+        sort_keys=True,
+    )
+)
+"""
+
+SPATIAL_PROGRAM = """\
+import json
+from importlib.metadata import requires, version
+from importlib.util import find_spec
+from pathlib import Path
+
+import command_platform_contracts
+import command_platform_spatial
+from command_platform.common.v1 import geometry_pb2
+from command_platform_spatial import FrameConfigError, FrameGraph, InvalidPositionError
+
+
+def site_relative(module_path: Path) -> str:
+    resolved = module_path.resolve()
+    parts = resolved.parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+assert version("command-platform-contracts") == "0.1.0"
+assert version("command-platform-spatial") == "0.1.0"
+assert set(requires("command-platform-spatial") or []) == {
+    "command-platform-contracts==0.1.0",
+    "pyyaml==6.0.3",
+}
+for forbidden in (
+    "command_platform_action_utils",
+    "command_platform_runtime",
+    "command_platform_utils",
+    "device_manager",
+    "resource_manager",
+    "task_control",
+    "web_gateway",
+):
+    assert find_spec(forbidden) is None, forbidden
+
+graph = FrameGraph.from_mapping(
+    {
+        "default_frame": "map1",
+        "transforms": [
+            {
+                "parent": "map1",
+                "child": "map2",
+                "translation": {"x": 10.0, "y": 0.0, "z": 0.0},
+                "rotation_rpy_deg": {"roll": 0.0, "pitch": 0.0, "yaw": 90.0},
+            }
+        ],
+    }
+)
+position = geometry_pb2.LocalPosition(frame_id="map2", x=1.0, y=0.0, z=0.0)
+transformed = graph.transform_position(position, "map1")
+assert transformed.frame_id == "map1"
+assert abs(transformed.x - 10.0) < 1e-9
+assert abs(transformed.y - 1.0) < 1e-9
+assert abs(transformed.z) < 1e-9
+
+try:
+    FrameGraph.from_mapping(
+        {
+            "default_frame": "map1",
+            "transforms": [{"parent": "map1", "child": "map1"}],
+        }
+    )
+except FrameConfigError:
+    pass
+else:
+    raise AssertionError("invalid frame graph was accepted")
+
+bad_position = geometry_pb2.LocalPosition(frame_id="map2", x=float("nan"), y=0.0, z=0.0)
+try:
+    graph.transform_position(bad_position, "map1")
+except InvalidPositionError:
+    pass
+else:
+    raise AssertionError("non-finite position was accepted")
+
+spatial_root = Path(command_platform_spatial.__file__).resolve().parent
+assert "site-packages" in spatial_root.parts
+assert (spatial_root / "py.typed").is_file()
+assert "site-packages" in Path(command_platform_contracts.__file__).resolve().parts
+assert "site-packages" in Path(geometry_pb2.__file__).resolve().parts
+
+print(
+    json.dumps(
+        {
+            "module_origins": {
+                "command_platform_contracts": site_relative(
+                    Path(command_platform_contracts.__file__)
+                ),
+                "command_platform_spatial": site_relative(
+                    Path(command_platform_spatial.__file__)
+                ),
+                "geometry_pb2": site_relative(Path(geometry_pb2.__file__)),
+            },
+            "versions": {
+                "command-platform-contracts": version("command-platform-contracts"),
+                "command-platform-spatial": version("command-platform-spatial"),
+            },
+        },
+        sort_keys=True,
+    )
+)
+"""
+
+SDIST_PROGRAM = """\
+import json
+from importlib.metadata import version
+from importlib.util import find_spec
+from pathlib import Path
+
+import command_platform_action_utils
+import command_platform_contracts
+import command_platform_sdk
+import command_platform_spatial
+from command_platform.common.v1 import geometry_pb2
 
 
 def site_relative(module_path: Path) -> str:
@@ -248,31 +422,37 @@ def site_relative(module_path: Path) -> str:
 
 assert version("command-platform-sdk") == "0.1.0"
 assert version("command-platform-contracts") == "0.1.0"
-assert version("command-platform-utils") == "0.1.0"
-assert SimpleActionServer.__module__ == "command_platform_utils.simple_action_server"
-
-utils_root = Path(command_platform_utils.__file__).resolve().parent
-assert "site-packages" in utils_root.parts
-assert (utils_root / "py.typed").is_file()
-assert "site-packages" in Path(command_platform_sdk.__file__).resolve().parts
-assert "site-packages" in Path(compute_pb2.__file__).resolve().parts
+assert version("command-platform-action-utils") == "0.1.0"
+assert version("command-platform-spatial") == "0.1.0"
+assert find_spec("command_platform_utils") is None
+assert command_platform_action_utils.SimpleActionServer.__name__ == "SimpleActionServer"
+assert command_platform_spatial.FrameGraph.__name__ == "FrameGraph"
 
 print(
     json.dumps(
         {
             "module_origins": {
+                "command_platform_action_utils": site_relative(
+                    Path(command_platform_action_utils.__file__)
+                ),
+                "command_platform_contracts": site_relative(
+                    Path(command_platform_contracts.__file__)
+                ),
                 "command_platform_sdk": site_relative(
                     Path(command_platform_sdk.__file__)
                 ),
-                "command_platform_utils": site_relative(
-                    Path(command_platform_utils.__file__)
+                "command_platform_spatial": site_relative(
+                    Path(command_platform_spatial.__file__)
                 ),
-                "compute_pb2": site_relative(Path(compute_pb2.__file__)),
+                "geometry_pb2": site_relative(Path(geometry_pb2.__file__)),
             },
             "versions": {
+                "command-platform-action-utils": version(
+                    "command-platform-action-utils"
+                ),
                 "command-platform-contracts": version("command-platform-contracts"),
                 "command-platform-sdk": version("command-platform-sdk"),
-                "command-platform-utils": version("command-platform-utils"),
+                "command-platform-spatial": version("command-platform-spatial"),
             },
         },
         sort_keys=True,
@@ -298,7 +478,7 @@ def parse_args() -> argparse.Namespace:
         "--dist-dir",
         type=Path,
         default=None,
-        help="Reuse an existing directory containing three wheels and three sdists",
+        help="Reuse an existing directory containing four wheels and four sdists",
     )
     parser.add_argument(
         "--report",
@@ -356,7 +536,7 @@ def sha256_file(path: Path) -> str:
 
 
 def build_distributions(out_dir: Path) -> None:
-    """Build all three workspace wheels and source distributions."""
+    """Build all workspace wheels and source distributions."""
     out_dir.mkdir(parents=True, exist_ok=True)
     result = run(
         ["uv", "build", "--all-packages", "--out-dir", str(out_dir)],
@@ -411,7 +591,7 @@ def validate_archive(
 
 
 def collect_artifacts(dist_dir: Path) -> list[Artifact]:
-    """Find, validate, and hash the three wheels and three sdists."""
+    """Find, validate, and hash the four wheels and four sdists."""
     artifacts: list[Artifact] = []
     for distribution in PACKAGE_DISTRIBUTIONS:
         wheel_path = find_one(
@@ -593,7 +773,7 @@ def validate_standard_result(summary: dict[str, object]) -> None:
 
 
 def validate_preemption_result(summary: dict[str, object]) -> None:
-    """Verify single execution and preemption from the optional utils example."""
+    """Verify single execution and preemption from the action-utils example."""
     if require_str(summary.get("first_status"), "first_status") != "ABORTED":
         raise RuntimeError("preemption example first Goal was not aborted")
     if require_str(summary.get("first_reason"), "first_reason") != "PREEMPTED":
@@ -687,6 +867,41 @@ def main() -> int:
                 label="validate SDK and contracts wheel install",
             )
 
+            action_python = create_venv(temporary_root / "action-utils-venv")
+            install_files(
+                action_python,
+                [
+                    artifact_for(artifacts, "command_platform_sdk", "wheel"),
+                    artifact_for(artifacts, "command_platform_action_utils", "wheel"),
+                ],
+                cwd=temporary_root,
+                label="install SDK and action-utils wheels",
+            )
+            action_utils = run_json_program(
+                action_python,
+                ACTION_UTILS_PROGRAM,
+                cwd=temporary_root,
+                label="validate isolated action-utils wheel install",
+            )
+
+            spatial_python = create_venv(temporary_root / "spatial-venv")
+            install_files(
+                spatial_python,
+                [
+                    artifact_for(artifacts, "command_platform_sdk", "wheel"),
+                    artifact_for(artifacts, "command_platform_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_spatial", "wheel"),
+                ],
+                cwd=temporary_root,
+                label="install spatial wheel set",
+            )
+            spatial = run_json_program(
+                spatial_python,
+                SPATIAL_PROGRAM,
+                cwd=temporary_root,
+                label="validate isolated spatial wheel install",
+            )
+
             with isolated_router() as router:
                 standard_result = run_example(
                     wheel_python,
@@ -699,15 +914,9 @@ def main() -> int:
 
                 install_files(
                     wheel_python,
-                    [artifact_for(artifacts, "command_platform_utils", "wheel")],
+                    [artifact_for(artifacts, "command_platform_action_utils", "wheel")],
                     cwd=temporary_root,
-                    label="install utils wheel",
-                )
-                wheel_utils = run_json_program(
-                    wheel_python,
-                    UTILS_PROGRAM,
-                    cwd=temporary_root,
-                    label="validate wheel plus utils install",
+                    label="install action-utils wheel",
                 )
                 preemption_result = run_example(
                     wheel_python,
@@ -728,16 +937,25 @@ def main() -> int:
                 cwd=temporary_root,
                 label="install all source distributions",
             )
-            sdist_utils = run_json_program(
+            sdist_packages = run_json_program(
                 sdist_python,
-                UTILS_PROGRAM,
+                SDIST_PROGRAM,
                 cwd=temporary_root,
                 label="validate source distribution install",
             )
 
             versions = require_mapping(sdk_contracts.get("versions"), "versions")
-            if "command-platform-utils" not in versions:
-                versions["command-platform-utils"] = "0.1.0"
+            for probe, label in (
+                (action_utils, "action-utils"),
+                (spatial, "spatial"),
+                (sdist_packages, "sdist"),
+            ):
+                versions.update(
+                    require_mapping(
+                        probe.get("versions"),
+                        f"{label} install versions",
+                    )
+                )
             report: dict[str, object] = {
                 "schema_version": 1,
                 "source": source_identity,
@@ -759,19 +977,24 @@ def main() -> int:
                         sdk_contracts.get("module_origins"),
                         "wheel SDK and contracts module origins",
                     ),
-                    "wheel_with_utils": require_mapping(
-                        wheel_utils.get("module_origins"),
-                        "wheel plus utils module origins",
+                    "wheel_action_utils_isolated": require_mapping(
+                        action_utils.get("module_origins"),
+                        "isolated action-utils module origins",
+                    ),
+                    "wheel_spatial_isolated": require_mapping(
+                        spatial.get("module_origins"),
+                        "isolated spatial module origins",
                     ),
                     "sdist_all_packages": require_mapping(
-                        sdist_utils.get("module_origins"),
+                        sdist_packages.get("module_origins"),
                         "sdist module origins",
                     ),
                 },
                 "checks": {
                     "i01_standard_three_communications": True,
-                    "i02_utils_preemption_same_client": True,
+                    "i02_action_utils_preemption_same_client": True,
                     "i03_source_identity": source_identity,
+                    "spatial_isolated_install": True,
                     "sdist_isolated_install": True,
                 },
                 "examples": {
@@ -788,7 +1011,8 @@ def main() -> int:
                 )
             print(
                 "Independent delivery check passed: "
-                f"{len(artifacts)} artifacts, SDK+contracts, utils preemption, and sdist install."
+                f"{len(artifacts)} artifacts, isolated action/spatial packages, "
+                "preemption, and sdist install."
             )
     except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr)

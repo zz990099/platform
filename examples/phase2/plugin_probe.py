@@ -103,10 +103,13 @@ def _site_relative(module_file: str | None) -> str:
 def _run() -> dict[str, object]:
     if find_spec("device_manager") is not None:
         raise RuntimeError("device_manager must not be installed in the plugin-only environment")
-    if find_spec("command_platform_utils") is not None:
-        raise RuntimeError(
-            "command_platform_utils must not be installed in the plugin-only environment"
-        )
+    for forbidden in (
+        "command_platform_action_utils",
+        "command_platform_spatial",
+        "command_platform_utils",
+    ):
+        if find_spec(forbidden) is not None:
+            raise RuntimeError(f"{forbidden} must not be installed in the plugin-only environment")
     if find_spec("command_platform_runtime") is not None:
         raise RuntimeError(
             "command_platform_runtime must not be installed in the plugin-only environment"

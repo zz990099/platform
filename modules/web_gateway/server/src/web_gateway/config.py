@@ -12,7 +12,7 @@ import yaml
 from yaml import YAMLError
 from yaml.constructor import ConstructorError
 
-from command_platform_utils import FrameConfigError, FrameGraph
+from command_platform_spatial import FrameConfigError, FrameGraph
 from web_gateway.models import FramesResponse
 
 

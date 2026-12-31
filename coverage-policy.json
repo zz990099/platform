@@ -13,8 +13,15 @@
       "required": true
     },
     {
-      "name": "utils",
-      "include": ["utils/src/command_platform_utils/*"],
+      "name": "action_utils",
+      "include": ["middleware/utils/src/command_platform_action_utils/*"],
+      "line_min": 90.0,
+      "branch_min": 85.0,
+      "required": true
+    },
+    {
+      "name": "spatial",
+      "include": ["modules/common/spatial/src/command_platform_spatial/*"],
       "line_min": 90.0,
       "branch_min": 85.0,
       "required": true
@@ -35,7 +42,7 @@
     },
     {
       "name": "preemption",
-      "include": ["utils/src/command_platform_utils/*preemption*.py"],
+      "include": ["middleware/utils/src/command_platform_action_utils/*preemption*.py"],
       "line_min": 95.0,
       "branch_min": 95.0,
       "required": true

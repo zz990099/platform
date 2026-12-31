@@ -4,7 +4,7 @@
 
 ## 文件
 
-- `plugin_probe.py`：只安装 SDK、contracts、DevKit 与 Mock 四个 wheel。脚本通过 `command_platform.resources` / `command_platform.adapters` entry points 加载 Mock，实例化一个设备并检查目录、状态更新和 `mock/diagnostics` 事件；同时断言 `device_manager`、`command_platform_utils` 与 `command_platform_runtime` 不可导入。
+- `plugin_probe.py`：只安装 SDK、contracts、DevKit 与 Mock 四个 wheel。脚本通过 `command_platform.resources` / `command_platform.adapters` entry points 加载 Mock，实例化一个设备并检查目录、状态更新和 `mock/diagnostics` 事件；同时断言 `device_manager`、`command_platform_action_utils`、`command_platform_spatial`、旧 `command_platform_utils` 与 `command_platform_runtime` 不可导入。
 - `host_round_trip.py`：在插件依赖上增加 Device Manager 后启动 `DeviceManagerRuntime`，通过 entry points 加载同一 Mock，执行空目录、双设备发现、固定 `ServiceClient` 查询、状态快照、诊断事件、离线、重连和 Action 写端点缺失检查。显式接收 `--endpoint` 与 `--config`。
 - `device-manager.yaml`：两个共享总线和发现资源、两个 Mock Adapter 配置，对应 `UAV-001` 与 `UAV-002`。
 
@@ -38,7 +38,7 @@ python host_round_trip.py \
   --config device-manager.yaml
 ```
 
-宿主示例不需要 `command_platform_utils`，也不会创建 ActionServer 或调用设备写操作。
+宿主示例不需要 `command_platform_action_utils`、`command_platform_spatial` 或旧 `command_platform_utils`，也不会创建 ActionServer 或调用设备写操作。
 
 ## 自动交付与跨进程验收
 

@@ -11,6 +11,7 @@ from collections.abc import Callable
 import zenoh
 
 from command_platform.contracts.v1 import compute_pb2
+from command_platform_action_utils import SimpleActionServer
 from command_platform_sdk import (
     AcceptedGoal,
     ActionClient,
@@ -22,7 +23,6 @@ from command_platform_sdk import (
     validate_uid,
 )
 from command_platform_sdk.platform.contract.v1 import action_pb2
-from command_platform_utils import SimpleActionServer
 
 COMPUTE_METHOD = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
 COMPUTE_SPEC: ActionSpec[
