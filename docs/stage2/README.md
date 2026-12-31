@@ -20,12 +20,12 @@ Phase 4A 切换 Web 业务协议，4B 装配场景与交互，Phase 5 交付 Web
 | Phase 1 BT Action Server 基础 | [已冻结](design/03.bt-action-server.md) | [实施](implementation/01.phase1-bt-action-server.md) | NOT_STARTED |
 | Phase 2 行为树引擎与 XML DSL | [已冻结](design/04.behavior-tree.md) | [实施](implementation/02.phase2-behavior-tree.md) | NOT_STARTED |
 | Phase 3 契约绑定与标准节点 | [已确认设计](design/05.contract-binding-and-nodes.md) | [实施](implementation/03.phase3-contract-binding-and-nodes.md) | NOT_STARTED |
-| Phase 4 单场景 Web Gateway 与人工交互 | [4A 业务协议](design/07.web-protobuf.md) · [已冻结 v0.4](design/06.web-gateway-and-interaction.md) · [v0.2 历史复审](records/reviews/06.phase4-design-review.md) | [实施](implementation/04.phase4-web-gateway-and-interaction.md) | NOT_STARTED |
-| Phase 5 Web Runtime 与工作台扩展 | [已冻结 v1.0](design/08.web-runtime-and-devkit.md) · [4/5 联合复审](records/reviews/07.phase4-5-joint-design-review.md) | [实施](implementation/05.phase5-web-runtime-and-devkit.md) | NOT_STARTED |
+| Phase 4 单场景 Web Gateway 与人工交互 | [4A 业务协议](design/07.web-protobuf.md) · [已冻结，v0.5 勘误](design/06.web-gateway-and-interaction.md) · [v0.2 历史复审](records/reviews/06.phase4-design-review.md) | [实施](implementation/04.phase4-web-gateway-and-interaction.md) | NOT_STARTED |
+| Phase 5 Web Runtime 与工作台扩展 | [已冻结，v1.1 勘误](design/08.web-runtime-and-devkit.md) · [4/5 联合复审](records/reviews/07.phase4-5-joint-design-review.md) | [实施](implementation/05.phase5-web-runtime-and-devkit.md) | NOT_STARTED |
 | Phase 6 地理空间与空中巡逻 | [6A 地理与高度](design/09.geospatial-and-height-reference.md) · [6B 设备与分区](design/10.aircraft-and-area-allocation.md) · [6C 编排与复查](design/11.aerial-patrol-orchestration.md) · [联合验证与冻结](records/reviews/10.phase6-joint-design-review.md) | [实施](implementation/06.phase6-geospatial-and-aerial-patrol.md) · [自审](records/reviews/11.phase6-implementation-review.md) | NOT_STARTED |
 | Phase 7 离线地理地图与空中巡逻工作台 | [设计](design/12.phase7-aerial-workbench.md) · [联合验证](records/reviews/12.phase7-joint-design-review.md) · [冻结](records/reviews/13.phase7-design-freeze.md) | [实施](implementation/07.phase7-offline-map-and-workbench.md) · [自审](records/reviews/14.phase7-implementation-review.md) | NOT_STARTED |
-| Phase 8 可靠性与工程交付 | [详细设计 v0.3](design/13.phase8-reliability-and-delivery.md) · [联合复审](records/reviews/15.phase8-joint-design-review-v0.1.md) · [自审](records/reviews/16.phase8-detailed-design-review-v0.1.md) | 待编制 | NOT_STARTED |
+| Phase 8 可靠性与工程交付 | [v0.4 可冻结待确认](design/13.phase8-reliability-and-delivery.md) · [联合复审](records/reviews/15.phase8-joint-design-review-v0.1.md) · [自审](records/reviews/16.phase8-detailed-design-review-v0.1.md) | 待编制 | NOT_STARTED |
 
-Phase 0–7 共 53 个计划 PR、165 组正式验收，Phase 8 详细设计 v0.3 已自审，未冻结。设计专题使用两位顺序号（00–13），实施方案编号等于实际 Phase 号（00–07，08 待编制），设计过程记录在 reviews 中按顺序独立编号。正式 PR、验收及决策编号不因文件迁移而改变。开工后在本页登记对应阶段执行记录，不创建空文件。先满足 [路线图门禁](00.roadmap.md)，再按期实施。
+Phase 0–7 共 53 个计划 PR、165 组正式验收，Phase 8 详细设计 v0.4 已通过冻结前联合复审、待用户确认；本轮修订不改变前序决策和验收编号。设计专题使用两位顺序号（00–13），实施方案编号等于实际 Phase 号（00–07，08 待编制），设计过程记录在 reviews 中按顺序独立编号。正式 PR、验收及决策编号不因文件迁移而改变。开工后在本页登记对应阶段执行记录，不创建空文件。先满足 [路线图门禁](00.roadmap.md)，再按期实施。
 
-[文档目录重构与复审](records/reviews/18.documentation-layout-review.md)
+[文档目录重构与复审](records/reviews/18.documentation-layout-review.md) · [Phase 0–8 联合审查、修订与冻结前复审](records/reviews/19.stage2-phase0-8-joint-review.md)
