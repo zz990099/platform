@@ -37,10 +37,17 @@ uv sync --all-packages --locked
 
 ## 验证入口
 
+在同一 Bash 会话中设置本次实际评审的完整 `BASE_SHA`。`buf-contracts` hook 不传位置参数，因此导出同值 `BASE_REF`，使 pre-commit、直接契约检查和覆盖率使用同一基线。普通验证拒绝非空 `BASE_PROTO_DIR`（其优先级高于位置参数和 `BASE_REF`），先确认并清除继承值再执行。仅在明确授权的专项离线比较（如 [Stage 2 Phase 0 §5.2](docs/stage2/implementation/00.phase0-repository-restructure.md) 的一次性迁移验证）中，单独传入已核实的基线目录；不替代常规验证。
+
 ```bash
 set -euo pipefail
 : "${BASE_SHA:?set actual reviewed base SHA}"
 git rev-parse --verify "${BASE_SHA}^{commit}"
+if [[ -n "${BASE_PROTO_DIR:-}" ]]; then
+  printf '%s\n' 'Unexpected BASE_PROTO_DIR; unset it before normal validation.' >&2
+  exit 1
+fi
+export BASE_REF="$BASE_SHA"
 uv sync --all-packages --locked
 mkdir -p .artifacts
 DIST_DIR="$(mktemp -d "$PWD/.artifacts/verify.XXXXXXXX")"
