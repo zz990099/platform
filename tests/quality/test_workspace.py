@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from importlib.metadata import version
+from pathlib import Path
+from typing import cast
 
 import pytest
+from scripts import check_workspace_inventory
 
 import builtin_tasks
 import command_platform_contracts
@@ -20,6 +23,7 @@ import task_devkit
 import web_gateway
 
 pytestmark = pytest.mark.unit
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_public_package_modules_are_importable() -> None:
@@ -52,3 +56,19 @@ def test_distribution_metadata_matches_workspace_packages() -> None:
     assert version("command-platform-task-control") == "0.1.0"
     assert version("command-platform-task-devkit") == "0.1.0"
     assert version("command-platform-web-gateway") == "0.1.0"
+
+
+def test_workspace_inventory_and_check_coverage() -> None:
+    """Every current project is discovered and covered by configured quality gates."""
+    inventory = check_workspace_inventory.collect_inventory(ROOT)
+    assert inventory["project_count"] == 12
+    raw_projects = inventory["projects"]
+    assert isinstance(raw_projects, list)
+    distributions: set[str] = set()
+    for raw_project in cast(list[object], raw_projects):
+        assert isinstance(raw_project, dict)
+        project = cast(dict[str, object], raw_project)
+        distribution = project.get("distribution")
+        assert isinstance(distribution, str)
+        distributions.add(distribution)
+    assert distributions == check_workspace_inventory.CURRENT_DISTRIBUTIONS

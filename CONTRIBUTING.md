@@ -55,6 +55,11 @@ uv build --all-packages --out-dir "$DIST_DIR"
 git diff --exit-code -- uv.lock
 uv run --locked pre-commit validate-config
 uv run --locked pre-commit run --all-files --show-diff-on-failure
+uv run --locked python scripts/check_site_packages.py \
+  --roots-file deploy/mock/roots.toml \
+  --dist-dir "$DIST_DIR" \
+  --workspace-root . \
+  --deploy-dir deploy/mock
 uv run --locked python scripts/check_negative_gates.py
 uv run --locked python scripts/check_protos.py "$BASE_SHA"
 uv run --locked python scripts/check_contract_type_gates.py
