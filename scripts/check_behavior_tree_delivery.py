@@ -54,7 +54,9 @@ REQUIRED_ARCHIVE_MEMBERS = (
     f"{IMPORT_ROOT}/context.py",
     f"{IMPORT_ROOT}/engine.py",
     f"{IMPORT_ROOT}/lifecycle.py",
+    f"{IMPORT_ROOT}/ports.py",
     f"{IMPORT_ROOT}/py.typed",
+    f"{IMPORT_ROOT}/registry.py",
 )
 PROBE_PROGRAM = """\
 import asyncio
@@ -112,6 +114,9 @@ assert behavior_tree.ActionNode.__name__ == "ActionNode"
 assert behavior_tree.BlackboardReference.__name__ == "BlackboardReference"
 assert behavior_tree.BlackboardAliasError.__name__ == "BlackboardAliasError"
 assert behavior_tree.BlackboardReadOnlyError.__name__ == "BlackboardReadOnlyError"
+assert behavior_tree.PortSpec.__name__ == "PortSpec"
+assert behavior_tree.NodeRegistry.__name__ == "NodeRegistry"
+assert behavior_tree.NodePlan.__name__ == "NodePlan"
 assert behavior_tree.CompletionDisposition.CANCELED.value == "CANCELED"
 for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")
@@ -136,6 +141,34 @@ async def exercise() -> None:
         pass
     else:
         raise AssertionError("read-only alias accepted a write")
+
+    registry = behavior_tree.NodeRegistry()
+    assert registry.resolve_type("int") is int
+
+    def port_factory(build):
+        assert build.ports.read_input("value") == 7
+        return py_trees.behaviours.Success(name=build.spec.node_id)
+
+    registry.register(
+        behavior_tree.NodeSpec(
+            "PortCheck",
+            behavior_tree.NodeCategory.ACTION,
+            port_factory,
+            ports=(behavior_tree.PortSpec("value", int),),
+        )
+    )
+    registry.freeze()
+    registry_factory = registry.make_tree_factory(
+        behavior_tree.NodePlan("PortCheck", inputs={"value": "7"})
+    )
+    registry_context = behavior_tree.ExecutionContext(
+        goal_id=uuid.uuid4(),
+        loop=asyncio.get_running_loop(),
+    )
+    registry_engine = registry_context.create_engine(registry_factory)
+    assert registry_engine.tick() is py_trees.common.Status.SUCCESS
+    registry_engine.stop()
+
     leaf = py_trees.behaviours.Success(name="leaf")
     root = py_trees.composites.Sequence(name="root", memory=False, children=[leaf])
     engine = context.create_engine(lambda _context, _blackboard: root)
