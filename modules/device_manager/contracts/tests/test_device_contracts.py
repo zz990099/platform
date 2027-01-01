@@ -16,6 +16,8 @@ from command_platform.devices.v1.bindings import (
     DEVICE_STATE_UID,
     GET_DEVICE_SPEC,
     LIST_DEVICES_SPEC,
+    NAVIGATE_SPEC,
+    NAVIGATE_UID,
     DeviceCatalogServiceBindings,
     DeviceServiceBinding,
 )
@@ -68,6 +70,8 @@ def test_device_field_numbers_and_bindings_are_frozen() -> None:
         navigation_pb2.NavigateFeedback,
         navigation_pb2.NavigateResult,
     )
+    assert NAVIGATE_UID == "navigation/navigate"
+    assert navigate_spec == NAVIGATE_SPEC
     assert navigate_spec.contract == "command_platform.devices.v1.Navigation.Navigate"
 
     limits_spec: ServiceSpec[navigation_pb2.GetLimitsRequest, navigation_pb2.GetLimitsReply] = (

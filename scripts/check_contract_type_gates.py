@@ -20,6 +20,7 @@ from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.examples.v1 import compute_pb2, ping_pb2
 from command_platform.inspection.v1 import inspection_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform.devices.v1.bindings import NAVIGATE_SPEC, NAVIGATE_UID
 from command_platform.resources.v1 import resource_pb2
 from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform.tasks.v1 import task_control_pb2, task_pb2 as task_contract_pb2
@@ -95,6 +96,8 @@ list_spec: ServiceSpec[
 assert compute_spec.contract == compute_method.full_name
 assert ping_spec.contract == ping_method.full_name
 assert navigate_spec.contract == navigate_method.full_name
+assert NAVIGATE_UID == "navigation/navigate"
+assert NAVIGATE_SPEC == navigate_spec
 assert inspection_spec.contract == inspection_method.full_name
 assert list_spec.contract == list_method.full_name
 assert RESOURCE_SERVICE_BINDINGS.acquire.uid == "resources/acquire"

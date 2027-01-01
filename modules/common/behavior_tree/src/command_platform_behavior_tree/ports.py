@@ -653,6 +653,11 @@ class PortBindings:
             self._blackboard.set(binding.key, validated, activation=activation)
         return True
 
+    def has_output_binding(self, name: str) -> bool:
+        """Return whether one declared output port has an explicit destination."""
+        self._port(name, PortDirection.OUT)
+        return name in self._outputs
+
 
 class PortNodeEnvironment(Protocol):
     """Construction environment structurally provided by the node registry."""

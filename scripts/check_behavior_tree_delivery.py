@@ -51,6 +51,7 @@ REQUIRED_ARCHIVE_MEMBERS = (
     f"{IMPORT_ROOT}/__init__.py",
     f"{IMPORT_ROOT}/action.py",
     f"{IMPORT_ROOT}/blackboard.py",
+    f"{IMPORT_ROOT}/binding.py",
     f"{IMPORT_ROOT}/context.py",
     f"{IMPORT_ROOT}/controls.py",
     f"{IMPORT_ROOT}/engine.py",
@@ -76,8 +77,11 @@ from pathlib import Path
 import google.protobuf as protobuf
 import py_trees
 import command_platform_sdk
+from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
 import command_platform_behavior_tree as behavior_tree
+from command_platform_sdk import ActionSpec
+from command_platform_sdk.platform.contract.v1 import options_pb2
 
 
 def site_relative(path: Path) -> str:
@@ -116,6 +120,8 @@ assert "site-packages" in package_root.parts
 assert (package_root / "py.typed").is_file()
 assert behavior_tree.BtActionServer.__name__ == "BtActionServer"
 assert behavior_tree.ActionNode.__name__ == "ActionNode"
+assert behavior_tree.bind_action.__name__ == "bind_action"
+assert behavior_tree.ContractBindingError.__name__ == "ContractBindingError"
 assert behavior_tree.BlackboardReference.__name__ == "BlackboardReference"
 assert behavior_tree.BlackboardPathError.__name__ == "BlackboardPathError"
 assert behavior_tree.BlackboardAliasError.__name__ == "BlackboardAliasError"
@@ -139,7 +145,69 @@ for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")
 
 
+def build_bound_action():
+    file_proto = descriptor_pb2.FileDescriptorProto(
+        name="delivery/probe/action.proto",
+        package="delivery.probe.v1",
+        syntax="proto3",
+        dependency=["command_platform_sdk/platform/contract/v1/options.proto"],
+    )
+    goal = file_proto.message_type.add()
+    goal.name = "ProbeGoal"
+    field = goal.field.add()
+    field.name = "value"
+    field.number = 1
+    field.label = descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL
+    field.type = descriptor_pb2.FieldDescriptorProto.TYPE_STRING
+    for name in ("ProbeFeedback", "ProbeResult"):
+        message_proto = file_proto.message_type.add()
+        message_proto.name = name
+        value = message_proto.field.add()
+        value.name = "value"
+        value.number = 1
+        value.label = descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL
+        value.type = descriptor_pb2.FieldDescriptorProto.TYPE_STRING
+    service = file_proto.service.add()
+    service.name = "ProbeActions"
+    method = service.method.add()
+    method.name = "Run"
+    method.input_type = ".delivery.probe.v1.ProbeGoal"
+    method.output_type = ".delivery.probe.v1.ProbeResult"
+    method.options.Extensions[options_pb2.action].feedback_type = (
+        ".delivery.probe.v1.ProbeFeedback"
+    )
+    descriptor_pool.Default().Add(file_proto)
+    method_descriptor = descriptor_pool.Default().FindServiceByName(
+        "delivery.probe.v1.ProbeActions"
+    ).methods_by_name["Run"]
+    goal_class = message_factory.GetMessageClass(
+        descriptor_pool.Default().FindMessageTypeByName("delivery.probe.v1.ProbeGoal")
+    )
+    feedback_class = message_factory.GetMessageClass(
+        descriptor_pool.Default().FindMessageTypeByName(
+            "delivery.probe.v1.ProbeFeedback"
+        )
+    )
+    result_class = message_factory.GetMessageClass(
+        descriptor_pool.Default().FindMessageTypeByName("delivery.probe.v1.ProbeResult")
+    )
+    action_spec = ActionSpec(method_descriptor, goal_class, feedback_class, result_class)
+    node_spec = behavior_tree.bind_action(
+        name="BoundProbe",
+        uid="delivery/probe/action",
+        spec=action_spec,
+        inputs={"value": "value"},
+        outputs={"feedback": "progress", "result": "outcome"},
+    )
+    assert node_spec.category is behavior_tree.NodeCategory.ACTION
+    assert tuple(port.name for port in node_spec.inputs) == ("value",)
+    assert tuple(port.name for port in node_spec.outputs) == ("progress", "outcome")
+    assert node_spec.dependencies == ("node",)
+    return node_spec
+
+
 async def exercise() -> None:
+    bound_action = build_bound_action()
     context = behavior_tree.ExecutionContext(
         goal_id=uuid.uuid4(),
         loop=asyncio.get_running_loop(),
@@ -175,6 +243,7 @@ async def exercise() -> None:
             ports=(behavior_tree.PortSpec("value", int),),
         )
     )
+    registry.register(bound_action)
     registry.freeze()
     registry_factory = registry.make_tree_factory(
         behavior_tree.NodePlan(
