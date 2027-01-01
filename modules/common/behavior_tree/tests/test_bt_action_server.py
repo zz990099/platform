@@ -34,6 +34,7 @@ from command_platform_behavior_tree import (
     NodeCategory,
     NodeRegistry,
     NodeSpec,
+    ParallelAll,
     PluginLoadError,
 )
 from command_platform_sdk import ActionSpec, Node
@@ -200,6 +201,28 @@ class ServerLeaf(Behaviour):
         self.shutdown_count += 1
         if self._shutdown_error is not None:
             raise self._shutdown_error
+
+
+class StopExplodingLeaf(Behaviour):
+    """Leaf that fails its required stop cleanup after recording one update."""
+
+    def __init__(self, name: str, entered: asyncio.Event) -> None:
+        super().__init__(name)
+        self._entered = entered
+        self.updates = 0
+        self.stop_calls = 0
+        self.terminations: list[Status] = []
+
+    def update(self) -> Status:
+        self.updates += 1
+        self._entered.set()
+        return Status.RUNNING
+
+    def terminate(self, new_status: Status) -> None:
+        self.terminations.append(new_status)
+        if new_status is Status.INVALID:
+            self.stop_calls += 1
+            raise RuntimeError(f"{self.name} stop failed")
 
 
 def _install_tree(
@@ -658,6 +681,77 @@ async def test_server_plugin_selection_preserves_local_registry_and_rejects_bad_
         assert not local.frozen
         assert len(session.publishers) == publisher_count
         assert len(session.queryables) == queryable_count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ("cancel", "early_decision"))
+async def test_parallel_stop_exception_returns_single_cleanup_failed_terminal(
+    mode: str,
+) -> None:
+    """Parallel stop exceptions stop siblings once and yield one ABORTED terminal."""
+    first_entered = asyncio.Event()
+    second_entered = asyncio.Event()
+    leaves: dict[str, Behaviour] = {}
+    completion_calls = 0
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        first = StopExplodingLeaf("A", first_entered)
+        second = ServerLeaf(
+            [Status.RUNNING],
+            on_tick=lambda _tick: second_entered.set(),
+        )
+        children: list[Behaviour] = [first, second]
+        if mode == "early_decision":
+            children.append(ServerLeaf([Status.FAILURE]))
+        root = ParallelAll("parallel", execution=execution, children=children)
+        execution.create_engine(lambda _context, _board: root)
+        leaves["A"] = first
+        leaves["B"] = second
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        nonlocal completion_calls
+        completion_calls += 1
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            tick_period_ms=5,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        assert (
+            server.submit_goal(goal_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        if mode == "cancel":
+            await asyncio.wait_for(
+                asyncio.gather(first_entered.wait(), second_entered.wait()),
+                timeout=1.0,
+            )
+            assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        result = await asyncio.wait_for(
+            server.wait_for_result(goal_id),
+            timeout=2.0,
+        )
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert result.reason == "CLEANUP_FAILED"
+        assert result.stop_reason == ("USER_CANCEL" if mode == "cancel" else "")
+        assert completion_calls == 0
+        assert server.unfinished_goal_count == 0
+        assert server.goal_count == 1
+        first = cast(StopExplodingLeaf, leaves["A"])
+        second = cast(ServerLeaf, leaves["B"])
+        assert first.stop_calls == 1
+        assert first.terminations == [Status.INVALID]
+        assert second.terminations == [Status.INVALID]
 
 
 @pytest.mark.asyncio

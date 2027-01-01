@@ -138,13 +138,18 @@ class _ControlBehaviour(Behaviour):
         """Close dispatch before stopping children and invalidating this generation."""
         self._on_terminate(new_status)
         scope = self._activation_scope
-        if scope is not None:
-            deadline = self._cleanup_deadline(scope)
-            self._close_scope_and_stop_running(scope, deadline=deadline)
         activation = self._activation
-        self._activation = None
-        if activation is not None:
-            activation.invalidate()
+        try:
+            if scope is not None:
+                deadline = self._cleanup_deadline(scope)
+                self._close_scope_and_stop_running(scope, deadline=deadline)
+                scope._release_from_parent_if_idle()  # pyright: ignore[reportPrivateUsage]
+        finally:
+            self._activation_scope = None
+            self._scope_for_child.clear()
+            self._activation = None
+            if activation is not None:
+                activation.invalidate()
 
     def _ensure_started(self) -> None:
         if self.status is not Status.RUNNING:
@@ -156,7 +161,10 @@ class _ControlBehaviour(Behaviour):
             return existing
         return self._execution.clock() + self._execution.cleanup_timeout_s
 
-    def _new_branch_scope(self, index: int) -> Scope:
+    def _branch_scope_for(self, index: int) -> Scope:
+        existing = self._scope_for_child.get(index)
+        if existing is not None:
+            return existing
         parent = self._activation_scope
         if parent is None:
             raise ControlError(f"{self.name} has no active control scope")
@@ -167,6 +175,11 @@ class _ControlBehaviour(Behaviour):
             raise
         self._scope_for_child[index] = branch
         return branch
+
+    def _release_branch_scope(self, index: int, scope: Scope) -> None:
+        if self._scope_for_child.get(index) is scope:
+            del self._scope_for_child[index]
+        scope._release_from_parent_if_idle()  # pyright: ignore[reportPrivateUsage]
 
     def _tick_child(
         self,
@@ -183,14 +196,26 @@ class _ControlBehaviour(Behaviour):
         deadline: float,
     ) -> None:
         scope.stop(deadline=deadline)
+        failures: list[tuple[str, Exception]] = []
         for index, child in enumerate(self.children):
             marker = id(child)
             if child.status is not Status.RUNNING or marker in self._stopped_children:
                 continue
-            child_scope = self._scope_for_child.get(index, scope)
-            with self._execution.use_scope(child_scope):
-                child.stop(Status.INVALID)
             self._stopped_children.add(marker)
+            child_scope = self._scope_for_child.get(index, scope)
+            try:
+                with self._execution.use_scope(child_scope):
+                    child.stop(Status.INVALID)
+            except Exception as exc:
+                failures.append((child.name, exc))
+        if failures:
+            scope.mark_cleanup_incomplete("CLEANUP_FAILED")
+            details = "; ".join(
+                f"{name!r} ({type(error).__name__}: {error})" for name, error in failures
+            )
+            raise ControlError(
+                f"{self.name} failed to stop running children: {details}"
+            ) from failures[0][1]
 
     @staticmethod
     def _poll_scope(scope: Scope) -> bool | None:
@@ -218,6 +243,7 @@ class Sequence(_ControlBehaviour):
     def _on_initialise(self) -> None:
         self._cursor = 0
         self._handoff_scope: Scope | None = None
+        self._handoff_index: int | None = None
         self._handoff_status: Status | None = None
 
     def tick(self) -> Iterator[Behaviour]:
@@ -232,7 +258,11 @@ class Sequence(_ControlBehaviour):
                 yield from self._yield_terminal(Status.FAILURE)
                 return
             observed = self._handoff_status
+            index = self._handoff_index
+            assert index is not None
+            self._release_branch_scope(index, self._handoff_scope)
             self._handoff_scope = None
+            self._handoff_index = None
             self._handoff_status = None
             if observed is Status.SUCCESS:
                 if self._cursor + 1 >= len(self.children):
@@ -247,7 +277,7 @@ class Sequence(_ControlBehaviour):
                 return
 
         child = self.children[self._cursor]
-        branch_scope = self._new_branch_scope(self._cursor)
+        branch_scope = self._branch_scope_for(self._cursor)
         yield from self._tick_child(child, branch_scope)
         observed = child.status
         if observed is Status.RUNNING:
@@ -255,6 +285,7 @@ class Sequence(_ControlBehaviour):
             return
         branch_scope.stop(deadline=self._cleanup_deadline(branch_scope))
         self._handoff_scope = branch_scope
+        self._handoff_index = self._cursor
         self._handoff_status = observed
         yield from self._yield_running()
 
@@ -265,6 +296,7 @@ class Fallback(_ControlBehaviour):
     def _on_initialise(self) -> None:
         self._cursor = 0
         self._handoff_scope: Scope | None = None
+        self._handoff_index: int | None = None
         self._handoff_status: Status | None = None
 
     def tick(self) -> Iterator[Behaviour]:
@@ -279,7 +311,11 @@ class Fallback(_ControlBehaviour):
                 yield from self._yield_terminal(Status.FAILURE)
                 return
             observed = self._handoff_status
+            index = self._handoff_index
+            assert index is not None
+            self._release_branch_scope(index, self._handoff_scope)
             self._handoff_scope = None
+            self._handoff_index = None
             self._handoff_status = None
             if observed is Status.SUCCESS:
                 yield from self._yield_terminal(Status.SUCCESS)
@@ -294,7 +330,7 @@ class Fallback(_ControlBehaviour):
                 return
 
         child = self.children[self._cursor]
-        branch_scope = self._new_branch_scope(self._cursor)
+        branch_scope = self._branch_scope_for(self._cursor)
         yield from self._tick_child(child, branch_scope)
         observed = child.status
         if observed is Status.RUNNING:
@@ -302,6 +338,7 @@ class Fallback(_ControlBehaviour):
             return
         branch_scope.stop(deadline=self._cleanup_deadline(branch_scope))
         self._handoff_scope = branch_scope
+        self._handoff_index = self._cursor
         self._handoff_status = observed
         yield from self._yield_running()
 
@@ -360,12 +397,15 @@ class IfThenElse(_ControlBehaviour):
                 yield from self._yield_terminal(Status.FAILURE)
                 return
             observed = self._handoff_status or Status.FAILURE
+            self._release_branch_scope(self._selected, self._handoff_scope)
+            self._handoff_scope = None
+            self._handoff_status = None
             yield from self._yield_terminal(observed)
             return
 
         selected = self._selected
         child = self.children[selected]
-        branch_scope = self._new_branch_scope(selected)
+        branch_scope = self._branch_scope_for(selected)
         yield from self._tick_child(child, branch_scope)
         observed = child.status
         if observed is Status.RUNNING:
@@ -424,9 +464,7 @@ class _Parallel(_ControlBehaviour):
                 Status.INVALID,
             ):
                 continue
-            branch_scope = self._scope_for_child.get(index)
-            if branch_scope is None:
-                branch_scope = self._new_branch_scope(index)
+            branch_scope = self._branch_scope_for(index)
             yield from self._tick_child(child, branch_scope)
             status = child.status
             self._observed[index] = status
@@ -489,6 +527,7 @@ class RecoveryNode(_ControlBehaviour):
         self._retries_left = self._number_of_retries
         self._phase = "primary"
         self._handoff_scope: Scope | None = None
+        self._handoff_index: int | None = None
         self._handoff_status: Status | None = None
         self._handoff_phase: str | None = None
 
@@ -506,7 +545,11 @@ class RecoveryNode(_ControlBehaviour):
                     return
                 observed = self._handoff_status or Status.FAILURE
                 phase = self._handoff_phase
+                index = self._handoff_index
+                assert index is not None
+                self._release_branch_scope(index, self._handoff_scope)
                 self._handoff_scope = None
+                self._handoff_index = None
                 self._handoff_status = None
                 self._handoff_phase = None
                 if phase == "primary":
@@ -529,7 +572,7 @@ class RecoveryNode(_ControlBehaviour):
 
             index = 0 if self._phase == "primary" else 1
             child = self.children[index]
-            branch_scope = self._new_branch_scope(index)
+            branch_scope = self._branch_scope_for(index)
             yield from self._tick_child(child, branch_scope)
             observed = child.status
             if observed is Status.RUNNING:
@@ -537,6 +580,7 @@ class RecoveryNode(_ControlBehaviour):
                 return
             branch_scope.stop(deadline=self._cleanup_deadline(branch_scope))
             self._handoff_scope = branch_scope
+            self._handoff_index = index
             self._handoff_status = observed
             self._handoff_phase = self._phase
             yield from self._yield_running()
@@ -573,11 +617,14 @@ class Inverter(_ControlBehaviour):
                 yield from self._yield_terminal(Status.FAILURE)
                 return
             observed = self._handoff_status or Status.FAILURE
+            self._release_branch_scope(0, self._handoff_scope)
+            self._handoff_scope = None
+            self._handoff_status = None
             yield from self._yield_terminal(self._invert(observed))
             return
 
         child = self.children[0]
-        branch_scope = self._new_branch_scope(0)
+        branch_scope = self._branch_scope_for(0)
         yield from self._tick_child(child, branch_scope)
         observed = child.status
         if observed is Status.RUNNING:

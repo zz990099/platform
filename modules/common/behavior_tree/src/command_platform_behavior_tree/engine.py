@@ -211,6 +211,7 @@ class BehaviorTreeEngine:
         status = self._root.status
         if status in (Status.SUCCESS, Status.FAILURE):
             self._terminal_status = status
+            self._context.scope._release_closed_children_if_idle()  # pyright: ignore[reportPrivateUsage]
             return status
         if status is not Status.RUNNING:
             error = EngineExecutionError(f"tree root returned non-executable status {status.value}")
@@ -236,3 +237,4 @@ class BehaviorTreeEngine:
         errors = _shutdown_nodes(_postorder_nodes(self._root))
         if errors:
             self._context.scope.mark_cleanup_incomplete("CLEANUP_FAILED")
+        self._context.scope._release_closed_children_if_idle()  # pyright: ignore[reportPrivateUsage]
