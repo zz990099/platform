@@ -23,6 +23,8 @@ default-groups = ["dev"]
 
 [tool.uv.workspace]
 members = [
+  "applications/inspection/contracts",
+  "applications/inspection/server",
   "examples/phase1/contracts",
   "middleware/sdk",
   "middleware/utils",
@@ -48,6 +50,8 @@ members = [
 target-version = "py312"
 line-length = 100
 src = [
+  "applications/inspection/contracts/src",
+  "applications/inspection/server/src",
   "examples/phase1/contracts/src",
   "middleware/sdk/src",
   "middleware/utils/src",
@@ -95,6 +99,7 @@ known-first-party = [
   "builtin_tasks",
   "device_devkit",
   "device_manager",
+  "inspection_server",
   "mock_adapter",
   "resource_manager",
   "task_control",
@@ -107,6 +112,10 @@ known-first-party = [
 pythonVersion = "3.12"
 typeCheckingMode = "strict"
 include = [
+  "applications/inspection/contracts/src",
+  "applications/inspection/contracts/tests",
+  "applications/inspection/server/src",
+  "applications/inspection/server/tests",
   "deploy/mock/host",
   "examples/phase1/contracts/src",
   "examples/phase1/contracts/tests",
@@ -161,6 +170,8 @@ exclude = [
 [tool.pytest.ini_options]
 testpaths = [
   "tests",
+  "applications/inspection/contracts",
+  "applications/inspection/server",
   "examples/phase1/contracts",
   "middleware/sdk",
   "middleware/utils",

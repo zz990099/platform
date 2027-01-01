@@ -16,6 +16,7 @@ source =
     command_platform.tasks
     device_devkit
     device_manager
+    inspection_server
     mock_adapter
     resource_manager
     task_control

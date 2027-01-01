@@ -14,6 +14,8 @@ FORBIDDEN_SAMPLE = """\
 import command_platform_action_utils
 """
 MEMBER_DISTRIBUTIONS = {
+    "applications/inspection/contracts": "command-platform-inspection-contracts",
+    "applications/inspection/server": "command-platform-inspection-server",
     "examples/phase1/contracts": "command-platform-example-contracts",
     "middleware/sdk": "command-platform-sdk",
     "middleware/utils": "command-platform-action-utils",
@@ -398,6 +400,59 @@ def test_example_contracts_importing_other_domain_is_rejected(tmp_path: Path) ->
     result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import module 'command_platform.tasks'" in result.stderr
+
+
+def test_inspection_server_uses_public_packages_only(tmp_path: Path) -> None:
+    """The standalone example may use public contracts, SDK, and behavior trees."""
+    source_file = (
+        tmp_path
+        / "applications"
+        / "inspection"
+        / "server"
+        / "src"
+        / "inspection_server"
+        / "good.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.devices.v1 import navigation_pb2\n"
+        "from command_platform_behavior_tree import ActionNode\n"
+        "from command_platform_sdk import Node\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 0, result.stderr
+
+
+def test_inspection_server_importing_business_core_is_rejected(tmp_path: Path) -> None:
+    """The example server cannot acquire Device Manager or other Core internals."""
+    source_file = (
+        tmp_path / "applications" / "inspection" / "server" / "src" / "inspection_server" / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import device_manager\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'device_manager'" in result.stderr
+
+
+def test_product_package_importing_inspection_application_is_rejected(tmp_path: Path) -> None:
+    """Platform packages cannot acquire the application-specific inspection domain."""
+    source_file = tmp_path / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.inspection.v1 import inspection_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert (
+        "forbidden import root 'command_platform'" in result.stderr
+        or "forbidden import module 'command_platform.inspection'" in result.stderr
+    )
 
 
 def test_device_devkit_importing_core_is_rejected(tmp_path: Path) -> None:

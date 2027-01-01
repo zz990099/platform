@@ -18,6 +18,7 @@ POSITIVE_SAMPLE = """\
 from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.examples.v1 import compute_pb2, ping_pb2
+from command_platform.inspection.v1 import inspection_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
 from command_platform.resources.v1 import resource_pb2
 from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
@@ -65,6 +66,20 @@ navigate_spec: ActionSpec[
     navigation_pb2.NavigateResult,
 )
 
+inspection_method = (
+    inspection_pb2.DESCRIPTOR.services_by_name["Inspection"].methods_by_name["Execute"]
+)
+inspection_spec: ActionSpec[
+    inspection_pb2.InspectionGoal,
+    inspection_pb2.InspectionFeedback,
+    inspection_pb2.InspectionResult,
+] = ActionSpec(
+    inspection_method,
+    inspection_pb2.InspectionGoal,
+    inspection_pb2.InspectionFeedback,
+    inspection_pb2.InspectionResult,
+)
+
 list_method = (
     device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"].methods_by_name["ListDevices"]
 )
@@ -80,6 +95,7 @@ list_spec: ServiceSpec[
 assert compute_spec.contract == compute_method.full_name
 assert ping_spec.contract == ping_method.full_name
 assert navigate_spec.contract == navigate_method.full_name
+assert inspection_spec.contract == inspection_method.full_name
 assert list_spec.contract == list_method.full_name
 assert RESOURCE_SERVICE_BINDINGS.acquire.uid == "resources/acquire"
 assert RESOURCE_SERVICE_BINDINGS.release.spec.method.name == "Release"
@@ -177,6 +193,27 @@ spec: ActionSpec[
 )
 """
 
+WRONG_INSPECTION_FEEDBACK_SAMPLE = """\
+from command_platform.common.v1 import task_pb2
+from command_platform.inspection.v1 import inspection_pb2
+from command_platform_sdk import ActionSpec
+
+method = (
+    inspection_pb2.DESCRIPTOR.services_by_name["Inspection"]
+    .methods_by_name["Execute"]
+)
+spec: ActionSpec[
+    inspection_pb2.InspectionGoal,
+    inspection_pb2.InspectionFeedback,
+    inspection_pb2.InspectionResult,
+] = ActionSpec(
+    method,
+    inspection_pb2.InspectionGoal,
+    task_pb2.TaskHeader,
+    inspection_pb2.InspectionResult,
+)
+"""
+
 WRONG_RESOURCE_RESPONSE_SAMPLE = """\
 from command_platform.resources.v1 import resource_pb2
 from command_platform_sdk import ServiceSpec
@@ -220,6 +257,7 @@ SAMPLES = {
     "wrong_result.py": WRONG_RESULT_SAMPLE,
     "wrong_handler.py": WRONG_HANDLER_SAMPLE,
     "wrong_navigate_goal.py": WRONG_NAVIGATE_GOAL_SAMPLE,
+    "wrong_inspection_feedback.py": WRONG_INSPECTION_FEEDBACK_SAMPLE,
     "wrong_resource_response.py": WRONG_RESOURCE_RESPONSE_SAMPLE,
     "wrong_task_response.py": WRONG_TASK_RESPONSE_SAMPLE,
 }
@@ -265,6 +303,7 @@ def run_sample_suite(temporary_root: Path) -> dict[str, list[str]]:
         "extraPaths": [
             str(ROOT / "middleware" / "sdk" / "src"),
             str(ROOT / "examples" / "phase1" / "contracts" / "src"),
+            str(ROOT / "applications" / "inspection" / "contracts" / "src"),
             str(ROOT / "modules" / "common" / "contracts" / "src"),
             str(ROOT / "modules" / "device_manager" / "contracts" / "src"),
             str(ROOT / "modules" / "resource_manager" / "contracts" / "src"),
@@ -312,6 +351,7 @@ def main() -> int:
         "wrong_result.py",
         "wrong_handler.py",
         "wrong_navigate_goal.py",
+        "wrong_inspection_feedback.py",
         "wrong_resource_response.py",
         "wrong_task_response.py",
     ):
@@ -329,7 +369,8 @@ def main() -> int:
 
     print(
         "Contract type gates passed: positive sample clean; "
-        "Compute/Navigate/Resource/Task bindings accepted; Goal, Feedback, Result, handler, "
+        "Compute/Navigate/Inspection/Resource/Task bindings accepted; "
+        "Goal, Feedback, Result, handler, "
         "resource, and task response substitutions rejected by Pyright strict."
     )
     return 0
