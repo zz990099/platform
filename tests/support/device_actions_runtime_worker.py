@@ -392,6 +392,13 @@ def _install_gated_operation_recorder(
             "device_id": device_id,
             "goal_id": goal_id,
             "claim_id": goal_id,
+            "speed_mps": context.goal.speed_mps,
+            "target": {
+                "frame_id": context.goal.target.local.frame_id,
+                "x": context.goal.target.local.x,
+                "y": context.goal.target.local.y,
+                "z": context.goal.target.local.z,
+            },
         }
         commands.append(entry)
         _atomic_write_json(

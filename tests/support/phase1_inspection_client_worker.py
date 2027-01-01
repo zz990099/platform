@@ -197,11 +197,13 @@ def _inspection_goal(
     device_id: str,
     first: tuple[float, float],
     second: tuple[float, float] | None,
+    behavior_tree_url: str = "",
 ) -> inspection_pb2.InspectionGoal:
     goal = inspection_pb2.InspectionGoal(
         header=task_pb2.TaskHeader(task_id=task_id),
         device_id=device_id,
         first=_position(device_id, *first),
+        behavior_tree_url=behavior_tree_url,
     )
     if second is not None:
         goal.second.CopyFrom(_position(device_id, *second))
@@ -283,13 +285,18 @@ def _entered_task_ids(control_dir: Path) -> dict[str, str]:
     return values
 
 
-async def _run_happy(client: InspectionClient) -> dict[str, object]:
+async def _run_happy(
+    client: InspectionClient,
+    *,
+    tree_url: str = "",
+) -> dict[str, object]:
     feedback: list[dict[str, object]] = []
     goal = _inspection_goal(
         task_id="inspection-happy",
         device_id=DEVICE_A,
         first=(10.25, 5.0),
         second=(10.5, 5.0),
+        behavior_tree_url=tree_url,
     )
     handle = await client.send_goal(goal, feedback=_collector(feedback), timeout=3.0)
     _require(handle.accepted, "happy two-leg root was not accepted")
@@ -313,6 +320,8 @@ async def _run_concurrent(
     client: InspectionClient,
     *,
     control_dir: Path,
+    tree_a: str = "",
+    tree_b: str = "",
 ) -> dict[str, object]:
     steps: list[str] = []
     a_feedback: list[dict[str, object]] = []
@@ -322,6 +331,7 @@ async def _run_concurrent(
         device_id=DEVICE_A,
         first=(10.2, 5.0),
         second=(10.4, 5.0),
+        behavior_tree_url=tree_a,
     )
     a_handle = await client.send_goal(a_goal, feedback=_collector(a_feedback), timeout=3.0)
     _require(a_handle.accepted, "concurrent A root was not accepted")
@@ -338,6 +348,7 @@ async def _run_concurrent(
         device_id=DEVICE_B,
         first=(10.35, 10.0),
         second=(10.75, 10.0),
+        behavior_tree_url=tree_b,
     )
     b_handle = await client.send_goal(b_goal, feedback=_collector(b_feedback), timeout=3.0)
     _require(b_handle.accepted, "concurrent B root was not accepted")
@@ -392,6 +403,7 @@ async def _run_conflict_and_atomic(
     navigation: NavClient,
     *,
     control_dir: Path,
+    tree_url: str = "",
 ) -> dict[str, object]:
     steps: list[str] = []
     atomic_goal = _navigation_goal(
@@ -415,6 +427,7 @@ async def _run_conflict_and_atomic(
         device_id=DEVICE_A,
         first=(10.2, 5.0),
         second=(10.4, 5.0),
+        behavior_tree_url=tree_url,
     )
     conflict_handle = await client.send_goal(
         conflict_goal,
@@ -470,7 +483,14 @@ async def _wait_until_matching(client: InspectionClient, navigation: NavClient) 
         await asyncio.sleep(0.01)
 
 
-async def _run(endpoint: str, control_dir: Path, report_path: Path) -> None:
+async def _run(
+    endpoint: str,
+    control_dir: Path,
+    report_path: Path,
+    *,
+    tree_a: str = "",
+    tree_b: str = "",
+) -> None:
     session = await open_session(client_session_config(endpoint))
     try:
         async with Node("inspection-client", session) as node:
@@ -478,11 +498,17 @@ async def _run(endpoint: str, control_dir: Path, report_path: Path) -> None:
             navigation = node.create_action_client(NAVIGATION_UID, NAVIGATE_SPEC)
             await _wait_until_matching(client, navigation)
             happy = await _run_happy(client)
-            concurrent = await _run_concurrent(client, control_dir=control_dir)
+            concurrent = await _run_concurrent(
+                client,
+                control_dir=control_dir,
+                tree_a=tree_a,
+                tree_b=tree_b,
+            )
             conflict = await _run_conflict_and_atomic(
                 client,
                 navigation,
                 control_dir=control_dir,
+                tree_url=tree_a,
             )
             _atomic_write_json(
                 report_path,
@@ -513,6 +539,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--endpoint", required=True)
     parser.add_argument("--control-dir", type=Path, required=True)
     parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument("--tree-a", default="")
+    parser.add_argument("--tree-b", default="")
     return parser.parse_args()
 
 
@@ -524,6 +552,8 @@ def main() -> None:
             str(args.endpoint),
             cast(Path, args.control_dir),
             cast(Path, args.report),
+            tree_a=cast(str, args.tree_a),
+            tree_b=cast(str, args.tree_b),
         )
     )
 

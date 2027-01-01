@@ -32,11 +32,13 @@ def test_inspection_action_binding_and_messages_round_trip() -> None:
         device_id="UAV-001",
         first=first,
         second=second,
+        behavior_tree_url="/opt/command-platform/inspection-tree.xml",
     )
     assert inspection_pb2.InspectionGoal.FromString(goal.SerializeToString()) == goal
     assert goal.header.task_id == "inspection-contract-task"
     assert goal.HasField("first")
     assert goal.HasField("second")
+    assert goal.behavior_tree_url == "/opt/command-platform/inspection-tree.xml"
 
     feedback = inspection_pb2.InspectionFeedback(
         completed_legs=1,

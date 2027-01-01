@@ -74,3 +74,13 @@ def test_direct_settings_type_and_cli_defaults() -> None:
     assert args.endpoint == "tcp/127.0.0.1:7447"
     assert args.config is None
     assert args.ready_file is None
+    assert args.xml is None
+    with_xml = parse_args(
+        [
+            "--endpoint",
+            "tcp/127.0.0.1:7447",
+            "--xml",
+            "/opt/command-platform/inspection-tree.xml",
+        ]
+    )
+    assert with_xml.xml == Path("/opt/command-platform/inspection-tree.xml")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from tests.support.device_actions_process import (
@@ -25,6 +26,8 @@ def run_inspection_process_acceptance(
     *,
     endpoint: str,
     tmp_path: Path,
+    server_args: Sequence[str] = (),
+    client_args: Sequence[str] = (),
 ) -> tuple[
     dict[str, object],
     dict[str, object],
@@ -101,6 +104,7 @@ def run_inspection_process_acceptance(
                 endpoint,
                 "--ready-file",
                 str(inspection_ready),
+                *server_args,
             ],
             control_dir=control_dir,
             env_overrides={"ZENOH_CONFIG": ""},
@@ -120,6 +124,7 @@ def run_inspection_process_acceptance(
                 str(control_dir),
                 "--report",
                 str(client_report),
+                *client_args,
             ],
             control_dir=control_dir,
             env_overrides={"ZENOH_CONFIG": ""},

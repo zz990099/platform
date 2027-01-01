@@ -27,7 +27,7 @@ from command_platform.common.v1 import task_pb2 as command__platform_dot_common_
 from command_platform_sdk.platform.contract.v1 import options_pb2 as command__platform__sdk_dot_platform_dot_contract_dot_v1_dot_options__pb2
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n/command_platform/inspection/v1/inspection.proto\x12\x1e\x63ommand_platform.inspection.v1\x1a)command_platform/common/v1/geometry.proto\x1a%command_platform/common/v1/task.proto\x1a\x37\x63ommand_platform_sdk/platform/contract/v1/options.proto\"\xe7\x01\n\x0eInspectionGoal\x12>\n\x06header\x18\x01 \x01(\x0b\x32&.command_platform.common.v1.TaskHeaderR\x06header\x12\x1b\n\tdevice_id\x18\x02 \x01(\tR\x08\x64\x65viceId\x12:\n\x05\x66irst\x18\x03 \x01(\x0b\x32$.command_platform.common.v1.PositionR\x05\x66irst\x12<\n\x06second\x18\x04 \x01(\x0b\x32$.command_platform.common.v1.PositionR\x06second\"\xb8\x01\n\x12InspectionFeedback\x12%\n\x0e\x63ompleted_legs\x18\x01 \x01(\rR\rcompletedLegs\x12\x30\n\x14remaining_distance_m\x18\x02 \x01(\x01R\x12remainingDistanceM\x12I\n\ractive_target\x18\x03 \x01(\x0b\x32$.command_platform.common.v1.PositionR\x0c\x61\x63tiveTarget\"\xc7\x01\n\x10InspectionResult\x12\x1c\n\tcompleted\x18\x01 \x01(\x08R\tcompleted\x12%\n\x0e\x63ompleted_legs\x18\x02 \x01(\rR\rcompletedLegs\x12K\n\x0e\x66inal_position\x18\x03 \x01(\x0b\x32$.command_platform.common.v1.PositionR\rfinalPosition\x12!\n\x0c\x65rror_reason\x18\x04 \x01(\tR\x0b\x65rrorReason2\xb4\x01\n\nInspection\x12\xa5\x01\n\x07\x45xecute\x12..command_platform.inspection.v1.InspectionGoal\x1a\x30.command_platform.inspection.v1.InspectionResult\"8\xca\xf3\x18\x34\n2.command_platform.inspection.v1.InspectionFeedbackb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n/command_platform/inspection/v1/inspection.proto\x12\x1e\x63ommand_platform.inspection.v1\x1a)command_platform/common/v1/geometry.proto\x1a%command_platform/common/v1/task.proto\x1a\x37\x63ommand_platform_sdk/platform/contract/v1/options.proto\"\x93\x02\n\x0eInspectionGoal\x12>\n\x06header\x18\x01 \x01(\x0b\x32&.command_platform.common.v1.TaskHeaderR\x06header\x12\x1b\n\tdevice_id\x18\x02 \x01(\tR\x08\x64\x65viceId\x12:\n\x05\x66irst\x18\x03 \x01(\x0b\x32$.command_platform.common.v1.PositionR\x05\x66irst\x12<\n\x06second\x18\x04 \x01(\x0b\x32$.command_platform.common.v1.PositionR\x06second\x12*\n\x11\x62\x65havior_tree_url\x18\x05 \x01(\tR\x0f\x62\x65haviorTreeUrl\"\xb8\x01\n\x12InspectionFeedback\x12%\n\x0e\x63ompleted_legs\x18\x01 \x01(\rR\rcompletedLegs\x12\x30\n\x14remaining_distance_m\x18\x02 \x01(\x01R\x12remainingDistanceM\x12I\n\ractive_target\x18\x03 \x01(\x0b\x32$.command_platform.common.v1.PositionR\x0c\x61\x63tiveTarget\"\xc7\x01\n\x10InspectionResult\x12\x1c\n\tcompleted\x18\x01 \x01(\x08R\tcompleted\x12%\n\x0e\x63ompleted_legs\x18\x02 \x01(\rR\rcompletedLegs\x12K\n\x0e\x66inal_position\x18\x03 \x01(\x0b\x32$.command_platform.common.v1.PositionR\rfinalPosition\x12!\n\x0c\x65rror_reason\x18\x04 \x01(\tR\x0b\x65rrorReason2\xb4\x01\n\nInspection\x12\xa5\x01\n\x07\x45xecute\x12..command_platform.inspection.v1.InspectionGoal\x1a\x30.command_platform.inspection.v1.InspectionResult\"8\xca\xf3\x18\x34\n2.command_platform.inspection.v1.InspectionFeedbackb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -37,11 +37,11 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_INSPECTION'].methods_by_name['Execute']._loaded_options = None
   _globals['_INSPECTION'].methods_by_name['Execute']._serialized_options = b'\312\363\0304\n2.command_platform.inspection.v1.InspectionFeedback'
   _globals['_INSPECTIONGOAL']._serialized_start=223
-  _globals['_INSPECTIONGOAL']._serialized_end=454
-  _globals['_INSPECTIONFEEDBACK']._serialized_start=457
-  _globals['_INSPECTIONFEEDBACK']._serialized_end=641
-  _globals['_INSPECTIONRESULT']._serialized_start=644
-  _globals['_INSPECTIONRESULT']._serialized_end=843
-  _globals['_INSPECTION']._serialized_start=846
-  _globals['_INSPECTION']._serialized_end=1026
+  _globals['_INSPECTIONGOAL']._serialized_end=498
+  _globals['_INSPECTIONFEEDBACK']._serialized_start=501
+  _globals['_INSPECTIONFEEDBACK']._serialized_end=685
+  _globals['_INSPECTIONRESULT']._serialized_start=688
+  _globals['_INSPECTIONRESULT']._serialized_end=887
+  _globals['_INSPECTION']._serialized_start=890
+  _globals['_INSPECTION']._serialized_end=1070
 # @@protoc_insertion_point(module_scope)
