@@ -43,6 +43,7 @@ DISTRIBUTION = "command-platform-behavior-tree"
 ARTIFACT_PREFIX = "command_platform_behavior_tree"
 IMPORT_ROOT = "command_platform_behavior_tree"
 EXPECTED_DEPENDENCIES = {
+    "command-platform-sdk": "==0.1.0",
     "protobuf": "==7.37.1",
     "py-trees": "==2.3.0",
 }
@@ -66,6 +67,7 @@ from pathlib import Path
 
 import google.protobuf as protobuf
 import py_trees
+import command_platform_sdk
 
 import command_platform_behavior_tree as behavior_tree
 
@@ -77,9 +79,11 @@ def site_relative(path: Path) -> str:
 
 
 assert version("command-platform-behavior-tree") == "0.1.0"
+assert version("command-platform-sdk") == "0.1.0"
 assert version("protobuf") == "7.37.1"
 assert version("py_trees") == "2.3.0"
 assert set(requires("command-platform-behavior-tree") or []) == {
+    "command-platform-sdk==0.1.0",
     "protobuf==7.37.1",
     "py-trees==2.3.0",
 }
@@ -87,7 +91,6 @@ for forbidden in (
     "command_platform",
     "command_platform_action_utils",
     "command_platform_runtime",
-    "command_platform_sdk",
     "command_platform_spatial",
     "device_devkit",
     "device_manager",
@@ -103,6 +106,8 @@ for forbidden in (
 package_root = Path(behavior_tree.__file__).resolve().parent
 assert "site-packages" in package_root.parts
 assert (package_root / "py.typed").is_file()
+assert behavior_tree.BtActionServer.__name__ == "BtActionServer"
+assert behavior_tree.CompletionDisposition.CANCELED.value == "CANCELED"
 for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")
 
@@ -127,6 +132,7 @@ print(
                 "command_platform_behavior_tree": site_relative(
                     Path(behavior_tree.__file__)
                 ),
+                "command_platform_sdk": site_relative(Path(command_platform_sdk.__file__)),
                 "py_trees": site_relative(Path(py_trees.__file__)),
                 "protobuf": site_relative(Path(protobuf.__file__)),
             },
@@ -135,6 +141,7 @@ print(
                 "command-platform-behavior-tree": version(
                     "command-platform-behavior-tree"
                 ),
+                "command-platform-sdk": version("command-platform-sdk"),
                 "protobuf": version("protobuf"),
                 "py_trees": version("py_trees"),
             },
@@ -250,13 +257,14 @@ def validate_probe(summary: dict[str, object], *, label: str) -> None:
     versions = require_mapping(summary.get("versions"), f"{label} versions")
     expected_versions = {
         DISTRIBUTION: EXPECTED_VERSION,
+        "command-platform-sdk": "0.1.0",
         "protobuf": "7.37.1",
         "py_trees": "2.3.0",
     }
     if versions != expected_versions:
         raise RuntimeError(f"{label} versions are {versions!r}, expected {expected_versions!r}")
     origins = require_mapping(summary.get("module_origins"), f"{label} module origins")
-    expected_origins = {IMPORT_ROOT, "py_trees", "protobuf"}
+    expected_origins = {IMPORT_ROOT, "command_platform_sdk", "py_trees", "protobuf"}
     if set(origins) != expected_origins:
         raise RuntimeError(
             f"{label} module origins are {sorted(origins)!r}, expected {sorted(expected_origins)!r}"
@@ -271,6 +279,7 @@ def validate_probe(summary: dict[str, object], *, label: str) -> None:
 def run_install_probe(
     artifact: Path,
     *,
+    dependency_artifacts: list[Path],
     label: str,
     temporary_root: Path,
 ) -> dict[str, object]:
@@ -278,13 +287,13 @@ def run_install_probe(
     python = create_venv(temporary_root / f"{label}-venv")
     install_files(
         python,
-        [artifact],
+        [artifact, *dependency_artifacts],
         cwd=temporary_root,
         label=f"{label} isolated install",
     )
     require_installed_workspace(
         python,
-        (DISTRIBUTION,),
+        (DISTRIBUTION, "command-platform-sdk"),
         cwd=temporary_root,
         label=f"{label} workspace closure",
     )
@@ -323,13 +332,19 @@ def main() -> int:
                 cwd=temporary_root,
             )
             validate_wheel_metadata(sdist_wheel)
+            sdk_wheel = find_one(
+                sorted(dist_dir.glob(f"command_platform_sdk-{EXPECTED_VERSION}-*.whl")),
+                f"command-platform-sdk wheel in {dist_dir}",
+            )
             wheel_probe = run_install_probe(
                 wheel.path,
+                dependency_artifacts=[sdk_wheel],
                 label="wheel",
                 temporary_root=temporary_root,
             )
             sdist_probe = run_install_probe(
                 sdist_wheel,
+                dependency_artifacts=[sdk_wheel],
                 label="sdist-rebuilt",
                 temporary_root=temporary_root,
             )
@@ -348,6 +363,12 @@ def main() -> int:
                     "name": sdist_wheel.name,
                     "sha256": sha256_file(sdist_wheel),
                 },
+                "runtime_dependency_artifacts": [
+                    {
+                        "name": sdk_wheel.name,
+                        "sha256": sha256_file(sdk_wheel),
+                    }
+                ],
                 "probes": {
                     "wheel": wheel_probe,
                     "sdist_rebuilt_wheel": sdist_probe,

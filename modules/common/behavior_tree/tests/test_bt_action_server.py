@@ -1,0 +1,1572 @@
+"""Composed BtActionServer admission, scheduling, and root lifecycle tests."""
+
+from __future__ import annotations
+
+import asyncio
+import math
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any, cast
+from uuid import UUID, uuid4
+
+import py_trees
+import pytest
+import zenoh
+from py_trees.behaviour import Behaviour
+from py_trees.common import Status
+
+from command_platform.examples.v1 import compute_pb2
+from command_platform_behavior_tree import (
+    BtActionServer,
+    CompletionDisposition,
+    EngineAlreadyAttemptedError,
+    EngineStoppedError,
+    ExecutionContext,
+)
+from command_platform_sdk import ActionSpec, Node
+from command_platform_sdk.platform.contract.v1 import action_pb2
+from tests.support.synchronization import ControllableSleep, ManualClock
+
+pytestmark = pytest.mark.unit
+
+ComputeGoal = compute_pb2.ComputeGoal
+ComputeFeedback = compute_pb2.ComputeFeedback
+ComputeResult = compute_pb2.ComputeResult
+COMPUTE_METHOD = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
+COMPUTE_SPEC: ActionSpec[ComputeGoal, ComputeFeedback, ComputeResult] = ActionSpec(
+    COMPUTE_METHOD,
+    ComputeGoal,
+    ComputeFeedback,
+    ComputeResult,
+)
+type GoalCallback = Callable[[ExecutionContext, ComputeGoal], Awaitable[None]]
+type LoopCallback = Callable[[ExecutionContext], Awaitable[ComputeFeedback | None]]
+type CompletionCallback = Callable[
+    [ExecutionContext, CompletionDisposition],
+    Awaitable[ComputeResult | None],
+]
+type SleepCallback = Callable[[float], Awaitable[None]]
+
+
+@dataclass
+class _FakePublisher:
+    uid: str
+    puts: list[bytes] = field(default_factory=list[bytes])
+    undeclared: bool = False
+
+    def put(self, payload: bytes) -> None:
+        self.puts.append(bytes(payload))
+
+    def undeclare(self) -> None:
+        if self.undeclared:
+            raise RuntimeError("publisher already undeclared")
+        self.undeclared = True
+
+
+@dataclass
+class _FakeQueryable:
+    uid: str
+    undeclared: bool = False
+
+    def undeclare(self) -> None:
+        if self.undeclared:
+            raise RuntimeError("queryable already undeclared")
+        self.undeclared = True
+
+
+class _FakeSession:
+    def __init__(self) -> None:
+        self.publishers: list[_FakePublisher] = []
+        self.queryables: list[_FakeQueryable] = []
+
+    def is_closed(self) -> bool:
+        return False
+
+    def declare_publisher(self, uid: object) -> object:
+        publisher = _FakePublisher(str(uid))
+        self.publishers.append(publisher)
+        return publisher
+
+    def declare_queryable(
+        self,
+        uid: object,
+        _handler: object,
+        *,
+        complete: bool = False,
+    ) -> object:
+        assert complete
+        queryable = _FakeQueryable(str(uid))
+        self.queryables.append(queryable)
+        return queryable
+
+
+@asynccontextmanager
+async def _node_harness() -> AsyncGenerator[tuple[Node, _FakeSession], None]:
+    fake_session = _FakeSession()
+    node = Node("bt-server-tests", cast(zenoh.Session, fake_session))
+    try:
+        yield node, fake_session
+    finally:
+        await node.close()
+
+
+class RecordingSleep(ControllableSleep):
+    """Controllable sleep retaining every requested delay for assertions."""
+
+    def __init__(self, clock: ManualClock) -> None:
+        super().__init__(clock)
+        self.calls: asyncio.Queue[float] = asyncio.Queue()
+
+    async def __call__(self, delay: float) -> None:
+        self.calls.put_nowait(delay)
+        await super().__call__(delay)
+
+
+class ServerLeaf(Behaviour):
+    """Scripted leaf recording setup, ticks, termination, and shutdown."""
+
+    def __init__(
+        self,
+        statuses: list[Status],
+        *,
+        on_tick: Callable[[int], None] | None = None,
+        tick_error: Exception | None = None,
+        terminate_error: Exception | None = None,
+    ) -> None:
+        super().__init__("leaf")
+        self._statuses = list(statuses)
+        self._on_tick = on_tick
+        self._tick_error = tick_error
+        self._terminate_error = terminate_error
+        self.setup_count = 0
+        self.tick_count = 0
+        self.shutdown_count = 0
+        self.terminations: list[Status] = []
+
+    def setup(self, **kwargs: int) -> None:
+        _ = kwargs
+        self.setup_count += 1
+
+    def update(self) -> Status:
+        self.tick_count += 1
+        if self._on_tick is not None:
+            self._on_tick(self.tick_count)
+        if self._tick_error is not None:
+            raise self._tick_error
+        if len(self._statuses) == 1:
+            return self._statuses[0]
+        return self._statuses.pop(0)
+
+    def terminate(self, new_status: Status) -> None:
+        self.terminations.append(new_status)
+        if self._terminate_error is not None:
+            raise self._terminate_error
+
+    def shutdown(self) -> None:
+        self.shutdown_count += 1
+
+
+def _install_tree(
+    execution: ExecutionContext,
+    statuses: list[Status],
+    *,
+    on_tick: Callable[[int], None] | None = None,
+    tick_error: Exception | None = None,
+    terminate_error: Exception | None = None,
+) -> ServerLeaf:
+    leaf = ServerLeaf(
+        statuses,
+        on_tick=on_tick,
+        tick_error=tick_error,
+        terminate_error=terminate_error,
+    )
+    root = py_trees.composites.Sequence("root", memory=False, children=[leaf])
+    execution.create_engine(lambda _context, _blackboard: root)
+    return leaf
+
+
+def _make_server(
+    node: Node,
+    *,
+    on_goal: GoalCallback,
+    on_completion: CompletionCallback,
+    on_loop: LoopCallback | None = None,
+    max_concurrent_goals: int = 1,
+    max_goals: int = 4,
+    result_timeout: float = 30.0,
+    tick_period_ms: int = 50,
+    cleanup_timeout_s: float = 2.0,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: SleepCallback = asyncio.sleep,
+) -> BtActionServer[ComputeGoal, ComputeFeedback, ComputeResult]:
+    return BtActionServer(
+        node,
+        COMPUTE_SPEC,
+        "bt/test",
+        on_goal,
+        on_completion,
+        on_loop=on_loop,
+        max_concurrent_goals=max_concurrent_goals,
+        max_goals=max_goals,
+        result_timeout=result_timeout,
+        tick_period_ms=tick_period_ms,
+        cleanup_timeout_s=cleanup_timeout_s,
+        clock=clock,
+        sleep=sleep,
+    )
+
+
+def _result_payload(result: action_pb2.GoalResult) -> ComputeResult:
+    assert result.HasField("result")
+    return ComputeResult.FromString(result.result)
+
+
+@pytest.mark.asyncio
+async def test_constructor_validation_and_async_callable_support() -> None:
+    """Public parameters and callbacks are validated before registering a server."""
+
+    async def goal_callback(_execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        return None
+
+    async def completion_callback(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return None
+
+    def sync_callback(_argument: object) -> None:
+        return None
+
+    class AsyncGoal:
+        async def __call__(self, _execution: ExecutionContext, _goal: ComputeGoal) -> None:
+            return None
+
+    class AsyncCompletion:
+        async def __call__(
+            self,
+            _execution: ExecutionContext,
+            _disposition: CompletionDisposition,
+        ) -> ComputeResult | None:
+            return None
+
+    class AsyncLoop:
+        async def __call__(self, _execution: ExecutionContext) -> ComputeFeedback | None:
+            return None
+
+    async with _node_harness() as (node, _fake_session):
+        with pytest.raises(TypeError, match="node"):
+            BtActionServer(
+                cast(Any, object()),
+                COMPUTE_SPEC,
+                "bt/test",
+                goal_callback,
+                completion_callback,
+            )
+        with pytest.raises(TypeError, match="on_goal"):
+            BtActionServer(
+                node,
+                COMPUTE_SPEC,
+                "bt/test",
+                cast(Any, sync_callback),
+                completion_callback,
+            )
+        with pytest.raises(TypeError, match="on_goal"):
+            BtActionServer(
+                node,
+                COMPUTE_SPEC,
+                "bt/test",
+                cast(Any, 3),
+                completion_callback,
+            )
+        with pytest.raises(TypeError, match="on_completion"):
+            BtActionServer(
+                node,
+                COMPUTE_SPEC,
+                "bt/test",
+                goal_callback,
+                cast(Any, sync_callback),
+            )
+        with pytest.raises(TypeError, match="on_loop"):
+            BtActionServer(
+                node,
+                COMPUTE_SPEC,
+                "bt/test",
+                goal_callback,
+                completion_callback,
+                on_loop=cast(Any, sync_callback),
+            )
+        with pytest.raises(TypeError, match="clock"):
+            BtActionServer(
+                node,
+                COMPUTE_SPEC,
+                "bt/test",
+                goal_callback,
+                completion_callback,
+                clock=cast(Any, object()),
+            )
+        with pytest.raises(TypeError, match="sleep"):
+            BtActionServer(
+                node,
+                COMPUTE_SPEC,
+                "bt/test",
+                goal_callback,
+                completion_callback,
+                sleep=cast(Any, sync_callback),
+            )
+        with pytest.raises(ValueError, match="max_concurrent_goals"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                max_concurrent_goals=0,
+            )
+        with pytest.raises(TypeError, match="max_concurrent_goals"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                max_concurrent_goals=True,
+            )
+        with pytest.raises(ValueError, match="max_goals"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                max_concurrent_goals=2,
+                max_goals=2,
+            )
+        with pytest.raises(ValueError, match="result_timeout"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                result_timeout=0.0,
+            )
+        with pytest.raises(ValueError, match="result_timeout"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                result_timeout=math.inf,
+            )
+        with pytest.raises(TypeError, match="result_timeout"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                result_timeout=cast(Any, "fast"),
+            )
+        with pytest.raises(ValueError, match="tick_period_ms"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                tick_period_ms=0,
+            )
+        with pytest.raises(TypeError, match="tick_period_ms"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                tick_period_ms=cast(Any, False),
+            )
+        with pytest.raises(ValueError, match="cleanup_timeout_s"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                cleanup_timeout_s=0.0,
+            )
+        with pytest.raises(ValueError, match="cleanup_timeout_s"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                cleanup_timeout_s=math.nan,
+            )
+        with pytest.raises(TypeError, match="cleanup_timeout_s"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                cleanup_timeout_s=cast(Any, "slow"),
+            )
+
+        async with BtActionServer(
+            node,
+            COMPUTE_SPEC,
+            "bt/async-callables",
+            AsyncGoal(),
+            AsyncCompletion(),
+            on_loop=AsyncLoop(),
+        ) as server:
+            assert server.uid == "bt/async-callables"
+            assert server.spec is COMPUTE_SPEC
+            assert server.tick_period_ms == 50
+            assert server.max_concurrent_goals == 1
+            assert server.max_goals == 64
+            assert server.result_timeout == 3600.0
+            assert server.cleanup_timeout_s == 5.0
+            await server.close()
+            await server.close()
+            assert server.is_closed
+        assert server.is_closed
+
+
+@pytest.mark.asyncio
+async def test_success_maps_feedback_and_completion_result() -> None:
+    """A valid run publishes loop feedback, latches success, and shuts down once."""
+    clock = ManualClock(0.0)
+    sleep = RecordingSleep(clock)
+    leaves: dict[UUID, ServerLeaf] = {}
+    on_loop_calls = 0
+    dispositions: list[CompletionDisposition] = []
+
+    async def on_goal(execution: ExecutionContext, goal: ComputeGoal) -> None:
+        assert execution.dependencies["node"] is node
+        execution.blackboard.set("steps", goal.steps)
+        leaves[execution.goal_id] = _install_tree(
+            execution,
+            [Status.RUNNING, Status.SUCCESS],
+        )
+
+    async def on_loop(execution: ExecutionContext) -> ComputeFeedback | None:
+        nonlocal on_loop_calls
+        on_loop_calls += 1
+        steps = cast(int, execution.blackboard.get("steps"))
+        return ComputeFeedback(done=steps + leaves[execution.goal_id].tick_count)
+
+    async def on_completion(
+        execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        dispositions.append(disposition)
+        return ComputeResult(done=cast(int, execution.blackboard.get("steps")))
+
+    async with _node_harness() as (node, fake_session):
+        async with _make_server(
+            node,
+            on_goal=on_goal,
+            on_loop=on_loop,
+            on_completion=on_completion,
+            max_goals=4,
+            result_timeout=30.0,
+            tick_period_ms=50,
+            cleanup_timeout_s=2.0,
+            clock=clock.now,
+            sleep=sleep,
+        ) as server:
+            goal_id = uuid4()
+            reply = server.submit_goal(goal_id, ComputeGoal(steps=3))
+            assert reply.decision == action_pb2.SUBMIT_DECISION_ACCEPTED
+            first_delay = await asyncio.wait_for(sleep.calls.get(), timeout=1.0)
+            assert abs(first_delay - 0.05) < 1e-12
+            assert server.result_waiter_capacity == 64
+            assert server.result_waiter_count == 0
+            assert server.goal_status(goal_id) == action_pb2.GOAL_STATUS_EXECUTING
+
+            sleep.advance(0.05)
+            terminal = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+            assert terminal is not None
+            assert terminal.status == action_pb2.GOAL_STATUS_SUCCEEDED
+            assert _result_payload(terminal) == ComputeResult(done=3)
+            assert dispositions == [CompletionDisposition.SUCCEEDED]
+            assert on_loop_calls == 1
+            leaf = leaves[goal_id]
+            assert leaf.setup_count == 1
+            assert leaf.tick_count == 2
+            assert leaf.shutdown_count == 1
+            assert server.unfinished_goal_count == 0
+            assert server.goal_count == 1
+            assert server.goal_status(goal_id) == action_pb2.GOAL_STATUS_SUCCEEDED
+            assert server.goal_result(goal_id) == terminal
+            assert await server.wait_for_result(goal_id) == terminal
+
+            feedback_publisher = next(
+                publisher
+                for publisher in fake_session.publishers
+                if publisher.uid.endswith("/feedback")
+            )
+            events = [
+                action_pb2.FeedbackEvent.FromString(payload) for payload in feedback_publisher.puts
+            ]
+            assert len(events) == 1
+            assert ComputeFeedback.FromString(events[0].payload) == ComputeFeedback(done=4)
+        assert server.is_closed
+
+
+@pytest.mark.asyncio
+async def test_capacity_business_rejection_duplicate_and_record_busy() -> None:
+    """Business slots and retained SDK records enforce distinct rejection outcomes."""
+    gates = {index: asyncio.Event() for index in range(1, 6)}
+    started = {index: asyncio.Event() for index in range(1, 6)}
+
+    async def on_goal(execution: ExecutionContext, goal: ComputeGoal) -> None:
+        index = goal.steps
+        started[index].set()
+        await gates[index].wait()
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            max_concurrent_goals=2,
+            max_goals=3,
+        ) as server,
+    ):
+        first, second = uuid4(), uuid4()
+        assert (
+            server.submit_goal(first, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        assert (
+            server.submit_goal(second, ComputeGoal(steps=2)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        await asyncio.gather(started[1].wait(), started[2].wait())
+
+        rejected = server.submit_goal(uuid4(), ComputeGoal(steps=3))
+        assert rejected.decision == action_pb2.SUBMIT_DECISION_REJECTED
+        assert rejected.reason == "REJECTED"
+        duplicate = server.submit_goal(second, ComputeGoal(steps=2))
+        assert duplicate.decision == action_pb2.SUBMIT_DECISION_ACCEPTED
+        assert duplicate.reason == "DUPLICATE"
+        conflict = server.submit_goal(second, ComputeGoal(steps=20))
+        assert conflict.decision == action_pb2.SUBMIT_DECISION_GOAL_CONFLICT
+
+        gates[1].set()
+        first_result = await asyncio.wait_for(server.wait_for_result(first), timeout=1.0)
+        assert first_result is not None
+        assert first_result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert server.unfinished_goal_count == 1
+        assert server.goal_count == 2
+
+        third = uuid4()
+        assert (
+            server.submit_goal(third, ComputeGoal(steps=3)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        await started[3].wait()
+        busy = server.submit_goal(uuid4(), ComputeGoal(steps=4))
+        assert busy.decision == action_pb2.SUBMIT_DECISION_BUSY
+        assert busy.reason == "CAPACITY_EXHAUSTED"
+        assert server.goal_count == 3
+        assert server.unfinished_goal_count == 2
+
+        gates[2].set()
+        gates[3].set()
+        await asyncio.gather(
+            server.wait_for_result(second),
+            server.wait_for_result(third),
+        )
+        assert server.unfinished_goal_count == 0
+        assert server.goal_count == 3
+        later = server.submit_goal(uuid4(), ComputeGoal(steps=5))
+        assert later.decision == action_pb2.SUBMIT_DECISION_BUSY
+        assert later.reason == "CAPACITY_EXHAUSTED"
+
+
+@pytest.mark.asyncio
+async def test_accepted_cancel_skips_business_and_duplicate_cancel_is_idempotent() -> None:
+    """Pre-start cancellation never invokes on_goal and remains single-terminal."""
+    goal_started = False
+
+    async def on_goal(_execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        nonlocal goal_started
+        goal_started = True
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        raise AssertionError("accepted-before-execute cancellation must skip on_execute")
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        assert (
+            server.submit_goal(goal_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        first_cancel = server.cancel_goal(goal_id)
+        assert first_cancel.decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_CANCELED
+        assert result.stop_reason == "USER_CANCEL"
+        late_cancel = server.cancel_goal(goal_id)
+        assert late_cancel.decision == action_pb2.CANCEL_DECISION_DENIED
+        assert late_cancel.reason == "GOAL_TERMINAL"
+        assert not goal_started
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_preparation_wakes_and_rejects_late_engine_creation() -> None:
+    """Preparation cancellation wins, late construction is discarded, and repeat cancel is safe."""
+    started = asyncio.Event()
+    late_construction_rejected = asyncio.Event()
+    leaves: list[ServerLeaf] = []
+    dispositions: list[CompletionDisposition] = []
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            try:
+                leaves.append(_install_tree(execution, [Status.SUCCESS]))
+            except EngineStoppedError:
+                late_construction_rejected.set()
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        dispositions.append(disposition)
+        return None
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        assert (
+            server.submit_goal(goal_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        await started.wait()
+        accepted = server.cancel_goal(goal_id)
+        assert accepted.decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        repeated = server.cancel_goal(goal_id)
+        assert repeated.decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        assert repeated.reason == "ALREADY_CANCELING"
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_CANCELED
+        assert result.stop_reason == "USER_CANCEL"
+        assert late_construction_rejected.is_set()
+        assert leaves == []
+        assert dispositions == [CompletionDisposition.CANCELED]
+
+
+@pytest.mark.asyncio
+async def test_cancel_wakes_running_goal_without_waiting_for_tick_deadline() -> None:
+    """Cancellation wakes a Goal waiting on a far-off tick deadline and prevents new ticks."""
+    clock = ManualClock(0.0)
+    sleep = RecordingSleep(clock)
+    leaves: dict[UUID, ServerLeaf] = {}
+    dispositions: list[CompletionDisposition] = []
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        leaves[execution.goal_id] = _install_tree(execution, [Status.RUNNING])
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        dispositions.append(disposition)
+        return None
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            tick_period_ms=5000,
+            clock=clock.now,
+            sleep=sleep,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        assert (
+            server.submit_goal(goal_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        delay = await asyncio.wait_for(sleep.calls.get(), timeout=1.0)
+        assert abs(delay - 5.0) < 1e-12
+        assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_CANCELED
+        assert leaves[goal_id].tick_count == 1
+        assert dispositions == [CompletionDisposition.CANCELED]
+
+
+@pytest.mark.asyncio
+async def test_cancel_wakes_blocked_on_loop_hook_and_stops_future_ticks() -> None:
+    """A suspended on_loop hook does not prevent cancellation or add another tick."""
+    loop_started = asyncio.Event()
+    leaf_holder: list[ServerLeaf] = []
+    loop_calls = 0
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        leaf_holder.append(_install_tree(execution, [Status.RUNNING]))
+
+    async def on_loop(_execution: ExecutionContext) -> ComputeFeedback | None:
+        nonlocal loop_calls
+        loop_calls += 1
+        loop_started.set()
+        await asyncio.Event().wait()
+        return None
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return None
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_loop=on_loop,
+            on_completion=on_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        await asyncio.wait_for(loop_started.wait(), timeout=1.0)
+        assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_CANCELED
+        assert loop_calls == 1
+        assert leaf_holder[0].tick_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("period_ms", "expected_delay"),
+    ((50, 0.05), (10, 0.01)),
+)
+async def test_tick_period_and_skipped_deadlines(
+    period_ms: int,
+    expected_delay: float,
+) -> None:
+    """Configured periods wait monotonically and slow ticks skip overdue periods."""
+    clock = ManualClock(0.0)
+    sleep = RecordingSleep(clock)
+    tick_count = 0
+
+    def advance_clock_once(_tick: int) -> None:
+        nonlocal tick_count
+        tick_count += 1
+        if tick_count == 1:
+            clock.advance(expected_delay * 2.4)
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(
+            execution,
+            [Status.RUNNING, Status.SUCCESS],
+            on_tick=advance_clock_once,
+        )
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            tick_period_ms=period_ms,
+            clock=clock.now,
+            sleep=sleep,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        delay = await asyncio.wait_for(sleep.calls.get(), timeout=1.0)
+        assert abs(delay - expected_delay * 0.6) < 1e-12
+        sleep.advance(delay)
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+
+
+@pytest.mark.asyncio
+async def test_concurrent_goals_make_independent_progress_around_hanging_hook() -> None:
+    """A blocked on_loop hook in one Goal does not block another Goal's ticks or result."""
+    clock = ManualClock(0.0)
+    sleep = RecordingSleep(clock)
+    blocked_goal_id: list[UUID] = []
+    hook_entered = asyncio.Event()
+    leaves: dict[UUID, ServerLeaf] = {}
+
+    async def on_goal(execution: ExecutionContext, goal: ComputeGoal) -> None:
+        leaves[execution.goal_id] = _install_tree(
+            execution,
+            [Status.RUNNING, Status.SUCCESS],
+        )
+        if goal.steps == 1:
+            blocked_goal_id.append(execution.goal_id)
+
+    async def on_loop(execution: ExecutionContext) -> ComputeFeedback | None:
+        if execution.goal_id in blocked_goal_id:
+            hook_entered.set()
+            await asyncio.Event().wait()
+        return None
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_loop=on_loop,
+            on_completion=on_completion,
+            max_concurrent_goals=2,
+            max_goals=4,
+            clock=clock.now,
+            sleep=sleep,
+        ) as server,
+    ):
+        blocked_id, progressing_id = uuid4(), uuid4()
+        assert (
+            server.submit_goal(blocked_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        assert (
+            server.submit_goal(progressing_id, ComputeGoal(steps=2)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        await asyncio.wait_for(hook_entered.wait(), timeout=1.0)
+        delay = await asyncio.wait_for(sleep.calls.get(), timeout=1.0)
+        assert abs(delay - 0.05) < 1e-12
+        sleep.advance(0.05)
+        progressing_result = await asyncio.wait_for(
+            server.wait_for_result(progressing_id),
+            timeout=1.0,
+        )
+        assert progressing_result is not None
+        assert progressing_result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert server.goal_status(blocked_id) == action_pb2.GOAL_STATUS_EXECUTING
+        assert server.unfinished_goal_count == 1
+
+        assert server.cancel_goal(blocked_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        blocked_result = await asyncio.wait_for(
+            server.wait_for_result(blocked_id),
+            timeout=1.0,
+        )
+        assert blocked_result is not None
+        assert blocked_result.status == action_pb2.GOAL_STATUS_CANCELED
+
+
+@pytest.mark.asyncio
+async def test_preparation_and_loop_failures_map_to_aborted_with_business_result() -> None:
+    """Goal preparation and feedback mapping failures clean up and run completion as failed."""
+    completion_calls: list[CompletionDisposition] = []
+
+    async def failing_goal(_execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        raise RuntimeError("prepare failed")
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        completion_calls.append(disposition)
+        return ComputeResult(done=7)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=failing_goal,
+            on_completion=on_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert result.reason == "EXECUTION_ERROR"
+        assert _result_payload(result) == ComputeResult(done=7)
+        assert completion_calls == [CompletionDisposition.FAILED]
+
+    loop_dispositions: list[CompletionDisposition] = []
+    leaf_holder: list[ServerLeaf] = []
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        leaf_holder.append(_install_tree(execution, [Status.RUNNING]))
+
+    async def failing_loop(_execution: ExecutionContext) -> ComputeFeedback | None:
+        raise RuntimeError("feedback failed")
+
+    async def loop_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        loop_dispositions.append(disposition)
+        return ComputeResult(done=8)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_loop=failing_loop,
+            on_completion=loop_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert _result_payload(result) == ComputeResult(done=8)
+        assert loop_dispositions == [CompletionDisposition.FAILED]
+        assert leaf_holder[0].tick_count == 1
+        assert Status.INVALID in leaf_holder[0].terminations
+        assert leaf_holder[0].shutdown_count == 1
+
+
+@pytest.mark.asyncio
+async def test_missing_engine_and_invalid_feedback_or_result_abort() -> None:
+    """Missing engine, wrong feedback type, and wrong completion result cannot succeed."""
+
+    async def no_engine(_execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        return None
+
+    async def failed_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=no_engine,
+            on_completion=failed_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+
+    async def install_running(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.RUNNING])
+
+    async def wrong_feedback(_execution: ExecutionContext) -> ComputeFeedback | None:
+        return cast(Any, ComputeResult(done=1))
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_running,
+            on_loop=wrong_feedback,
+            on_completion=failed_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+
+    async def install_success(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def wrong_result(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return cast(Any, ComputeFeedback(done=1))
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_success,
+            on_completion=wrong_result,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert not result.HasField("result")
+
+
+@pytest.mark.asyncio
+async def test_on_goal_cannot_swallow_duplicate_construction() -> None:
+    """Swallowing a second create_engine call still makes the root Goal fail."""
+    leaf_holder: list[ServerLeaf] = []
+    dispositions: list[CompletionDisposition] = []
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        leaf = _install_tree(execution, [Status.SUCCESS])
+        leaf_holder.append(leaf)
+        with suppress(EngineAlreadyAttemptedError):
+            execution.create_engine(
+                lambda _context, _blackboard: py_trees.behaviours.Success(name="duplicate")
+            )
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        dispositions.append(disposition)
+        return ComputeResult(done=6)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert _result_payload(result) == ComputeResult(done=6)
+        assert dispositions == [CompletionDisposition.FAILED]
+        assert leaf_holder[0].setup_count == 1
+        assert leaf_holder[0].tick_count == 0
+        assert leaf_holder[0].shutdown_count == 1
+
+
+@pytest.mark.asyncio
+async def test_tree_failure_and_completion_exception_abort_but_cancel_wins() -> None:
+    """Tree/completion failures abort normally and cannot overwrite accepted cancellation."""
+
+    async def install_failure(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.FAILURE])
+
+    async def valid_result(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return ComputeResult(done=4)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_failure,
+            on_completion=valid_result,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert _result_payload(result) == ComputeResult(done=4)
+
+    async def install_success(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def completion_raises(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        raise RuntimeError("completion failed")
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_success,
+            on_completion=completion_raises,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+
+    completion_started = asyncio.Event()
+    release_completion = asyncio.Event()
+
+    async def install_running(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.RUNNING])
+
+    async def completion_raises_on_cancel(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        assert disposition is CompletionDisposition.CANCELED
+        completion_started.set()
+        await release_completion.wait()
+        raise RuntimeError("must not override cancellation")
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_running,
+            on_completion=completion_raises_on_cancel,
+            cleanup_timeout_s=42.0,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        while server.goal_status(goal_id) == action_pb2.GOAL_STATUS_ACCEPTED:
+            await asyncio.sleep(0)
+        assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        await asyncio.wait_for(completion_started.wait(), timeout=1.0)
+        release_completion.set()
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_CANCELED
+        assert result.stop_reason == "USER_CANCEL"
+
+
+@pytest.mark.asyncio
+async def test_tick_and_cleanup_failures_abort_even_when_cancel_was_accepted() -> None:
+    """Tick errors abort normally; a failing engine stop marks necessary cleanup failed."""
+    dispositions: list[CompletionDisposition] = []
+    leaf_holder: list[ServerLeaf] = []
+
+    async def install_tick_failure(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        leaf_holder.append(
+            _install_tree(
+                execution,
+                [Status.SUCCESS],
+                tick_error=RuntimeError("tick exploded"),
+            )
+        )
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        dispositions.append(disposition)
+        return ComputeResult(done=9)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_tick_failure,
+            on_completion=on_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert result.reason == "EXECUTION_ERROR"
+        assert _result_payload(result) == ComputeResult(done=9)
+        assert dispositions == [CompletionDisposition.FAILED]
+        assert leaf_holder[0].tick_count == 1
+        assert leaf_holder[0].setup_count == 1
+        assert leaf_holder[0].shutdown_count == 1
+
+    completed_tick = asyncio.Event()
+    stop_failure_leaf: list[ServerLeaf] = []
+
+    async def install_stop_failure(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        stop_failure_leaf.append(
+            _install_tree(
+                execution,
+                [Status.RUNNING],
+                on_tick=lambda _tick: completed_tick.set(),
+                terminate_error=RuntimeError("terminate failed"),
+            )
+        )
+
+    completion_called = False
+
+    async def map_stop_failure(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        nonlocal completion_called
+        completion_called = True
+        return ComputeResult(done=11)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_stop_failure,
+            on_completion=map_stop_failure,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        await asyncio.wait_for(completed_tick.wait(), timeout=1.0)
+        assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert result.reason == "CLEANUP_FAILED"
+        assert result.stop_reason == "USER_CANCEL"
+        assert not result.HasField("result")
+        assert not completion_called
+        assert stop_failure_leaf[0].shutdown_count == 1
+
+
+@pytest.mark.asyncio
+async def test_internal_scope_stop_aborts_without_sdk_stop_fact() -> None:
+    """Stopping only the execution scope is a failure, not an accepted user cancellation."""
+    dispositions: list[CompletionDisposition] = []
+    leaves: list[ServerLeaf] = []
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        leaves.append(_install_tree(execution, [Status.RUNNING]))
+
+    async def on_loop(execution: ExecutionContext) -> ComputeFeedback | None:
+        execution.request_stop()
+        return None
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        dispositions.append(disposition)
+        return None
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_loop=on_loop,
+            on_completion=on_completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert result.reason == "EXECUTION_ERROR"
+        assert result.stop_reason == ""
+        assert dispositions == [CompletionDisposition.FAILED]
+        assert leaves[0].tick_count == 1
+
+
+@pytest.mark.asyncio
+async def test_completion_none_or_self_cancel_aborts() -> None:
+    """Missing business result and a canceled completion task cannot report success."""
+
+    async def install_success(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def returns_none(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return None
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_success,
+            on_completion=returns_none,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert not result.HasField("result")
+
+    async def self_cancels(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        raise asyncio.CancelledError
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_success,
+            on_completion=self_cancels,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_completion_overrides_candidate_success() -> None:
+    """A stop accepted while completion is running wins at the final sync decision."""
+    completion_started = asyncio.Event()
+    release_completion = asyncio.Event()
+
+    async def install_success(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def slow_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        completion_started.set()
+        await release_completion.wait()
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_success,
+            on_completion=slow_completion,
+            cleanup_timeout_s=42.0,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        await asyncio.wait_for(completion_started.wait(), timeout=1.0)
+        assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        release_completion.set()
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_CANCELED
+
+
+@pytest.mark.asyncio
+async def test_natural_terminal_rejects_late_cancel() -> None:
+    """A late cancel after terminal publication is denied and preserves success."""
+
+    async def install_success(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=install_success,
+            on_completion=completion,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        denied = server.cancel_goal(goal_id)
+        assert denied.decision == action_pb2.CANCEL_DECISION_DENIED
+        assert denied.reason == "GOAL_TERMINAL"
+        assert server.goal_status(goal_id) == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert server.goal_result(goal_id) == result
+
+
+@pytest.mark.asyncio
+async def test_uncooperative_completion_hits_cleanup_timeout_and_retains_task() -> None:
+    """A hook that ignores cancellation triggers ABORTED and remains strongly retained."""
+    completion_started = asyncio.Event()
+    release = asyncio.Event()
+    cancellation_count = 0
+
+    async def install_success(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def uncooperative_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        nonlocal cancellation_count
+        completion_started.set()
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                cancellation_count += 1
+        return ComputeResult(done=1)
+
+    async with _node_harness() as (node, fake_session):
+        _ = fake_session
+        async with _make_server(
+            node,
+            on_goal=install_success,
+            on_completion=uncooperative_completion,
+            cleanup_timeout_s=0.01,
+        ) as server:
+            goal_id = uuid4()
+            server.submit_goal(goal_id, ComputeGoal(steps=1))
+            await asyncio.wait_for(completion_started.wait(), timeout=1.0)
+            result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+            assert result is not None
+            assert result.status == action_pb2.GOAL_STATUS_ABORTED
+            assert result.reason == "CLEANUP_TIMEOUT"
+            assert cancellation_count >= 1
+            assert len(server._retained_tasks) == 1  # pyright: ignore[reportPrivateUsage]
+            release.set()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            assert len(server._retained_tasks) == 0  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.asyncio
+async def test_uncooperative_preparation_timeout_skips_completion_and_retains_task() -> None:
+    """Preparation cleanup timeout aborts and skips completion when the first budget expires."""
+    preparation_started = asyncio.Event()
+    preparation_canceled = asyncio.Event()
+    release = asyncio.Event()
+    completion_called = False
+
+    async def uncooperative_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        _ = execution
+        preparation_started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            preparation_canceled.set()
+            while not release.is_set():
+                try:
+                    await release.wait()
+                except asyncio.CancelledError:
+                    continue
+
+    async def completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        nonlocal completion_called
+        completion_called = True
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=uncooperative_goal,
+            on_completion=completion,
+            cleanup_timeout_s=0.01,
+        ) as server,
+    ):
+        goal_id = uuid4()
+        server.submit_goal(goal_id, ComputeGoal(steps=1))
+        await asyncio.wait_for(preparation_started.wait(), timeout=1.0)
+        assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_ABORTED
+        assert result.reason == "CLEANUP_TIMEOUT"
+        assert result.stop_reason == "USER_CANCEL"
+        assert preparation_canceled.is_set()
+        assert not completion_called
+        assert len(server._retained_tasks) == 1  # pyright: ignore[reportPrivateUsage]
+        release.set()
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert len(server._retained_tasks) == 0  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.mark.asyncio
+async def test_wait_helpers_cover_already_completed_and_expired_boundaries() -> None:
+    """Boundary helpers handle pre-stopped scopes, completed tasks, and expired deadlines."""
+
+    async def noop_goal(_execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        return None
+
+    async def noop_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return None
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=noop_goal,
+            on_completion=noop_completion,
+        ) as server,
+    ):
+        execution = ExecutionContext(
+            goal_id=uuid4(),
+            loop=asyncio.get_running_loop(),
+        )
+        fake_goal_context = cast(Any, SimpleNamespace(stop_requested=False))
+        completed_task = asyncio.create_task(asyncio.sleep(0))
+        await completed_task
+        assert (
+            await server._wait_for_task_or_stop(  # pyright: ignore[reportPrivateUsage]
+                completed_task,
+                execution,
+                fake_goal_context,
+            )
+            is False
+        )
+        execution.request_stop()
+        assert (
+            await server._wait_for_task_or_stop(  # pyright: ignore[reportPrivateUsage]
+                completed_task,
+                execution,
+                fake_goal_context,
+            )
+            is True
+        )
+
+        active_execution = ExecutionContext(
+            goal_id=uuid4(),
+            loop=asyncio.get_running_loop(),
+        )
+        assert (
+            await server._wait_until_or_stop(  # pyright: ignore[reportPrivateUsage]
+                time.monotonic() - 1.0,
+                active_execution,
+                fake_goal_context,
+            )
+            is False
+        )
+        active_execution.request_stop()
+        assert (
+            await server._wait_until_or_stop(  # pyright: ignore[reportPrivateUsage]
+                time.monotonic() + 1.0,
+                active_execution,
+                fake_goal_context,
+            )
+            is True
+        )

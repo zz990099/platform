@@ -361,6 +361,11 @@ class Scope:
             if not task.done()
         }
 
+    def pending_tasks(self) -> tuple[asyncio.Task[Any], ...]:
+        """Return an immutable snapshot of unfinished tracked tasks for cleanup handling."""
+        with self._lock:
+            return tuple(self._pending_tasks_locked())
+
     def _cancel_pending_tasks_locked(self) -> None:
         for task in self._pending_tasks_locked():
             task.cancel()

@@ -85,6 +85,7 @@ class ExecutionContext:
         self._engine_lock = RLock()
         self._engine_state = _EngineState.UNCONSTRUCTED
         self._engine: BehaviorTreeEngine | None = None
+        self._invalidated_engine: BehaviorTreeEngine | None = None
         self._owner_token = object()
 
     @property
@@ -159,10 +160,18 @@ class ExecutionContext:
         with self._engine_lock:
             return self._engine_state is _EngineState.READY and self._engine is engine
 
+    def _take_invalidated_engine(self) -> BehaviorTreeEngine | None:
+        with self._engine_lock:
+            engine = self._invalidated_engine
+            self._invalidated_engine = None
+            return engine
+
     def create_engine(self, tree_factory: TreeFactory) -> BehaviorTreeEngine:
         """Construct and synchronously validate one fresh engine for this Goal."""
         with self._engine_lock:
             if self._engine_state is not _EngineState.UNCONSTRUCTED:
+                if self._engine is not None:
+                    self._invalidated_engine = self._engine
                 self._engine = None
                 self._engine_state = _EngineState.FAILED
                 raise EngineAlreadyAttemptedError(

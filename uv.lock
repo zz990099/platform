@@ -109,12 +109,14 @@ name = "command-platform-behavior-tree"
 version = "0.1.0"
 source = { editable = "modules/common/behavior_tree" }
 dependencies = [
+    { name = "command-platform-sdk" },
     { name = "protobuf" },
     { name = "py-trees" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "protobuf", specifier = "==7.37.1" },
     { name = "py-trees", specifier = "==2.3.0" },
 ]

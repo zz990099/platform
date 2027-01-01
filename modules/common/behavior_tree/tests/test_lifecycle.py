@@ -101,9 +101,11 @@ async def test_operation_tracks_business_and_cleanup_tasks() -> None:
     task = operation.spawn(value())
     assert operation.pending_task_count == 1
     assert scope.pending_task_count == 1
+    assert scope.pending_tasks() == (task,)
     assert await task == 7
     assert operation.pending_task_count == 0
     assert scope.pending_task_count == 0
+    assert scope.pending_tasks() == ()
 
     operation.stop()
     operation.stop()
