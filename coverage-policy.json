@@ -43,7 +43,8 @@
     {
       "name": "behavior_tree_lifecycle",
       "include": [
-        "modules/common/behavior_tree/src/command_platform_behavior_tree/lifecycle.py"
+        "modules/common/behavior_tree/src/command_platform_behavior_tree/lifecycle.py",
+        "modules/common/behavior_tree/src/command_platform_behavior_tree/server.py"
       ],
       "line_min": 95.0,
       "branch_min": 95.0,
