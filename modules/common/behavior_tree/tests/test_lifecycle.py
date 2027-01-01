@@ -15,6 +15,7 @@ from command_platform_behavior_tree import (
     ScopeClosedError,
     ScopeState,
 )
+from tests.support.synchronization import ManualClock
 
 pytestmark = pytest.mark.unit
 
@@ -283,3 +284,123 @@ async def test_wait_cleanup_supports_unbounded_success_and_bounded_cancellation(
     stubborn_release.set()
     await stubborn_task
     assert scope.pending_task_count == 0
+
+
+@pytest.mark.asyncio
+async def test_required_cleanup_failure_propagates_to_root_and_waits_remaining_tasks() -> None:
+    """A cleanup error aborts the subtree without short-circuiting other required tasks."""
+    scope = Scope(asyncio.get_running_loop())
+    child = scope.create_child()
+    operation = child.open_operation(label="required")
+    release = asyncio.Event()
+    second_started = asyncio.Event()
+
+    async def fail() -> None:
+        await asyncio.sleep(0)
+        raise RuntimeError("cleanup failed")
+
+    async def finish_later() -> None:
+        second_started.set()
+        await release.wait()
+
+    failed = operation.spawn_cleanup(fail())
+    remaining = operation.spawn_cleanup(finish_later())
+    await asyncio.wait_for(second_started.wait(), timeout=1.0)
+    with pytest.raises(RuntimeError, match="cleanup failed"):
+        await failed
+    await asyncio.sleep(0)
+    assert child.cleanup_failure_reason == "CLEANUP_FAILED"
+    assert scope.cleanup_failure_reason == "CLEANUP_FAILED"
+
+    waiter = asyncio.create_task(
+        scope.wait_cleanup(deadline=asyncio.get_running_loop().time() + 10.0)
+    )
+    await asyncio.sleep(0)
+    assert not waiter.done()
+    release.set()
+    assert await waiter is False
+    await remaining
+    assert scope.pending_task_count == 0
+
+
+@pytest.mark.asyncio
+async def test_required_cleanup_self_cancel_fails_but_explicit_cancel_is_owned() -> None:
+    """A required coroutine self-cancellation fails; an owner cancellation is not misclassified."""
+    scope = Scope(asyncio.get_running_loop())
+    operation = scope.open_operation()
+
+    async def self_cancel() -> None:
+        raise asyncio.CancelledError
+
+    task = operation.spawn_cleanup(self_cancel())
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0)
+    assert scope.cleanup_failure_reason == "CLEANUP_FAILED"
+
+    owned_scope = Scope(asyncio.get_running_loop())
+    owned = owned_scope.open_operation()
+
+    async def wait_forever() -> None:
+        await asyncio.Event().wait()
+
+    owned_task = owned.spawn_cleanup(wait_forever())
+    await asyncio.sleep(0)
+    owned_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await owned_task
+    await asyncio.sleep(0)
+    assert owned_scope.cleanup_failure_reason is None
+
+
+@pytest.mark.asyncio
+async def test_cleanup_deadline_uses_task_completion_time_and_expired_pending_tasks() -> None:
+    """Completion before or at the deadline is valid; later completion or pending work fails."""
+    loop = asyncio.get_running_loop()
+
+    for completed_at, resume_at, expected, reason in (
+        (5.0, 20.0, True, None),
+        (10.0, 20.0, True, None),
+        (10.1, 20.0, False, "CLEANUP_TIMEOUT"),
+    ):
+        clock = ManualClock(0.0)
+        scope = Scope(loop, clock=clock.now)
+        operation = scope.open_operation()
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def cleanup(
+            started: asyncio.Event = started,
+            release: asyncio.Event = release,
+        ) -> None:
+            started.set()
+            await release.wait()
+
+        task = operation.spawn_cleanup(cleanup())
+        await started.wait()
+        scope.stop(deadline=10.0)
+        clock.advance(completed_at)
+        release.set()
+        await task
+        await asyncio.sleep(0)
+        clock.advance(resume_at - completed_at)
+        assert await scope.wait_cleanup(deadline=10.0) is expected
+        assert scope.cleanup_failure_reason == reason
+
+    clock = ManualClock(0.0)
+    scope = Scope(loop, clock=clock.now)
+    operation = scope.open_operation()
+    started = asyncio.Event()
+
+    async def pending() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    task = operation.spawn_cleanup(pending())
+    await started.wait()
+    scope.stop(deadline=10.0)
+    clock.advance(10.0)
+    assert await scope.wait_cleanup(deadline=10.0) is False
+    assert scope.cleanup_failure_reason == "CLEANUP_TIMEOUT"
+    with pytest.raises(asyncio.CancelledError):
+        await task

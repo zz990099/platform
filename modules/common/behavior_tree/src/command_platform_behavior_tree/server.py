@@ -312,7 +312,9 @@ class BtActionServer[
                 self._cancel_task(prepare_task)
             else:
                 try:
-                    await prepare_task
+                    prepare_task.result()
+                except asyncio.CancelledError:
+                    root_failed = True
                 except Exception:
                     root_failed = True
             root_operation.stop()
@@ -382,7 +384,7 @@ class BtActionServer[
                     root_failed=root_failed,
                     tree_status=tree_status,
                 )
-                completion_task = root_operation.spawn_cleanup(
+                completion_task = root_operation._spawn_business_after_stop(  # pyright: ignore[reportPrivateUsage]
                     self._run_completion_hook(
                         self._on_completion,
                         execution,
@@ -410,6 +412,8 @@ class BtActionServer[
                                 completion_failed = True
             if engine is not None:
                 engine.shutdown()
+                if execution.scope.cleanup_failure_reason is not None:
+                    cleanup_ok = False
             if not cleanup_ok:
                 self._retain_pending_tasks(execution)
 
@@ -447,11 +451,12 @@ class BtActionServer[
         except BaseException:
             execution.scope.stop()
             self._cancel_task(prepare_task)
+            if engine is None:
+                engine = execution._take_engine_for_cleanup()  # pyright: ignore[reportPrivateUsage]
             if engine is not None:
                 with suppress(Exception):
                     engine.stop()
-                with suppress(Exception):
-                    engine.shutdown()
+                engine.shutdown()
             self._retain_pending_tasks(execution)
             raise
         finally:

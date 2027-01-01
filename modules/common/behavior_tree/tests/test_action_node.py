@@ -1483,6 +1483,101 @@ async def test_root_server_cancel_waits_for_node_cleanup_and_reports_canceled() 
         await server.close()
 
 
+@pytest.mark.asyncio
+async def test_root_server_cancel_reports_nested_node_cleanup_failure() -> None:
+    """Issue #74: a child ActionNode cleanup failure aborts the enclosing root."""
+    result_gate = asyncio.Event()
+    cleanup_failed = asyncio.Event()
+
+    async def result(_timeout: float) -> Outcome[ComputeResult]:
+        await result_gate.wait()
+        return Outcome.canceled("UPSTREAM_CANCEL")
+
+    async def cancel(_timeout: float) -> action_pb2.CancelReply:
+        return _accepted_reply()
+
+    handle = FakeHandle(result_handler=result, cancel_handler=cancel)
+    client = FakeClient(handles=[handle])
+
+    async def complete(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult:
+        return ComputeResult(done=1)
+
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        import command_platform_behavior_tree.server as server_module
+
+        class FakeNode:
+            def create_action_server(self, *_args: Any, **_kwargs: Any) -> Any:
+                from command_platform_sdk import ActionServer
+
+                return ActionServer(
+                    uid=_args[0],
+                    spec=_args[1],
+                    on_submit=_kwargs["on_submit"],
+                    on_cancel=_kwargs["on_cancel"],
+                    on_execute=_kwargs["on_execute"],
+                    loop=asyncio.get_running_loop(),
+                    max_goals=_kwargs["max_goals"],
+                    result_timeout=_kwargs["result_timeout"],
+                    on_close=lambda: None,
+                    clock=_kwargs["clock"],
+                )
+
+        monkeypatch.setattr(server_module, "Node", FakeNode)
+
+        async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+            node = _node(
+                execution,
+                client_factory=cast(Any, lambda: client),
+                result_timeout_s=10.0,
+                cleanup_timeout_s=1.0,
+            )
+
+            async def broken_cancel(
+                _handle: GoalHandle[ComputeGoal, ComputeFeedback, ComputeResult],
+                _timeout: float,
+            ) -> bool:
+                cleanup_failed.set()
+                raise RuntimeError("nested cleanup failed")
+
+            node._cancel_once = cast(Any, broken_cancel)  # pyright: ignore[reportAttributeAccessIssue]
+            execution.create_engine(
+                lambda _context, _blackboard: py_trees.composites.Sequence(
+                    "root",
+                    memory=False,
+                    children=[node],
+                )
+            )
+
+        server = BtActionServer(
+            cast(Any, FakeNode()),
+            COMPUTE_SPEC,
+            "test/root",
+            on_goal,
+            complete,
+            tick_period_ms=5,
+            cleanup_timeout_s=1.0,
+        )
+        goal_id = uuid4()
+        assert (
+            server.submit_goal(goal_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        await asyncio.wait_for(handle.result_entered.wait(), timeout=1.0)
+        assert server.cancel_goal(goal_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        await asyncio.wait_for(cleanup_failed.wait(), timeout=1.0)
+        result_gate.set()
+        terminal = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=2.0)
+        assert terminal is not None
+        assert terminal.status == action_pb2.GOAL_STATUS_ABORTED
+        assert terminal.reason == "CLEANUP_FAILED"
+        assert terminal.stop_reason == "USER_CANCEL"
+        assert client.is_closed
+        await server.close()
+
+
 def test_scope_deadlines_are_absolute_monotonic_minimums_and_failure_sticks() -> None:
     """Nested scopes never extend an existing deadline and retain the first failure."""
     from command_platform_behavior_tree import Scope
@@ -2393,6 +2488,7 @@ async def test_cleanup_failure_paths_mark_scope_and_keep_bounded() -> None:
     unexpected_node._cancel_once = cast(Any, broken_cancel)  # pyright: ignore[reportAttributeAccessIssue]
     unexpected_node.stop(Status.INVALID)
     await _wait_until(lambda: context3.scope.cleanup_failure_reason == "CLEANUP_FAILED")
+    await _wait_until(lambda: unexpected_client.is_closed)
     assert unexpected_client.is_closed
     unexpected_result_gate.set()
     await _wait_until(lambda: context3.scope.pending_task_count == 0)

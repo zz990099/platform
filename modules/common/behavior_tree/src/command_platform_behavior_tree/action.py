@@ -994,7 +994,7 @@ class ActionNode[
                 timeout = self._cleanup_call_timeout(remote_deadline)
                 if timeout > 0:
                     activation.result_queries += 1
-                    probe_task = self._operation(activation).spawn_cleanup(
+                    probe_task = self._operation(activation)._spawn_business_after_stop(  # pyright: ignore[reportPrivateUsage]
                         self._query_result_once(activation, timeout)
                     )
                     while not resolved and not probe_task.done():
