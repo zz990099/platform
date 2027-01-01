@@ -8,6 +8,7 @@ import asyncio
 import math
 import time
 from collections.abc import Callable, Coroutine
+from dataclasses import dataclass
 from enum import Enum
 from threading import RLock
 from typing import Any, cast
@@ -34,6 +35,12 @@ class ScopeClosedError(LifecycleError):
 
 class DispatchClosedError(LifecycleError):
     """Raised when an operation cannot start new business work."""
+
+
+@dataclass(slots=True)
+class _TaskState:
+    required_cleanup: bool
+    completed_at: float | None = None
 
 
 def require_running_loop(loop: asyncio.AbstractEventLoop) -> None:
@@ -123,6 +130,7 @@ class Operation:
         "_label",
         "_lock",
         "_scope",
+        "_task_states",
         "_tasks",
     )
 
@@ -139,6 +147,7 @@ class Operation:
         self._label = label
         self._lock = lock
         self._dispatch_open = True
+        self._task_states: dict[asyncio.Task[Any], _TaskState] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
 
     @property
@@ -182,7 +191,7 @@ class Operation:
             if not self._dispatch_open or not self._activation._is_active_locked():
                 coroutine.close()
                 raise DispatchClosedError(f"operation {self._label!r} is not open for dispatch")
-            return self._create_task_locked(coroutine)
+            return self._create_task_locked(coroutine, required_cleanup=False)
 
     def spawn_cleanup[ResultT](
         self,
@@ -195,25 +204,79 @@ class Operation:
             coroutine.close()
             raise
         with self._lock:
-            return self._create_task_locked(coroutine)
+            return self._create_task_locked(coroutine, required_cleanup=True)
+
+    def _spawn_business_after_stop[ResultT](
+        self,
+        coroutine: Coroutine[Any, Any, ResultT],
+    ) -> asyncio.Task[ResultT]:
+        """Track a post-stop hook whose exception its caller adjudicates."""
+        try:
+            require_running_loop(self._scope._loop)
+        except BaseException:
+            coroutine.close()
+            raise
+        with self._lock:
+            return self._create_task_locked(coroutine, required_cleanup=False)
 
     def _create_task_locked[ResultT](
         self,
         coroutine: Coroutine[Any, Any, ResultT],
+        *,
+        required_cleanup: bool,
     ) -> asyncio.Task[ResultT]:
-        task = self._scope._loop.create_task(coroutine)
-        self._tasks.add(cast(asyncio.Task[Any], task))
+        state = _TaskState(required_cleanup=required_cleanup)
+
+        async def run_tracked() -> ResultT:
+            try:
+                return await coroutine
+            finally:
+                with self._lock:
+                    state.completed_at = self._scope._clock()
+
+        task = self._scope._loop.create_task(run_tracked())
+        task_any = cast(asyncio.Task[Any], task)
+        self._tasks.add(task_any)
+        self._task_states[task_any] = state
         self._scope._operations.add(self)
+
+        def close_untracked(task: asyncio.Task[Any]) -> None:
+            _ = task
+            if state.completed_at is None:
+                coroutine.close()
+
+        task.add_done_callback(close_untracked)
         task.add_done_callback(self._task_done)
         return task
 
     def _task_done(self, task: asyncio.Task[Any]) -> None:
-        if not task.cancelled():
-            task.exception()
         with self._lock:
-            self._tasks.discard(task)
-            if not self._dispatch_open and not self._tasks:
-                self._scope._operations.discard(self)
+            self._finalize_task_locked(task)
+
+    def _finalize_completed_tasks_locked(self) -> None:
+        for task in tuple(self._tasks):
+            if task.done():
+                self._finalize_task_locked(task)
+
+    def _finalize_task_locked(self, task: asyncio.Task[Any]) -> None:
+        state = self._task_states.pop(task, None)
+        if state is None:
+            return
+        self._tasks.discard(task)
+        cancelled = task.cancelled()
+        failed = (task.cancelling() == 0 and cancelled) or (
+            not cancelled and task.exception() is not None
+        )
+        completed_at = (
+            state.completed_at if state.completed_at is not None else self._scope._clock()
+        )
+        self._scope._record_task_completion_locked(
+            required_cleanup=state.required_cleanup,
+            failed=failed,
+            completed_at=completed_at,
+        )
+        if not self._dispatch_open and not self._tasks:
+            self._scope._operations.discard(self)
 
     def stop(self) -> None:
         """Close dispatch and invalidate this activation without blocking."""
@@ -242,6 +305,7 @@ class Scope:
         self._loop = loop
         self._clock = clock
         self._lock = RLock()
+        self._parent: Scope | None = None
         self._open = True
         self._children: set[Scope] = set()
         self._activations: set[Activation] = set()
@@ -321,8 +385,11 @@ class Scope:
         ):
             raise ValueError("cleanup failure reason must be a non-empty string")
         with self._lock:
-            if self._cleanup_failure is None:
-                self._cleanup_failure = raw_reason
+            current: Scope | None = self
+            while current is not None:
+                if current._cleanup_failure is None:
+                    current._cleanup_failure = raw_reason
+                current = current._parent
 
     def create_child(self) -> Scope:
         """Create a nested scope that shares this Goal's protection lock."""
@@ -333,12 +400,13 @@ class Scope:
             child._loop = self._loop
             child._clock = self._clock
             child._lock = self._lock
+            child._parent = self
             child._open = True
             child._children = set()
             child._activations = set()
             child._operations = set()
             child._next_generation = 0
-            child._cleanup_deadline = None
+            child._cleanup_deadline = self._cleanup_deadline
             child._cleanup_failure = None
             self._children.add(child)
             return child
@@ -416,6 +484,23 @@ class Scope:
             if not task.done()
         }
 
+    def _finalize_completed_tasks_locked(self) -> None:
+        for current in self._subtree_locked():
+            for operation in tuple(current._operations):
+                operation._finalize_completed_tasks_locked()
+
+    def _record_task_completion_locked(
+        self,
+        *,
+        required_cleanup: bool,
+        failed: bool,
+        completed_at: float,
+    ) -> None:
+        if self._cleanup_deadline is not None and completed_at > self._cleanup_deadline:
+            self.mark_cleanup_incomplete("CLEANUP_TIMEOUT")
+        elif required_cleanup and failed:
+            self.mark_cleanup_incomplete("CLEANUP_FAILED")
+
     def pending_tasks(self) -> tuple[asyncio.Task[Any], ...]:
         """Return an immutable snapshot of unfinished tracked tasks for cleanup handling."""
         with self._lock:
@@ -428,27 +513,42 @@ class Scope:
     async def wait_cleanup(self, *, deadline: float | None = None) -> bool:
         """Wait for tracked tasks; on an absolute deadline, cancel and return False."""
         require_running_loop(self._loop)
+        if deadline is not None:
+            self.set_cleanup_deadline(deadline)
         while True:
             with self._lock:
-                if self._cleanup_failure_reason_locked() is not None:
-                    return False
+                self._finalize_completed_tasks_locked()
+                cleanup_failed = self._cleanup_failure_reason_locked() is not None
                 tasks = self._pending_tasks_locked()
+                effective_deadline = self._cleanup_deadline
             if not tasks:
-                return True
+                return not cleanup_failed
 
             timeout: float | None = None
-            if deadline is not None:
-                remaining = deadline - self._clock()
+            if effective_deadline is not None:
+                remaining = effective_deadline - self._clock()
                 if remaining <= 0:
                     with self._lock:
-                        self._cancel_pending_tasks_locked()
+                        self._finalize_completed_tasks_locked()
+                        still_pending = self._pending_tasks_locked()
+                        if still_pending:
+                            self.mark_cleanup_incomplete("CLEANUP_TIMEOUT")
+                            self._cancel_pending_tasks_locked()
+                    if not still_pending:
+                        continue
                     await asyncio.sleep(0)
                     return False
                 timeout = remaining
 
             _, pending = await asyncio.wait(tasks, timeout=timeout)
-            if pending and deadline is not None:
+            if pending and effective_deadline is not None:
                 with self._lock:
-                    self._cancel_pending_tasks_locked()
+                    self._finalize_completed_tasks_locked()
+                    still_pending = self._pending_tasks_locked()
+                    if still_pending:
+                        self.mark_cleanup_incomplete("CLEANUP_TIMEOUT")
+                        self._cancel_pending_tasks_locked()
+                if not still_pending:
+                    continue
                 await asyncio.sleep(0)
                 return False

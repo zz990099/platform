@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Callable, Sequence
-from contextlib import suppress
 from threading import Lock
 from typing import TYPE_CHECKING, cast
 
@@ -119,10 +118,14 @@ def _claim_nodes(nodes: tuple[Behaviour, ...], owner_token: object) -> None:
             setattr(node, _OWNER_ATTRIBUTE, owner_token)
 
 
-def _shutdown_nodes(nodes: Sequence[Behaviour]) -> None:
+def _shutdown_nodes(nodes: Sequence[Behaviour]) -> tuple[BaseException, ...]:
+    errors: list[BaseException] = []
     for node in reversed(nodes):
-        with suppress(Exception):
+        try:
             node.shutdown()
+        except BaseException as exc:
+            errors.append(exc)
+    return tuple(errors)
 
 
 def prepare_tree(
@@ -230,4 +233,6 @@ class BehaviorTreeEngine:
         if self._shutdown_complete:
             return
         self._shutdown_complete = True
-        _shutdown_nodes(_postorder_nodes(self._root))
+        errors = _shutdown_nodes(_postorder_nodes(self._root))
+        if errors:
+            self._context.scope.mark_cleanup_incomplete("CLEANUP_FAILED")
