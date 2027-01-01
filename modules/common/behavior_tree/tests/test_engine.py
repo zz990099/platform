@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import uuid
 from collections.abc import Sequence
 from contextlib import suppress
@@ -219,6 +220,121 @@ def test_context_and_engine_require_owning_running_loop() -> None:
             ready_loop.close()
     finally:
         loop.close()
+
+
+def test_context_cleanup_and_external_stop_validation() -> None:
+    """New cleanup and stop-probe hooks reject invalid values and fail closed on errors."""
+    loop = asyncio.new_event_loop()
+    try:
+        goal_id = uuid.uuid4()
+        with pytest.raises(TypeError, match="cleanup_timeout_s"):
+            ExecutionContext(
+                goal_id=goal_id,
+                loop=loop,
+                cleanup_timeout_s=cast(Any, "slow"),
+            )
+        with pytest.raises(TypeError, match="cleanup_timeout_s"):
+            ExecutionContext(
+                goal_id=goal_id,
+                loop=loop,
+                cleanup_timeout_s=cast(Any, True),
+            )
+        for invalid_timeout in (0.0, -1.0, math.inf, math.nan):
+            with pytest.raises(ValueError, match="cleanup_timeout_s"):
+                ExecutionContext(
+                    goal_id=goal_id,
+                    loop=loop,
+                    cleanup_timeout_s=invalid_timeout,
+                )
+        with pytest.raises(TypeError, match="external_stop_requested"):
+            ExecutionContext(
+                goal_id=goal_id,
+                loop=loop,
+                external_stop_requested=cast(Any, object()),
+            )
+
+        async def async_probe() -> bool:
+            return False
+
+        with pytest.raises(TypeError, match="external_stop_requested"):
+            ExecutionContext(
+                goal_id=goal_id,
+                loop=loop,
+                external_stop_requested=cast(Any, async_probe),
+            )
+
+        stopped = False
+
+        def probe() -> bool:
+            return stopped
+
+        context = ExecutionContext(
+            goal_id=goal_id,
+            loop=loop,
+            cleanup_timeout_s=2.0,
+            external_stop_requested=probe,
+        )
+        assert context.cleanup_timeout_s == 2.0
+        assert not context.stop_requested
+        stopped = True
+        assert context.stop_requested
+
+        def broken_probe() -> bool:
+            raise RuntimeError("root probe failed")
+
+        broken = ExecutionContext(
+            goal_id=goal_id,
+            loop=loop,
+            external_stop_requested=broken_probe,
+        )
+        assert broken.stop_requested
+        context.set_cleanup_deadline(25.0)
+        assert context.scope.cleanup_deadline == 25.0
+    finally:
+        loop.close()
+
+
+def test_context_request_stop_handles_closed_and_unrelated_loops() -> None:
+    """request_stop still closes dispatch safely from outside a running owner loop."""
+    goal_id = uuid.uuid4()
+    target_loop = asyncio.new_event_loop()
+    try:
+        context = ExecutionContext(
+            goal_id=goal_id,
+            loop=target_loop,
+            cleanup_timeout_s=1.0,
+        )
+        context.request_stop(deadline=123.0)
+        assert context.scope.cleanup_deadline == 123.0
+        assert context.stop_requested
+        target_loop.run_until_complete(asyncio.sleep(0))
+    finally:
+        target_loop.close()
+
+    closed_loop = asyncio.new_event_loop()
+    closed_context = ExecutionContext(goal_id=goal_id, loop=closed_loop)
+    closed_loop.close()
+    closed_context.request_stop()
+    assert closed_context.stop_requested
+
+
+@pytest.mark.asyncio
+async def test_create_engine_rejects_noncallable_and_custom_awaitable_factories() -> None:
+    """Factory shape errors consume the one allowed construction attempt."""
+    loop = asyncio.get_running_loop()
+    noncallable_context = ExecutionContext(goal_id=uuid.uuid4(), loop=loop)
+    with pytest.raises(TypeError, match="callable"):
+        noncallable_context.create_engine(cast(Any, None))
+
+    class CustomAwaitable:
+        def __await__(self) -> Any:
+            if False:
+                yield None
+            return make_sequence(RecordingLeaf())
+
+    awaiting_context = ExecutionContext(goal_id=uuid.uuid4(), loop=loop)
+    with pytest.raises(EngineCreationError, match="synchronously"):
+        awaiting_context.create_engine(lambda _context, _blackboard: cast(Any, CustomAwaitable()))
 
 
 @pytest.mark.asyncio

@@ -289,6 +289,8 @@ class BtActionServer[
             loop=asyncio.get_running_loop(),
             clock=self._clock,
             dependencies={"node": self._node},
+            cleanup_timeout_s=self._cleanup_timeout_s,
+            external_stop_requested=lambda: goal_context.stop_requested,
         )
         root_operation = execution.scope.open_operation(label="root")
         self._executions[goal_id] = execution
@@ -357,7 +359,11 @@ class BtActionServer[
             if stopped and not goal_context.stop_requested:
                 root_failed = True
 
-            execution.scope.stop()
+            stop_requested_at = goal_context.stop_requested_at
+            cleanup_deadline = (
+                stop_requested_at if stop_requested_at is not None else self._clock()
+            ) + self._cleanup_timeout_s
+            execution.request_stop(deadline=cleanup_deadline)
             cleanup_failed = False
             if engine is not None and tree_status not in (None, Status.SUCCESS, Status.FAILURE):
                 try:
@@ -367,10 +373,6 @@ class BtActionServer[
                     cleanup_failed = True
             self._cancel_task(prepare_task)
 
-            stop_requested_at = goal_context.stop_requested_at
-            cleanup_deadline = (
-                stop_requested_at if stop_requested_at is not None else self._clock()
-            ) + self._cleanup_timeout_s
             cleanup_ok = await execution.scope.wait_cleanup(deadline=cleanup_deadline)
             completion_result: ResultT | None = None
             completion_failed = False
@@ -413,8 +415,9 @@ class BtActionServer[
 
             stop_reason = goal_context.stop_reason
             if not cleanup_ok:
+                cleanup_reason = execution.scope.cleanup_failure_reason or "CLEANUP_TIMEOUT"
                 return Outcome.aborted(
-                    "CLEANUP_TIMEOUT",
+                    cleanup_reason,
                     result=completion_result,
                     stop_reason=stop_reason,
                 )
@@ -511,7 +514,11 @@ class BtActionServer[
         goal_context: GoalContext[GoalT, FeedbackT],
     ) -> bool:
         if goal_context.stop_requested:
-            execution.request_stop()
+            stop_requested_at = goal_context.stop_requested_at
+            cleanup_deadline = (
+                stop_requested_at if stop_requested_at is not None else self._clock()
+            ) + self._cleanup_timeout_s
+            execution.request_stop(deadline=cleanup_deadline)
             return True
         return execution.stop_requested
 

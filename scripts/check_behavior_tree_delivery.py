@@ -49,6 +49,7 @@ EXPECTED_DEPENDENCIES = {
 }
 REQUIRED_ARCHIVE_MEMBERS = (
     f"{IMPORT_ROOT}/__init__.py",
+    f"{IMPORT_ROOT}/action.py",
     f"{IMPORT_ROOT}/blackboard.py",
     f"{IMPORT_ROOT}/context.py",
     f"{IMPORT_ROOT}/engine.py",
@@ -107,6 +108,7 @@ package_root = Path(behavior_tree.__file__).resolve().parent
 assert "site-packages" in package_root.parts
 assert (package_root / "py.typed").is_file()
 assert behavior_tree.BtActionServer.__name__ == "BtActionServer"
+assert behavior_tree.ActionNode.__name__ == "ActionNode"
 assert behavior_tree.CompletionDisposition.CANCELED.value == "CANCELED"
 for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")

@@ -42,6 +42,8 @@ async def test_scope_hierarchy_stops_only_the_selected_subtree() -> None:
     right_token = right.new_activation(label="right")
 
     assert scope.state is ScopeState.OPEN
+    assert root_token.scope is scope
+    assert root_token.label == "root"
     assert root_token.generation == 1
     assert left_token.generation == 1
     assert root_token.is_active
@@ -90,6 +92,8 @@ async def test_operation_tracks_business_and_cleanup_tasks() -> None:
     """Tasks stay strongly referenced until completion and cleanup remains possible."""
     scope = Scope(asyncio.get_running_loop())
     operation = scope.open_operation(label="business")
+    assert operation.scope is scope
+    assert operation.label == "business"
     assert not operation.is_stopped
 
     async def value() -> int:
@@ -187,8 +191,23 @@ def test_spawn_requires_a_running_loop() -> None:
 
         with pytest.raises(RuntimeError, match="require a running event loop"):
             operation.spawn(work())
+        with pytest.raises(RuntimeError, match="require a running event loop"):
+            operation.spawn_cleanup(work())
     finally:
         loop.close()
+
+
+@pytest.mark.asyncio
+async def test_scope_cleanup_deadline_and_incomplete_marker_fail_wait() -> None:
+    """One shared deadline bounds descendants and unresolved cleanup returns False."""
+    scope = Scope(asyncio.get_running_loop())
+    child = scope.create_child()
+    scope.stop(deadline=50.0)
+    assert scope.cleanup_deadline == 50.0
+    assert child.cleanup_deadline == 50.0
+    child.mark_cleanup_incomplete("CLEANUP_FAILED")
+    assert scope.cleanup_failure_reason == "CLEANUP_FAILED"
+    assert await scope.wait_cleanup(deadline=100.0) is False
 
 
 @pytest.mark.asyncio

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import math
 import time
 from collections.abc import Callable, Mapping
 from enum import Enum
@@ -22,6 +23,8 @@ from command_platform_behavior_tree.engine import (
     prepare_tree,
 )
 from command_platform_behavior_tree.lifecycle import Scope, require_running_loop
+
+DEFAULT_CLEANUP_TIMEOUT_S = 5.0
 
 
 class ExecutionContextError(RuntimeError):
@@ -62,6 +65,8 @@ class ExecutionContext:
         stop_event: asyncio.Event | None = None,
         clock: Callable[[], float] = time.monotonic,
         dependencies: Mapping[str, object] | None = None,
+        cleanup_timeout_s: float = DEFAULT_CLEANUP_TIMEOUT_S,
+        external_stop_requested: Callable[[], bool] | None = None,
     ) -> None:
         if not isinstance(goal_id, UUID):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("goal_id must be a UUID")
@@ -73,12 +78,28 @@ class ExecutionContext:
             raise TypeError("clock must be callable")
         if dependencies is not None and not isinstance(dependencies, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("dependencies must be a mapping")
+        raw_cleanup_timeout: object = cleanup_timeout_s
+        if isinstance(raw_cleanup_timeout, bool) or not isinstance(
+            raw_cleanup_timeout,
+            (int, float),  # pyright: ignore[reportUnnecessaryIsInstance]
+        ):
+            raise TypeError("cleanup_timeout_s must be a positive finite number")
+        validated_cleanup_timeout = float(raw_cleanup_timeout)
+        if not math.isfinite(validated_cleanup_timeout) or validated_cleanup_timeout <= 0:
+            raise ValueError("cleanup_timeout_s must be a positive finite number")
+        if external_stop_requested is not None and (
+            not callable(external_stop_requested)
+            or inspect.iscoroutinefunction(external_stop_requested)
+        ):
+            raise TypeError("external_stop_requested must be a synchronous callable")
         self._goal_id = goal_id
         self._loop = loop
         self._scope = Scope(loop, clock=clock)
         self._blackboard = Blackboard(scope=self._scope)
         self._stop_event = asyncio.Event() if stop_event is None else stop_event
         self._clock = clock
+        self._cleanup_timeout_s = validated_cleanup_timeout
+        self._external_stop_requested = external_stop_requested
         self._dependencies: Mapping[str, object] = MappingProxyType(
             {} if dependencies is None else dict(dependencies)
         )
@@ -119,6 +140,11 @@ class ExecutionContext:
         return self._dependencies
 
     @property
+    def cleanup_timeout_s(self) -> float:
+        """Return this Goal's cleanup budget in seconds."""
+        return self._cleanup_timeout_s
+
+    @property
     def engine(self) -> BehaviorTreeEngine:
         """Return the constructed engine, never creating one lazily."""
         with self._engine_lock:
@@ -129,11 +155,22 @@ class ExecutionContext:
     @property
     def stop_requested(self) -> bool:
         """Return whether this execution's stop signal has closed dispatch."""
-        return self._stop_event.is_set() or not self._scope.is_open
+        if self._stop_event.is_set() or not self._scope.is_open:
+            return True
+        if self._external_stop_requested is None:
+            return False
+        try:
+            return bool(self._external_stop_requested())
+        except Exception:
+            return True
 
-    def request_stop(self) -> None:
+    def set_cleanup_deadline(self, deadline: float) -> None:
+        """Apply one absolute cleanup deadline to the Goal and its descendant scopes."""
+        self._scope.set_cleanup_deadline(deadline)
+
+    def request_stop(self, *, deadline: float | None = None) -> None:
         """Close root dispatch and wake any coroutine waiting on this stop signal."""
-        self._scope.stop()
+        self._scope.stop(deadline=deadline)
         if self._loop.is_closed():
             return
         try:

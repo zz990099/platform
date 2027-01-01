@@ -43,6 +43,7 @@
     {
       "name": "behavior_tree_lifecycle",
       "include": [
+        "modules/common/behavior_tree/src/command_platform_behavior_tree/action.py",
         "modules/common/behavior_tree/src/command_platform_behavior_tree/lifecycle.py",
         "modules/common/behavior_tree/src/command_platform_behavior_tree/server.py"
       ],
