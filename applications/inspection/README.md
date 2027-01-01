@@ -4,7 +4,7 @@
 
 - `contracts/` 发布 `command-platform-inspection-contracts`，提供 `command_platform.inspection.v1` 的 `InspectionGoal`、反馈、结果和 `inspection/execute` 公开 `ActionSpec`。Goal 的 `behavior_tree_url` 可显式指定 Server 文件系统内的绝对 XML 入口。
 - `server/` 发布 `command-platform-inspection-server`，提供 `InspectionServer` 与 `inspection-server` 命令。构造时不读取 XML；每次 Goal 在 `on_goal` 将本次数据写入 Blackboard。非空 `goal.behavior_tree_url` 优先，其次使用构造参数 `default_xml` / CLI `--xml`，两者都未提供时才用 `create_engine` 组装原代码树；显式非空路径加载失败不会回退默认 XML。
-- 默认 XML 随 Server wheel/sdist 打包为 `inspection_server/inspection-tree.xml`，用两个命名 `SubTree` 保持每段独立局部命名空间。`tests/fixtures/phase2/inspection_xml/nested_two_leg.xml` 提供更深层嵌套的另一棵树，用于两个并发 Goal 各自选择不同 XML 的联调。
+- 默认 XML 随 Server wheel/sdist 打包为 `inspection_server/inspection-tree.xml`，用两个命名 `SubTree` 保持每段独立局部命名空间。`tests/fixtures/phase2/inspection_xml/nested_two_leg.xml` 提供更深层嵌套、速度为 `1.25 m/s` 的另一棵树，使两个并发 Goal 各自选择 XML 的结果可从 Mock 命令直接区分。
 - 根 Goal 的 `first` 必填，`second` 存在时形成两段 `navigation/navigate` 调用；省略 `second` 时使用同一个 Server 的单叶变体。每个子 Goal 都保留根 `TaskHeader.task_id`，由 SDK 生成独立子 Goal ID。
 - 根反馈只公开已完成段数、当前段剩余距离与当前目标；根结果只公开是否完成、完成段数、最后位置与失败诊断，不暴露树运行状态。
 
