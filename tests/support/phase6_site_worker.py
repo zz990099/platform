@@ -986,53 +986,6 @@ async def _run_device_manager(
                     )
                     scheduler.tick(0.0)
                     command_result = {"device_id": device_id}
-                elif operation == "confirm-stopped":
-                    if not faults or not executor_holder:
-                        raise ValueError(
-                            "confirm-stopped requires the test --faults flag and executor"
-                        )
-                    device_id = str(payload["device_id"])
-                    executor = executor_holder[-1]
-                    pending = [
-                        claim
-                        for claim in sorted(
-                            executor.pending_claims,
-                            key=lambda item: (
-                                item.resource_id,
-                                item.task_id,
-                                item.claim_id,
-                            ),
-                        )
-                        if claim.resource_id == device_id
-                    ]
-                    pending_reasons = executor.pending_claim_reasons
-                    pending_before_rows: list[dict[str, object]] = []
-                    for claim in pending:
-                        reason = pending_reasons.get(claim)
-                        pending_before_rows.append(
-                            {
-                                "resource_id": claim.resource_id,
-                                "task_id": claim.task_id,
-                                "claim_id": claim.claim_id,
-                                "reason": None if reason is None else reason.value,
-                            }
-                        )
-                    resolutions: list[dict[str, object]] = []
-                    for claim in pending:
-                        resolution = await executor.confirm_stopped(claim)
-                        resolutions.append(
-                            {
-                                "site_id": claim.site_id,
-                                "resource_id": claim.resource_id,
-                                "task_id": claim.task_id,
-                                "claim_id": claim.claim_id,
-                                "resolution": resolution.value,
-                            }
-                        )
-                    command_result = {
-                        "pending_before": pending_before_rows,
-                        "resolutions": resolutions,
-                    }
                 elif operation == "attempt-close":
                     if runtime is None:
                         raise ValueError("attempt-close requires an active runtime")

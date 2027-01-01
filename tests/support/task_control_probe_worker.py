@@ -1127,12 +1127,8 @@ class _Probe:
         if _status(terminal) != "FAILED" or terminal.summary.reason != "EXECUTION_ERROR":
             raise AssertionError(f"stop unknown mapping failed: {terminal}")
         occupancy = await self._resource_state(DEVICE_A)
-        if (
-            occupancy.get("status") != "OCCUPIED"
-            or occupancy.get("owner_task_id") != task_id
-            or occupancy.get("ref_count") != 1
-        ):
-            raise AssertionError(f"stop unknown released or changed claim: {occupancy!r}")
+        if occupancy.get("status") != "FREE":
+            raise AssertionError(f"terminated handler claim was not released: {occupancy!r}")
         return {
             "task_id": task_id,
             "status": _status(terminal),
@@ -1284,12 +1280,9 @@ class _Probe:
                 "TASK_NOT_FOUND",
             )
             occupancy_after_expiry = await self._resource_state(DEVICE_A)
-            if (
-                occupancy_after_expiry.get("status") != "OCCUPIED"
-                or occupancy_after_expiry.get("owner_task_id") != stop_unknown_id
-            ):
+            if occupancy_after_expiry.get("status") != "FREE":
                 raise AssertionError(
-                    f"record expiry changed held claim: {occupancy_after_expiry!r}"
+                    f"record expiry changed released claim: {occupancy_after_expiry!r}"
                 )
             cases["A5-06"] = {
                 **cases["A5-06"],

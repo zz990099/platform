@@ -32,18 +32,12 @@ export interface InjectSessionFailureCommand {
   device_id: string;
 }
 
-export interface ConfirmStoppedCommand {
-  op: 'confirm-stopped';
-  device_id: string;
-}
-
 export type ControlCommand =
   | AdvanceCommand
   | WakeCommand
   | ArmNavigationHoldCommand
   | SetPoseCommand
-  | InjectSessionFailureCommand
-  | ConfirmStoppedCommand;
+  | InjectSessionFailureCommand;
 
 export interface ControlAck {
   ok: boolean;

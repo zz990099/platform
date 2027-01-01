@@ -91,7 +91,7 @@ P7-01 复用既有真实浏览器脚本，先用无故障路径证明观察与�
 
 ## P7-03 取消边界、同任务并发与精确释放
 
-- A7-04：复用同候选 P4/P6 的发送前、Acquire 在途、授权后、入队后和自然完成竞争用例；新增真实三设备组合覆盖会话失联后的 `STOP_UNCONFIRMED` 在 Task Control 记录 404 后继续保留、竞争任务 `DEVICE_BUSY` 零入队、独立确认一次释放和替代会话任务成功。
+- A7-04：复用同候选 P4/P6 的发送前、Acquire 在途、授权后、入队后和自然完成竞争用例；当前 Stage 2 语义下，会话失联使处理器协程退出后按原 Claim 精确 Release，Task Control 记录过期不改变已释放事实，后继任务可进入设备并由新会话完成；同一任务的兄弟 Claim 仍独立保留。
 - A7-05：三进程真实 Resource Manager/Device Manager/SDK 客户端在同一 task_id 上跨 Action UID 提交 G1/G2，核对引用计数 `2→1→0`、冲突 BUSY、后继 Claim 获准及迟到旧 Release 的幂等隔离；同 UID 与 Release 请求/回复丢失路径复用既有真实测试。
 
 ## P7-04 容量触顶与慢连接隔离

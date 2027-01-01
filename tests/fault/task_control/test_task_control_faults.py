@@ -117,10 +117,7 @@ def test_p506_submission_wait_cancel_and_event_faults(
     )
 
     active = _list_of_mappings(rm_report["active"], label="active resources")
-    assert len(active) == 1
-    held = active[0]
-    assert held["owner_task_id"] == stop_unknown["task_id"]
-    assert held["ref_count"] == 1
+    assert active == []
     events = _list_of_mappings(rm_report["events"], label="resource events")
     stop_unknown_events = [
         event
@@ -128,9 +125,10 @@ def test_p506_submission_wait_cancel_and_event_faults(
         if event.get("task_id") == stop_unknown["task_id"]
         and event["operation"] in {"acquire", "release"}
     ]
-    assert len(stop_unknown_events) == 1
-    assert stop_unknown_events[0]["operation"] == "acquire"
-    assert stop_unknown_events[0]["status"] == "GRANTED"
+    assert [(event["operation"], event["status"]) for event in stop_unknown_events] == [
+        ("acquire", "GRANTED"),
+        ("release", "RELEASED"),
+    ]
     unknown_events = [
         event
         for event in events
@@ -142,9 +140,7 @@ def test_p506_submission_wait_cancel_and_event_faults(
         dm_report["pending_claims_before_close"],
         label="pending claims",
     )
-    assert len(pending_claims) == 1
-    assert pending_claims[0]["task_id"] == stop_unknown["task_id"]
-    assert pending_claims[0]["reason"] == "STOP_UNCONFIRMED"
+    assert pending_claims == []
     commands = _list_of_mappings(dm_report["commands"], label="device commands")
     stop_unknown_commands = [
         command for command in commands if command["task_id"] == stop_unknown["task_id"]
