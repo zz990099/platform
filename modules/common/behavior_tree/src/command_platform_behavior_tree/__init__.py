@@ -8,7 +8,10 @@ from command_platform_behavior_tree.action import (
 )
 from command_platform_behavior_tree.blackboard import (
     Blackboard,
+    BlackboardAliasError,
     BlackboardError,
+    BlackboardReadOnlyError,
+    BlackboardReference,
     BlackboardScopeError,
 )
 from command_platform_behavior_tree.context import (
@@ -64,7 +67,10 @@ __all__ = [
     "BehaviorTreeEngine",
     "BehaviorTreeEngineError",
     "Blackboard",
+    "BlackboardAliasError",
     "BlackboardError",
+    "BlackboardReadOnlyError",
+    "BlackboardReference",
     "BlackboardScopeError",
     "BtActionServer",
     "CompletionDisposition",
