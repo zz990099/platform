@@ -128,7 +128,7 @@ def _validate_goal(goal: inspection_pb2.InspectionGoal) -> None:
 
 
 def _inspection_goal(execution: ExecutionContext) -> inspection_pb2.InspectionGoal | None:
-    raw = execution.blackboard.get(_GOAL_KEY, None)
+    raw = execution.blackboard.get_shared(_GOAL_KEY, None)
     if not isinstance(raw, inspection_pb2.InspectionGoal):
         return None
     return raw
@@ -337,7 +337,7 @@ class InspectionServer:
             active_target=_copy_position(target),
         )
         encoded = feedback.SerializeToString()
-        previous = execution.blackboard.get(_LAST_FEEDBACK_KEY, None)
+        previous = execution.blackboard.get_shared(_LAST_FEEDBACK_KEY, None)
         if previous == encoded:
             return None
         execution.blackboard.set_shared(_LAST_FEEDBACK_KEY, encoded)
@@ -367,11 +367,17 @@ class InspectionServer:
             if disposition is CompletionDisposition.CANCELED:
                 error_reason = "CANCELED"
             else:
-                raw_validation_error = execution.blackboard.get(_VALIDATION_ERROR_KEY, None)
+                raw_validation_error = execution.blackboard.get_shared(
+                    _VALIDATION_ERROR_KEY,
+                    None,
+                )
                 failures = [
                     raw
                     for key in (_LEG_KEYS[0][2], _LEG_KEYS[1][2])
-                    if isinstance((raw := execution.blackboard.get(key, None)), str)
+                    if isinstance(
+                        (raw := execution.blackboard.get_shared(key, None)),
+                        str,
+                    )
                 ]
                 if isinstance(raw_validation_error, str):
                     error_reason = raw_validation_error

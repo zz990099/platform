@@ -214,7 +214,7 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
 
         empty = _context()
         assert await server._map_feedback(empty) is None
-        empty.blackboard.set_shared(_LEG_KEYS[0][1], navigation_pb2.NavigateResult())
+        empty.blackboard.set(_LEG_KEYS[0][1], navigation_pb2.NavigateResult())
         assert await server._map_feedback(empty) is None
         empty_result = await server._complete_goal(
             empty,
@@ -229,7 +229,7 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
         goal = _goal()
         two_leg.blackboard.set_shared("goal", goal)
         assert await server._map_feedback(two_leg) is None
-        two_leg.blackboard.set_shared(
+        two_leg.blackboard.set(
             _LEG_KEYS[0][0],
             navigation_pb2.NavigateFeedback(remaining_distance_m=0.5),
         )
@@ -240,11 +240,11 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
         assert feedback.active_target == goal.first
         assert await server._map_feedback(two_leg) is None
 
-        two_leg.blackboard.set_shared(
+        two_leg.blackboard.set(
             _LEG_KEYS[0][1],
             navigation_pb2.NavigateResult(final_position=goal.first),
         )
-        two_leg.blackboard.set_shared(
+        two_leg.blackboard.set(
             _LEG_KEYS[1][0],
             navigation_pb2.NavigateFeedback(remaining_distance_m=0.25),
         )
@@ -254,7 +254,7 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
         assert second_feedback.remaining_distance_m == 0.25
         assert second_feedback.active_target == goal.second
         assert await server._map_feedback(two_leg) is None
-        two_leg.blackboard.set_shared(
+        two_leg.blackboard.set(
             _LEG_KEYS[1][1],
             navigation_pb2.NavigateResult(final_position=goal.second),
         )
@@ -279,7 +279,7 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
 
         failures = _context()
         failures.blackboard.set_shared("goal", _goal(with_second=False))
-        failures.blackboard.set_shared(_LEG_KEYS[0][1], navigation_pb2.NavigateResult())
+        failures.blackboard.set(_LEG_KEYS[0][1], navigation_pb2.NavigateResult())
         failures.blackboard.set_shared(_LEG_KEYS[0][2], "FIRST_FAILED")
         failures.blackboard.set_shared(_LEG_KEYS[1][2], "SECOND_FAILED")
         failed_result = await server._complete_goal(
@@ -292,7 +292,7 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
 
         incomplete = _context()
         incomplete.blackboard.set_shared("goal", _goal())
-        incomplete.blackboard.set_shared(
+        incomplete.blackboard.set(
             _LEG_KEYS[0][1],
             navigation_pb2.NavigateResult(),
         )

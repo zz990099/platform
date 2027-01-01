@@ -109,6 +109,9 @@ assert "site-packages" in package_root.parts
 assert (package_root / "py.typed").is_file()
 assert behavior_tree.BtActionServer.__name__ == "BtActionServer"
 assert behavior_tree.ActionNode.__name__ == "ActionNode"
+assert behavior_tree.BlackboardReference.__name__ == "BlackboardReference"
+assert behavior_tree.BlackboardAliasError.__name__ == "BlackboardAliasError"
+assert behavior_tree.BlackboardReadOnlyError.__name__ == "BlackboardReadOnlyError"
 assert behavior_tree.CompletionDisposition.CANCELED.value == "CANCELED"
 for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")
@@ -119,6 +122,20 @@ async def exercise() -> None:
         goal_id=uuid.uuid4(),
         loop=asyncio.get_running_loop(),
     )
+    child_scope = context.scope.create_child()
+    child_board = context.blackboard.for_scope(child_scope)
+    context.blackboard.set_shared("shared", {"value": 1})
+    child_board.bind_alias(
+        "readonly",
+        context.blackboard.reference("shared", shared=True, read_only=True),
+    )
+    assert child_board.get("readonly") == {"value": 1}
+    try:
+        child_board.set("readonly", {"value": 2})
+    except behavior_tree.BlackboardReadOnlyError:
+        pass
+    else:
+        raise AssertionError("read-only alias accepted a write")
     leaf = py_trees.behaviours.Success(name="leaf")
     root = py_trees.composites.Sequence(name="root", memory=False, children=[leaf])
     engine = context.create_engine(lambda _context, _blackboard: root)
