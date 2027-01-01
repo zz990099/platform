@@ -5,14 +5,15 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-import warnings
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, cast
 
 import httpx
 import pytest
-from starlette.websockets import WebSocketDisconnect
+from fastapi import FastAPI
+from starlette.types import Message, Scope
 
 import web_gateway.platform_client as platform_client_module
 from command_platform_runtime import MetricsRegistry
@@ -103,6 +104,58 @@ async def _wait_until(predicate: Callable[[], bool], timeout: float = 2.0) -> No
 
 async def _wait_sent(websocket: FakeWebSocket, count: int) -> None:
     await _wait_until(lambda: len(websocket.sent) >= count)
+
+
+@dataclass(slots=True)
+class _ASGIWebSocket:
+    incoming: asyncio.Queue[Message]
+    outgoing: asyncio.Queue[Message]
+    task: asyncio.Task[None]
+
+    async def receive(self) -> Message:
+        return await asyncio.wait_for(self.outgoing.get(), timeout=2.0)
+
+    async def receive_json(self) -> dict[str, Any]:
+        message = await self.receive()
+        assert message["type"] == "websocket.send"
+        text = message.get("text")
+        assert isinstance(text, str)
+        parsed = json.loads(text)
+        assert isinstance(parsed, dict)
+        return cast(dict[str, Any], parsed)
+
+    async def close(self) -> None:
+        await self.incoming.put({"type": "websocket.disconnect", "code": 1000})
+        await asyncio.wait_for(self.task, timeout=2.0)
+
+
+async def _open_websocket(app: FastAPI, path: str) -> _ASGIWebSocket:
+    incoming: asyncio.Queue[Message] = asyncio.Queue()
+    outgoing: asyncio.Queue[Message] = asyncio.Queue()
+    scope: Scope = {
+        "type": "websocket",
+        "path": path,
+        "raw_path": path.encode("ascii"),
+        "root_path": "",
+        "scheme": "ws",
+        "query_string": b"",
+        "headers": [],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+        "subprotocols": [],
+        "state": {},
+        "extensions": {"websocket.http.response": {}},
+    }
+
+    async def receive() -> Message:
+        return await incoming.get()
+
+    async def send(message: Message) -> None:
+        await outgoing.put(message)
+
+    task = asyncio.create_task(app(scope, receive, send))
+    await incoming.put({"type": "websocket.connect"})
+    return _ASGIWebSocket(incoming=incoming, outgoing=outgoing, task=task)
 
 
 def test_websocket_hub_requires_positive_queue_capacity() -> None:
@@ -367,52 +420,63 @@ async def test_sdk_subscription_callback_from_foreign_thread_is_threadsafe(
     await asyncio.wait_for(serve_task, timeout=2.0)
 
 
-def test_websocket_route_two_pages_broadcast_and_survive_one_disconnect(
+@pytest.mark.asyncio
+async def test_websocket_route_two_pages_broadcast_and_survive_one_disconnect(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """P6-04/W08: two browser pages receive ready/events; one disconnect leaves the other."""
-    with warnings.catch_warnings():
-        warnings.filterwarnings(
-            "ignore",
-            message=r"Using `httpx` with `starlette\.testclient` is deprecated",
-        )
-        from fastapi.testclient import TestClient
-
     platform = _EventPlatform()
     factory = _EventPlatformFactory(platform)
     monkeypatch.setattr("web_gateway.runtime.PlatformClient", factory)
     app = create_app(_config(queue_capacity=4))
 
-    unready_client = cast(Any, TestClient(create_app(_config())))
-    try:
-        with (
-            pytest.raises(WebSocketDisconnect),
-            unready_client.websocket_connect("/api/v1/events"),
-        ):
-            pass
-    finally:
-        unready_client.close()
+    unready_websocket = await _open_websocket(
+        create_app(_config()),
+        "/api/v1/events",
+    )
+    close = await unready_websocket.receive()
+    assert close["type"] == "websocket.close"
+    assert close["code"] == 1013
+    await asyncio.wait_for(unready_websocket.task, timeout=2.0)
 
-    with cast(Any, TestClient(app)) as client:
+    async with app.router.lifespan_context(app):
         assert len(factory.event_consumers) == 1
         publish = factory.event_consumers[0]
         assert publish is not None
 
-        with client.websocket_connect("/api/v1/events") as first_page:
-            assert first_page.receive_json() == {"type": "ready", "data": {}}
-            with client.websocket_connect("/api/v1/events") as second_page:
-                assert second_page.receive_json() == {"type": "ready", "data": {}}
+        first_page = await _open_websocket(app, "/api/v1/events")
+        try:
+            assert (await first_page.receive())["type"] == "websocket.accept"
+            assert await first_page.receive_json() == {"type": "ready", "data": {}}
+
+            second_page = await _open_websocket(app, "/api/v1/events")
+            try:
+                assert (await second_page.receive())["type"] == "websocket.accept"
+                assert await second_page.receive_json() == {
+                    "type": "ready",
+                    "data": {},
+                }
 
                 publish(DEVICE_EVENT)
-                assert first_page.receive_json() == RAW_EVENTS[1]
-                assert second_page.receive_json() == RAW_EVENTS[1]
+                assert await first_page.receive_json() == RAW_EVENTS[1]
+                assert await second_page.receive_json() == RAW_EVENTS[1]
 
                 publish(TASK_EVENT)
-                assert first_page.receive_json() == RAW_EVENTS[2]
-                assert second_page.receive_json() == RAW_EVENTS[2]
+                assert await first_page.receive_json() == RAW_EVENTS[2]
+                assert await second_page.receive_json() == RAW_EVENTS[2]
+            finally:
+                await second_page.close()
 
             publish(TASK_TERMINAL_EVENT)
-            assert first_page.receive_json() == RAW_EVENTS[3]
-            assert client.get("/api/v1/frames").status_code == 200
+            assert await first_page.receive_json() == RAW_EVENTS[3]
+            transport = httpx.ASGITransport(app=app)
+            async with httpx.AsyncClient(
+                transport=transport,
+                base_url="http://gateway.test",
+            ) as client:
+                response = await client.get("/api/v1/frames")
+                assert response.status_code == 200
+        finally:
+            await first_page.close()
 
     assert platform.closed
