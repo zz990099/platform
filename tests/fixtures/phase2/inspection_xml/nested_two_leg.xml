@@ -47,7 +47,7 @@
       header="{@goal.header}"
       device_id="{@goal.device_id}"
       target="{point}"
-      speed_mps="1.0"
+      speed_mps="1.25"
     />
   </BehaviorTree>
   <BehaviorTree id="SecondLeg">
@@ -59,7 +59,7 @@
       header="{@goal.header}"
       device_id="{@goal.device_id}"
       target="{point}"
-      speed_mps="1.0"
+      speed_mps="1.25"
     />
   </BehaviorTree>
 </BehaviorTrees>

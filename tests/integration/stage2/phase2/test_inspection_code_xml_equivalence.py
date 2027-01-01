@@ -101,6 +101,10 @@ def _command_records(report: dict[str, object]) -> list[dict[str, object]]:
     return records
 
 
+def _without_speed(record: dict[str, object]) -> dict[str, object]:
+    return {key: value for key, value in record.items() if key != "speed_mps"}
+
+
 def _assert_clean_process(
     *,
     rm_report: dict[str, object],
@@ -158,7 +162,18 @@ def test_code_and_xml_inspection_trees_match_with_two_concurrent_xml_files(
         dm_report=xml_dm,
         inspection_start=xml_start,
     )
-    assert _command_records(code_dm) == _command_records(xml_dm)
+    code_commands = _command_records(code_dm)
+    xml_commands = _command_records(xml_dm)
+    code_b = [record for record in code_commands if record["task_id"] == "inspection-task-b"]
+    xml_b = [record for record in xml_commands if record["task_id"] == "inspection-task-b"]
+    assert [record["speed_mps"] for record in code_b] == [1.0, 1.0]
+    assert [record["speed_mps"] for record in xml_b] == [1.25, 1.25]
+    assert [_without_speed(record) for record in code_b] == [
+        _without_speed(record) for record in xml_b
+    ]
+    assert [record for record in code_commands if record["task_id"] != "inspection-task-b"] == [
+        record for record in xml_commands if record["task_id"] != "inspection-task-b"
+    ]
 
     code_happy = _mapping(code_client["happy"], label="code happy")
     xml_happy = _mapping(xml_client["happy"], label="xml happy")

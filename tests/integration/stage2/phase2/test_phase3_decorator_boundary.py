@@ -54,11 +54,13 @@ class _SimulatedClaimDecorator(Decorator):
         execution: ExecutionContext,
         grant: asyncio.Event,
         cleanup_gate: asyncio.Event,
+        cleanup_error: Exception | None = None,
     ) -> None:
         super().__init__(name, child)
         self._execution = execution
         self._grant = grant
         self._cleanup_gate = cleanup_gate
+        self._cleanup_error = cleanup_error
         self.authorization_started = asyncio.Event()
         self.authorization_done = asyncio.Event()
         self.cleanup_started = asyncio.Event()
@@ -102,6 +104,8 @@ class _SimulatedClaimDecorator(Decorator):
     async def _cleanup(self) -> None:
         self.cleanup_count += 1
         self.cleanup_started.set()
+        if self._cleanup_error is not None:
+            raise self._cleanup_error
         await self._cleanup_gate.wait()
         self.cleanup_done.set()
 
@@ -263,6 +267,8 @@ async def test_decorator_gates_child_and_cleans_exactly_once(
 
     assert engine.tick() is Status.RUNNING
     await asyncio.wait_for(decorator.authorization_started.wait(), timeout=1.0)
+    assert decorator.resource_scope.parent is context.scope
+    assert context.scope.pending_task_count == 1
     assert child.updates == 0
     assert decorator.cleanup_count == 0
 
@@ -278,10 +284,43 @@ async def test_decorator_gates_child_and_cleans_exactly_once(
     cleanup_gate.set()
     await asyncio.wait_for(decorator.cleanup_done.wait(), timeout=1.0)
     await _wait_until(lambda: decorator.poll_cleanup() is True)
+    assert context.scope.pending_task_count == 0
     assert engine.tick() is expected
     assert decorator.cleanup_count == 1
     engine.stop()
     assert decorator.cleanup_count == 1
+
+
+@pytest.mark.asyncio
+async def test_decorator_cleanup_failure_is_reported_once() -> None:
+    """A failed cleanup task becomes a failed state query and one terminal failure."""
+    context = _context()
+    grant = asyncio.Event()
+    grant.set()
+    cleanup_gate = asyncio.Event()
+    child = _CountingLeaf("successful", status=Status.SUCCESS)
+    decorator = _SimulatedClaimDecorator(
+        "cleanup-fails",
+        child=child,
+        execution=context,
+        grant=grant,
+        cleanup_gate=cleanup_gate,
+        cleanup_error=RuntimeError("cleanup exploded"),
+    )
+    engine = context.create_engine(lambda _context, _blackboard: decorator)
+
+    assert engine.tick() is Status.RUNNING
+    await asyncio.wait_for(decorator.authorization_done.wait(), timeout=1.0)
+    await asyncio.sleep(0)
+    assert engine.tick() is Status.RUNNING
+    await asyncio.wait_for(decorator.cleanup_started.wait(), timeout=1.0)
+    await _wait_until(lambda: decorator.poll_cleanup() is False)
+    assert context.scope.cleanup_failure_reason == "CLEANUP_FAILED"
+    assert engine.tick() is Status.FAILURE
+    assert decorator.cleanup_count == 1
+    engine.stop()
+    assert decorator.cleanup_count == 1
+    assert context.scope.pending_task_count == 0
 
 
 @pytest.mark.asyncio
@@ -311,6 +350,7 @@ async def test_decorator_stop_is_independent_and_cleans_once() -> None:
     await asyncio.wait_for(decorator.authorization_done.wait(), timeout=1.0)
     await asyncio.sleep(0)
     assert engine.tick() is Status.RUNNING
+    assert decorator.resource_scope.parent is context.scope
     assert child.updates == 1
 
     decorator.stop(Status.INVALID)
