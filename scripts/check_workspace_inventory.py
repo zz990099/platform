@@ -45,7 +45,16 @@ CURRENT_DISTRIBUTIONS = frozenset(
         "command-platform-web-gateway",
     }
 )
-EXTERNAL_TRACKED_PROJECTS = frozenset({"examples/task_control/example_plugin/pyproject.toml"})
+EXTERNAL_TRACKED_PROJECTS = frozenset(
+    {
+        "examples/task_control/example_plugin/pyproject.toml",
+        "tests/fixtures/bt_plugins/example_broken/pyproject.toml",
+        "tests/fixtures/bt_plugins/example_duplicate_entry/pyproject.toml",
+        "tests/fixtures/bt_plugins/example_good/pyproject.toml",
+        "tests/fixtures/bt_plugins/example_node_conflict/pyproject.toml",
+        "tests/fixtures/bt_plugins/example_registration_broken/pyproject.toml",
+    }
+)
 REQUIRED_COVERAGE_MINIMUMS: dict[str, tuple[float, float, bool]] = {
     "sdk": (90.0, 85.0, True),
     "action_utils": (90.0, 85.0, True),
@@ -75,6 +84,7 @@ REQUIRED_WORKFLOW_COMMANDS = (
     "scripts/check_negative_gates.py",
     "scripts/check_contract_install.py",
     "scripts/check_behavior_tree_delivery.py",
+    "scripts/check_behavior_tree_plugin_delivery.py",
     "scripts/check_inspection_delivery.py",
     "scripts/check_phase2_delivery.py",
     "scripts/check_site_packages.py",

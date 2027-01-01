@@ -56,6 +56,7 @@ REQUIRED_ARCHIVE_MEMBERS = (
     f"{IMPORT_ROOT}/engine.py",
     f"{IMPORT_ROOT}/field_path.py",
     f"{IMPORT_ROOT}/lifecycle.py",
+    f"{IMPORT_ROOT}/plugins.py",
     f"{IMPORT_ROOT}/ports.py",
     f"{IMPORT_ROOT}/py.typed",
     f"{IMPORT_ROOT}/registry.py",
@@ -131,6 +132,8 @@ assert behavior_tree.RecoveryNode.__name__ == "RecoveryNode"
 assert behavior_tree.Inverter.__name__ == "Inverter"
 assert behavior_tree.SubTree.__name__ == "SubTree"
 assert behavior_tree.BehaviorTreeXmlError.__name__ == "BehaviorTreeXmlError"
+assert behavior_tree.BT_NODE_PLUGIN_GROUP == "command_platform.bt_nodes"
+assert behavior_tree.assemble_node_registry.__name__ == "assemble_node_registry"
 assert behavior_tree.CompletionDisposition.CANCELED.value == "CANCELED"
 for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import inspect
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
@@ -224,6 +225,7 @@ class NodeRegistry:
         self._types: dict[str, object] = {}
         self._type_sources: dict[str, str] = {}
         self._descriptor_owners: dict[tuple[str, str], str] = {}
+        self._source_stack: list[str] = []
         builtin_source = "built-in"
         for name, value_type in _BUILTIN_TYPES:
             self._types[name] = value_type
@@ -249,12 +251,19 @@ class NodeRegistry:
         if self._frozen:
             raise RegistryFrozenError("node registry is frozen")
 
-    def register(self, spec: NodeSpec, *, source: str = "<explicit>") -> None:
+    def register(self, spec: NodeSpec, *, source: str | None = None) -> None:
         """Register one immutable node specification with source diagnostics."""
         self._require_mutable()
         if not isinstance(spec, NodeSpec):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise NodeRegistrationError("register requires a NodeSpec")
-        source_name = _require_source(cast(object, source), NodeRegistrationError)
+        source_value: object = (
+            self._source_stack[-1]
+            if source is None and self._source_stack
+            else "<explicit>"
+            if source is None
+            else source
+        )
+        source_name = _require_source(source_value, NodeRegistrationError)
         existing_source = self._node_sources.get(spec.node_id)
         if existing_source is not None:
             raise NodeRegistrationError(
@@ -269,13 +278,20 @@ class NodeRegistry:
         name: str,
         value_type: object,
         *,
-        source: str = "<explicit>",
+        source: str | None = None,
     ) -> None:
         """Register one explicit short type name and Protobuf descriptor owner."""
         self._require_mutable()
         if _IDENTIFIER.fullmatch(name) is None:
             raise TypeRegistrationError("type short name must be an identifier")
-        source_name = _require_source(cast(object, source), TypeRegistrationError)
+        source_value: object = (
+            self._source_stack[-1]
+            if source is None and self._source_stack
+            else "<explicit>"
+            if source is None
+            else source
+        )
+        source_name = _require_source(source_value, TypeRegistrationError)
         try:
             validate_port_type(value_type)
         except Exception as exc:
@@ -310,6 +326,35 @@ class NodeRegistry:
         if spec is None:
             raise UnknownNodeError(f"unknown registered node {node_id!r}")
         return spec
+
+    def node_source(self, node_id: str) -> str | None:
+        """Return the registration source for one node label."""
+        return self._node_sources.get(node_id)
+
+    @contextmanager
+    def _registration_source(self, source: str) -> Generator[None, None, None]:
+        """Apply one diagnostic source to registrations that omit an explicit one."""
+        self._require_mutable()
+        source_name = _require_source(source, NodeRegistrationError)
+        self._source_stack.append(source_name)
+        try:
+            yield
+        finally:
+            popped = self._source_stack.pop()
+            if popped != source_name:
+                raise RuntimeError("node registration source stack was modified out of order")
+
+    def _mutable_copy(self) -> NodeRegistry:
+        """Return an unfrozen independent copy for atomic plugin assembly."""
+        copied = NodeRegistry()
+        copied._nodes = dict(self._nodes)
+        copied._node_sources = dict(self._node_sources)
+        copied._types = dict(self._types)
+        copied._type_sources = dict(self._type_sources)
+        copied._descriptor_owners = dict(self._descriptor_owners)
+        copied._source_stack = []
+        copied._frozen = False
+        return copied
 
     def freeze(self) -> None:
         """Seal registration after server assembly; repeated calls are harmless."""

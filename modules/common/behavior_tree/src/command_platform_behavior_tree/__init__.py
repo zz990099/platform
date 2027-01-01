@@ -62,6 +62,15 @@ from command_platform_behavior_tree.lifecycle import (
     ScopeClosedError,
     ScopeState,
 )
+from command_platform_behavior_tree.plugins import (
+    BT_NODE_PLUGIN_GROUP,
+    BehaviorTreePluginError,
+    PluginLoadError,
+    PluginNotFoundError,
+    PluginRegistrationError,
+    PluginSelectionError,
+    assemble_node_registry,
+)
 from command_platform_behavior_tree.ports import (
     NO_PORT_VALUE,
     ConstantBinding,
@@ -115,6 +124,7 @@ from command_platform_behavior_tree.xml import (
 __version__ = "0.1.0"
 
 __all__ = [
+    "BT_NODE_PLUGIN_GROUP",
     "DEFAULT_ACTION_READINESS_POLL_S",
     "DEFAULT_ACTION_RESULT_TIMEOUT_S",
     "DEFAULT_ACTION_SUBMIT_TIMEOUT_S",
@@ -126,6 +136,7 @@ __all__ = [
     "ActivationClosedError",
     "BehaviorTreeEngine",
     "BehaviorTreeEngineError",
+    "BehaviorTreePluginError",
     "BehaviorTreeXmlBindingError",
     "BehaviorTreeXmlError",
     "BehaviorTreeXmlFileError",
@@ -176,6 +187,10 @@ __all__ = [
     "OutputBinding",
     "ParallelAll",
     "ParallelAny",
+    "PluginLoadError",
+    "PluginNotFoundError",
+    "PluginRegistrationError",
+    "PluginSelectionError",
     "PortBindingError",
     "PortBindings",
     "PortDirection",
@@ -202,6 +217,7 @@ __all__ = [
     "UnknownNodeError",
     "UnknownPortError",
     "__version__",
+    "assemble_node_registry",
     "parse_input_binding",
     "parse_output_binding",
     "register_control_nodes",
