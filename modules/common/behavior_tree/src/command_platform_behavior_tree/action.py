@@ -17,6 +17,7 @@ from py_trees.common import Status
 from command_platform_behavior_tree.blackboard import Blackboard
 from command_platform_behavior_tree.context import ExecutionContext
 from command_platform_behavior_tree.lifecycle import (
+    Activation,
     ActivationClosedError,
     Operation,
     Scope,
@@ -731,8 +732,7 @@ class ActionNode[
         self,
         activation: _Activation[GoalT, FeedbackT, ResultT],
     ) -> Callable[[FeedbackT], None] | None:
-        feedback_key = self._feedback_key
-        if feedback_key is None:
+        if not self._captures_feedback():
             return None
 
         def receive(feedback: FeedbackT) -> None:
@@ -740,11 +740,7 @@ class ActionNode[
             try:
                 if not isinstance(feedback, self._spec.feedback_type):
                     raise TypeError(f"feedback must be {self._spec.feedback_type.__name__}")
-                self._blackboard.set(
-                    feedback_key,
-                    feedback,
-                    activation=token,
-                )
+                self._write_feedback_output(token, feedback)
             except ActivationClosedError:
                 return
             except Exception as exc:
@@ -752,6 +748,28 @@ class ActionNode[
                 activation.feedback_error_event.set()
 
         return receive
+
+    def _captures_feedback(self) -> bool:
+        """Return whether this node has a destination for valid Feedback."""
+        return self._feedback_key is not None
+
+    def _write_feedback_output(
+        self,
+        activation: Activation,
+        feedback: FeedbackT,
+    ) -> None:
+        key = self._feedback_key
+        if key is not None:
+            self._blackboard.set(key, feedback, activation=activation)
+
+    def _write_result_output(
+        self,
+        activation: Activation,
+        result: ResultT,
+    ) -> None:
+        key = self._result_key
+        if key is not None:
+            self._blackboard.set(key, result, activation=activation)
 
     async def _finish_from_outcome(
         self,
@@ -789,12 +807,11 @@ class ActionNode[
                 "MISSING_SUCCESS_RESULT",
             )
             return
-        if result is not None and self._result_key is not None:
+        if result is not None:
             try:
-                self._blackboard.set(
-                    self._result_key,
+                self._write_result_output(
+                    self._operation(activation).activation,
                     result,
-                    activation=self._operation(activation).activation,
                 )
             except ActivationClosedError:
                 return

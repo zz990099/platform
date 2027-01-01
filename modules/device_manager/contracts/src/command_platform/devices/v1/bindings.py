@@ -1,4 +1,4 @@
-"""Public DeviceCatalog Service bindings and LIVE state event UID."""
+"""Public DeviceCatalog/navigation bindings and LIVE state event UID."""
 
 from __future__ import annotations
 
@@ -6,12 +6,18 @@ from dataclasses import dataclass
 
 from google.protobuf import message
 
-from command_platform.devices.v1 import device_pb2
-from command_platform_sdk import ContractValidationError, ServiceSpec, validate_uid
+from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform_sdk import (
+    ActionSpec,
+    ContractValidationError,
+    ServiceSpec,
+    validate_uid,
+)
 
 DEVICE_LIST_UID = "devices/list"
 DEVICE_GET_UID = "devices/get"
 DEVICE_STATE_UID = validate_uid("devices/state")
+NAVIGATE_UID = validate_uid("navigation/navigate")
 
 _DEVICE_CATALOG_SERVICE = device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"]
 LIST_DEVICES_SPEC: ServiceSpec[
@@ -29,6 +35,17 @@ GET_DEVICE_SPEC: ServiceSpec[
     _DEVICE_CATALOG_SERVICE.methods_by_name["GetDevice"],
     device_pb2.GetDeviceRequest,
     device_pb2.GetDeviceReply,
+)
+_NAVIGATION_SERVICE = navigation_pb2.DESCRIPTOR.services_by_name["Navigation"]
+NAVIGATE_SPEC: ActionSpec[
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
+] = ActionSpec(
+    _NAVIGATION_SERVICE.methods_by_name["Navigate"],
+    navigation_pb2.NavigateGoal,
+    navigation_pb2.NavigateFeedback,
+    navigation_pb2.NavigateResult,
 )
 
 
@@ -94,6 +111,8 @@ __all__ = [
     "DEVICE_STATE_UID",
     "GET_DEVICE_SPEC",
     "LIST_DEVICES_SPEC",
+    "NAVIGATE_SPEC",
+    "NAVIGATE_UID",
     "DeviceCatalogServiceBindings",
     "DeviceServiceBinding",
 ]

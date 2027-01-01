@@ -6,6 +6,10 @@ from command_platform_behavior_tree.action import (
     DEFAULT_ACTION_SUBMIT_TIMEOUT_S,
     ActionNode,
 )
+from command_platform_behavior_tree.binding import (
+    ContractBindingError,
+    bind_action,
+)
 from command_platform_behavior_tree.blackboard import (
     Blackboard,
     BlackboardAliasError,
@@ -154,6 +158,7 @@ __all__ = [
     "BtActionServer",
     "CompletionDisposition",
     "ConstantBinding",
+    "ContractBindingError",
     "ControlConfigError",
     "ControlError",
     "DispatchClosedError",
@@ -218,6 +223,7 @@ __all__ = [
     "UnknownPortError",
     "__version__",
     "assemble_node_registry",
+    "bind_action",
     "parse_input_binding",
     "parse_output_binding",
     "register_control_nodes",

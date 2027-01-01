@@ -432,6 +432,8 @@ navigate_spec = ActionSpec(
     navigation_pb2.NavigateResult,
 )
 assert navigate_spec.contract == "command_platform.devices.v1.Navigation.Navigate"
+assert device_bindings.NAVIGATE_UID == "navigation/navigate"
+assert device_bindings.NAVIGATE_SPEC == navigate_spec
 
 list_method = (
     device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"].methods_by_name["ListDevices"]
