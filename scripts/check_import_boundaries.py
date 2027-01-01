@@ -302,7 +302,29 @@ POLICIES: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
+    "command-platform-behavior-tree": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
 }
+
+for _distribution in tuple(POLICIES):
+    if _distribution != "command-platform-behavior-tree":
+        POLICIES[_distribution] = POLICIES[_distribution] | {"command_platform_behavior_tree"}
 
 FORBIDDEN_MODULE_PREFIXES: dict[str, frozenset[str]] = {
     "command-platform-common-contracts": frozenset(
@@ -435,6 +457,9 @@ FORBIDDEN_MODULE_PREFIXES: dict[str, frozenset[str]] = {
 }
 
 FORBIDDEN_SYMBOLS: dict[str, dict[str, frozenset[str]]] = {
+    "command-platform-behavior-tree": {
+        "py_trees.trees": frozenset({"BehaviourTree"}),
+    },
     "command-platform-web-gateway": {
         "command_platform_sdk": frozenset({"ActionClient"}),
     },

@@ -88,6 +88,13 @@ def verify_import_gate(temp_root: Path) -> None:
     source = import_root / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad_import.py"
     source.parent.mkdir(parents=True)
     source.write_text("import command_platform_action_utils\n", encoding="utf-8")
+    behavior_tree_source = (
+        import_root / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad_bt.py"
+    )
+    behavior_tree_source.write_text(
+        "import command_platform_behavior_tree\n",
+        encoding="utf-8",
+    )
     result = run(
         [
             sys.executable,
@@ -101,9 +108,47 @@ def verify_import_gate(temp_root: Path) -> None:
     if (
         result.returncode == 0
         or "forbidden import root 'command_platform_action_utils'" not in output
+        or "forbidden import root 'command_platform_behavior_tree'" not in output
     ):
         raise RuntimeError(f"E03 import-boundary negative was not rejected as expected:\n{output}")
-    print("E03 import-boundary negative rejected as expected.")
+
+    behavior_tree_root = temp_root / "behavior_tree_import_project"
+    member = behavior_tree_root / "modules" / "common" / "behavior_tree"
+    (behavior_tree_root / "pyproject.toml").parent.mkdir(parents=True)
+    (behavior_tree_root / "pyproject.toml").write_text(
+        '[project]\nname = "fixture"\nversion = "0.0.0"\n\n'
+        '[tool.uv.workspace]\nmembers = ["modules/common/behavior_tree"]\n',
+        encoding="utf-8",
+    )
+    member.mkdir(parents=True)
+    (member / "pyproject.toml").write_text(
+        '[project]\nname = "command-platform-behavior-tree"\nversion = "0.1.0"\n\n'
+        "[tool.hatch.build.targets.wheel]\n"
+        'packages = ["src/command_platform_behavior_tree"]\n',
+        encoding="utf-8",
+    )
+    bad_source = member / "src" / "command_platform_behavior_tree" / "bad.py"
+    bad_source.parent.mkdir(parents=True)
+    bad_source.write_text("import device_manager\n", encoding="utf-8")
+    behavior_tree_result = run(
+        [
+            sys.executable,
+            str(IMPORT_CHECKER),
+            "--root",
+            str(behavior_tree_root),
+        ],
+        temp_root,
+    )
+    behavior_tree_output = behavior_tree_result.stdout + behavior_tree_result.stderr
+    if (
+        behavior_tree_result.returncode == 0
+        or "forbidden import root 'device_manager'" not in behavior_tree_output
+    ):
+        raise RuntimeError(
+            "E03 behavior-tree import negative was not rejected as expected:\n"
+            f"{behavior_tree_output}"
+        )
+    print("E03 import-boundary negatives for SDK and behavior tree were rejected as expected.")
 
 
 def main() -> int:

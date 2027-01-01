@@ -1,0 +1,207 @@
+"""Per-Goal execution context and its one-shot engine construction entry."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import time
+from collections.abc import Callable, Mapping
+from enum import Enum
+from threading import RLock
+from types import MappingProxyType
+from typing import Protocol
+from uuid import UUID
+
+from py_trees.behaviour import Behaviour
+
+from command_platform_behavior_tree.blackboard import Blackboard
+from command_platform_behavior_tree.engine import (
+    DEFAULT_MAX_EXECUTION_DEPTH,
+    BehaviorTreeEngine,
+    EngineStoppedError,
+    prepare_tree,
+)
+from command_platform_behavior_tree.lifecycle import Scope, require_running_loop
+
+
+class ExecutionContextError(RuntimeError):
+    """Base error for one Goal's execution context."""
+
+
+class EngineStateError(ExecutionContextError):
+    """Raised when engine construction violates one-shot context ownership."""
+
+
+class EngineNotCreatedError(EngineStateError):
+    """Raised when execution is accessed before an engine has been constructed."""
+
+
+class EngineAlreadyAttemptedError(EngineStateError):
+    """Raised on any second construction attempt, including after an error."""
+
+
+class EngineCreationError(ExecutionContextError):
+    """Raised when the tree factory fails or violates the synchronous contract."""
+
+
+class _EngineState(Enum):
+    UNCONSTRUCTED = "UNCONSTRUCTED"
+    CONSTRUCTING = "CONSTRUCTING"
+    READY = "READY"
+    FAILED = "FAILED"
+
+
+class ExecutionContext:
+    """One Goal's isolated blackboard, dependencies, stop signal, and root scope."""
+
+    def __init__(
+        self,
+        *,
+        goal_id: UUID,
+        loop: asyncio.AbstractEventLoop,
+        stop_event: asyncio.Event | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        dependencies: Mapping[str, object] | None = None,
+    ) -> None:
+        if not isinstance(goal_id, UUID):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("goal_id must be a UUID")
+        if not isinstance(loop, asyncio.AbstractEventLoop):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("loop must be an asyncio event loop")
+        if stop_event is not None and not isinstance(stop_event, asyncio.Event):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("stop_event must be an asyncio.Event")
+        if not callable(clock):
+            raise TypeError("clock must be callable")
+        if dependencies is not None and not isinstance(dependencies, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("dependencies must be a mapping")
+        self._goal_id = goal_id
+        self._loop = loop
+        self._scope = Scope(loop, clock=clock)
+        self._blackboard = Blackboard(scope=self._scope)
+        self._stop_event = asyncio.Event() if stop_event is None else stop_event
+        self._clock = clock
+        self._dependencies: Mapping[str, object] = MappingProxyType(
+            {} if dependencies is None else dict(dependencies)
+        )
+        self._engine_lock = RLock()
+        self._engine_state = _EngineState.UNCONSTRUCTED
+        self._engine: BehaviorTreeEngine | None = None
+        self._owner_token = object()
+
+    @property
+    def goal_id(self) -> UUID:
+        """Return the immutable Goal identifier."""
+        return self._goal_id
+
+    @property
+    def loop(self) -> asyncio.AbstractEventLoop:
+        """Return the owning event loop."""
+        return self._loop
+
+    @property
+    def scope(self) -> Scope:
+        """Return the root lifetime scope for this Goal."""
+        return self._scope
+
+    @property
+    def blackboard(self) -> Blackboard:
+        """Return the isolated shared Blackboard for this Goal."""
+        return self._blackboard
+
+    @property
+    def clock(self) -> Callable[[], float]:
+        """Return the monotonic clock used for deadlines."""
+        return self._clock
+
+    @property
+    def dependencies(self) -> Mapping[str, object]:
+        """Return the read-only mapping of shared execution dependencies."""
+        return self._dependencies
+
+    @property
+    def engine(self) -> BehaviorTreeEngine:
+        """Return the constructed engine, never creating one lazily."""
+        with self._engine_lock:
+            if self._engine is None:
+                raise EngineNotCreatedError("no behavior-tree engine has been constructed")
+            return self._engine
+
+    @property
+    def stop_requested(self) -> bool:
+        """Return whether this execution's stop signal has closed dispatch."""
+        return self._stop_event.is_set() or not self._scope.is_open
+
+    def request_stop(self) -> None:
+        """Close root dispatch and wake any coroutine waiting on this stop signal."""
+        self._scope.stop()
+        if self._loop.is_closed():
+            return
+        try:
+            running = asyncio.get_running_loop()
+        except RuntimeError:
+            running = None
+        if running is self._loop:
+            self._stop_event.set()
+        else:
+            self._loop.call_soon_threadsafe(self._stop_event.set)
+
+    async def wait_for_stop(self) -> None:
+        """Return immediately after closure or when the owning loop wakes this signal."""
+        require_running_loop(self._loop)
+        if self.stop_requested:
+            return
+        await self._stop_event.wait()
+
+    def _allow_engine_creation(self) -> bool:
+        return self._scope.is_open
+
+    def create_engine(self, tree_factory: TreeFactory) -> BehaviorTreeEngine:
+        """Construct and synchronously validate one fresh engine for this Goal."""
+        with self._engine_lock:
+            if self._engine_state is not _EngineState.UNCONSTRUCTED:
+                raise EngineAlreadyAttemptedError(
+                    "each Goal execution may attempt to construct only one engine"
+                )
+            self._engine_state = _EngineState.CONSTRUCTING
+            self._engine = None
+        try:
+            require_running_loop(self._loop)
+            if not callable(tree_factory):
+                raise TypeError("tree_factory must be callable")
+            if not self._scope.is_open:
+                raise EngineStoppedError("execution stopped before engine construction")
+            try:
+                raw_root: object = tree_factory(self, self._blackboard)
+            except BaseException as exc:
+                raise EngineCreationError("behavior-tree factory failed") from exc
+            if inspect.iscoroutine(raw_root):
+                raw_root.close()
+                raise EngineCreationError("behavior-tree factory must return synchronously")
+            if inspect.isawaitable(raw_root):
+                raise EngineCreationError("behavior-tree factory must return synchronously")
+            root = prepare_tree(
+                raw_root,
+                owner_token=self._owner_token,
+                max_depth=DEFAULT_MAX_EXECUTION_DEPTH,
+                allow_start=self._allow_engine_creation,
+            )
+            engine = BehaviorTreeEngine(root=root, context=self)
+            with self._engine_lock:
+                self._engine = engine
+                self._engine_state = _EngineState.READY
+            return engine
+        except BaseException:
+            with self._engine_lock:
+                self._engine = None
+                self._engine_state = _EngineState.FAILED
+            raise
+
+
+class TreeFactory(Protocol):
+    """Synchronous factory receiving the Goal context and isolated Blackboard."""
+
+    def __call__(
+        self,
+        context: ExecutionContext,
+        blackboard: Blackboard,
+        /,
+    ) -> Behaviour: ...

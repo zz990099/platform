@@ -17,6 +17,7 @@ MEMBER_DISTRIBUTIONS = {
     "examples/phase1/contracts": "command-platform-example-contracts",
     "middleware/sdk": "command-platform-sdk",
     "middleware/utils": "command-platform-action-utils",
+    "modules/common/behavior_tree": "command-platform-behavior-tree",
     "modules/common/contracts": "command-platform-common-contracts",
     "modules/common/spatial": "command-platform-spatial",
     "modules/device_manager/adapters/mock": "command-platform-mock-adapter",
@@ -103,6 +104,92 @@ def test_sdk_importing_spatial_is_rejected(tmp_path: Path) -> None:
     result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import root 'command_platform_spatial'" in result.stderr
+
+
+def test_sdk_importing_behavior_tree_is_rejected(tmp_path: Path) -> None:
+    """The communication SDK must not depend on the behavior-tree package."""
+    source_file = tmp_path / "middleware" / "sdk" / "src" / "command_platform_sdk" / "bad.py"
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import command_platform_behavior_tree\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform_behavior_tree'" in result.stderr
+
+
+def test_behavior_tree_importing_sdk_is_allowed(tmp_path: Path) -> None:
+    """Behavior trees may use the public communication SDK."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "common"
+        / "behavior_tree"
+        / "src"
+        / "command_platform_behavior_tree"
+        / "good.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("from command_platform_sdk import Node\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 0, result.stderr
+
+
+def test_behavior_tree_importing_business_core_is_rejected(tmp_path: Path) -> None:
+    """The common behavior-tree library must not import a business Core."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "common"
+        / "behavior_tree"
+        / "src"
+        / "command_platform_behavior_tree"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("import device_manager\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'device_manager'" in result.stderr
+
+
+def test_behavior_tree_importing_contract_namespace_is_rejected(tmp_path: Path) -> None:
+    """Behavior trees cannot acquire business contracts through the shared namespace."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "common"
+        / "behavior_tree"
+        / "src"
+        / "command_platform_behavior_tree"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("from command_platform.common.v1 import task_pb2\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'command_platform'" in result.stderr
+
+
+def test_behavior_tree_importing_background_custodian_is_rejected(tmp_path: Path) -> None:
+    """The package uses the tick generator directly, without BehaviourTree tick_tock."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "common"
+        / "behavior_tree"
+        / "src"
+        / "command_platform_behavior_tree"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text("from py_trees.trees import BehaviourTree\n", encoding="utf-8")
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import symbol 'py_trees.trees.BehaviourTree'" in result.stderr
 
 
 def test_action_utils_importing_sdk_is_allowed(tmp_path: Path) -> None:

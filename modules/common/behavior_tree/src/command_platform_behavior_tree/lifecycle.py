@@ -1,0 +1,392 @@
+"""Per-Goal scopes, activation generations, and tracked asynchronous operations."""
+
+from __future__ import annotations
+
+# Pyright: cooperative lifecycle objects in this module intentionally share one Goal lock.
+# pyright: reportPrivateUsage=false
+import asyncio
+import time
+from collections.abc import Callable, Coroutine
+from enum import Enum
+from threading import RLock
+from typing import Any, cast
+
+
+class ScopeState(Enum):
+    """Dispatch state for one behavior-tree scope."""
+
+    OPEN = "OPEN"
+    STOPPED = "STOPPED"
+
+
+class LifecycleError(RuntimeError):
+    """Base error for invalid or expired execution-scope use."""
+
+
+class ActivationClosedError(LifecycleError):
+    """Raised when an expired activation attempts a protected write."""
+
+
+class ScopeClosedError(LifecycleError):
+    """Raised when a stopped scope receives a new dispatch or child scope."""
+
+
+class DispatchClosedError(LifecycleError):
+    """Raised when an operation cannot start new business work."""
+
+
+def require_running_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """Require execution on one owning running asyncio loop."""
+    try:
+        running = asyncio.get_running_loop()
+    except RuntimeError as exc:
+        raise RuntimeError(
+            "behavior-tree lifecycle operations require a running event loop"
+        ) from exc
+    if running is not loop:
+        raise RuntimeError("behavior-tree lifecycle operations must use the owning event loop")
+
+
+class Activation:
+    """One generation whose protected writes become invalid after stop."""
+
+    __slots__ = ("_active", "_generation", "_label", "_lock", "_scope")
+
+    def __init__(
+        self,
+        *,
+        scope: Scope,
+        generation: int,
+        label: str,
+        lock: Any,
+    ) -> None:
+        self._scope = scope
+        self._generation = generation
+        self._label = label
+        self._lock = lock
+        self._active = True
+
+    @property
+    def scope(self) -> Scope:
+        """Return the scope that owns this activation."""
+        return self._scope
+
+    @property
+    def generation(self) -> int:
+        """Return the monotonic per-scope activation generation."""
+        return self._generation
+
+    @property
+    def label(self) -> str:
+        """Return the diagnostic activation label."""
+        return self._label
+
+    @property
+    def is_active(self) -> bool:
+        """Return whether this token can still authorize protected writes."""
+        with self._lock:
+            return self._is_active_locked()
+
+    def _is_active_locked(self) -> bool:
+        return self._active and self._scope._is_open_locked()
+
+    def ensure_active(self) -> None:
+        """Raise when this activation has been stopped or invalidated."""
+        with self._lock:
+            self._ensure_active_locked()
+
+    def _ensure_active_locked(self) -> None:
+        if not self._is_active_locked():
+            raise ActivationClosedError(
+                f"activation {self._label!r} generation {self._generation} is closed"
+            )
+
+    def invalidate(self) -> None:
+        """Permanently invalidate this activation; repeated calls are harmless."""
+        with self._lock:
+            self._invalidate_locked()
+
+    def _invalidate_locked(self) -> None:
+        if not self._active:
+            return
+        self._active = False
+        self._scope._activations.discard(self)
+
+
+class Operation:
+    """One tracked activation that owns asynchronous business and cleanup work."""
+
+    __slots__ = (
+        "_activation",
+        "_dispatch_open",
+        "_label",
+        "_lock",
+        "_scope",
+        "_tasks",
+    )
+
+    def __init__(
+        self,
+        *,
+        scope: Scope,
+        activation: Activation,
+        label: str,
+        lock: Any,
+    ) -> None:
+        self._scope = scope
+        self._activation = activation
+        self._label = label
+        self._lock = lock
+        self._dispatch_open = True
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    @property
+    def scope(self) -> Scope:
+        """Return the owning scope."""
+        return self._scope
+
+    @property
+    def activation(self) -> Activation:
+        """Return the activation generation for this operation."""
+        return self._activation
+
+    @property
+    def label(self) -> str:
+        """Return the diagnostic operation label."""
+        return self._label
+
+    @property
+    def is_stopped(self) -> bool:
+        """Return whether new business dispatch is closed."""
+        with self._lock:
+            return not self._dispatch_open or not self._scope._is_open_locked()
+
+    @property
+    def pending_task_count(self) -> int:
+        """Return the number of unfinished tasks retained by this operation."""
+        with self._lock:
+            return sum(not task.done() for task in self._tasks)
+
+    def spawn[ResultT](
+        self,
+        coroutine: Coroutine[Any, Any, ResultT],
+    ) -> asyncio.Task[ResultT]:
+        """Start one business task while this activation still authorizes dispatch."""
+        try:
+            require_running_loop(self._scope._loop)
+        except BaseException:
+            coroutine.close()
+            raise
+        with self._lock:
+            if not self._dispatch_open or not self._activation._is_active_locked():
+                coroutine.close()
+                raise DispatchClosedError(f"operation {self._label!r} is not open for dispatch")
+            return self._create_task_locked(coroutine)
+
+    def spawn_cleanup[ResultT](
+        self,
+        coroutine: Coroutine[Any, Any, ResultT],
+    ) -> asyncio.Task[ResultT]:
+        """Start one cleanup task even after business dispatch has closed."""
+        try:
+            require_running_loop(self._scope._loop)
+        except BaseException:
+            coroutine.close()
+            raise
+        with self._lock:
+            return self._create_task_locked(coroutine)
+
+    def _create_task_locked[ResultT](
+        self,
+        coroutine: Coroutine[Any, Any, ResultT],
+    ) -> asyncio.Task[ResultT]:
+        task = self._scope._loop.create_task(coroutine)
+        self._tasks.add(cast(asyncio.Task[Any], task))
+        self._scope._operations.add(self)
+        task.add_done_callback(self._task_done)
+        return task
+
+    def _task_done(self, task: asyncio.Task[Any]) -> None:
+        if not task.cancelled():
+            task.exception()
+        with self._lock:
+            self._tasks.discard(task)
+            if not self._dispatch_open and not self._tasks:
+                self._scope._operations.discard(self)
+
+    def stop(self) -> None:
+        """Close dispatch and invalidate this activation without blocking."""
+        with self._lock:
+            if not self._dispatch_open:
+                return
+            self._dispatch_open = False
+            self._activation._invalidate_locked()
+            if not self._tasks:
+                self._scope._operations.discard(self)
+
+
+class Scope:
+    """Hierarchical lifetime boundary for one Goal or branch."""
+
+    def __init__(
+        self,
+        loop: asyncio.AbstractEventLoop,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if not isinstance(loop, asyncio.AbstractEventLoop):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("loop must be an asyncio event loop")
+        if not callable(clock):
+            raise TypeError("clock must be callable")
+        self._loop = loop
+        self._clock = clock
+        self._lock = RLock()
+        self._open = True
+        self._children: set[Scope] = set()
+        self._activations: set[Activation] = set()
+        self._operations: set[Operation] = set()
+        self._next_generation = 0
+
+    @property
+    def state(self) -> ScopeState:
+        """Return the current scope dispatch state."""
+        with self._lock:
+            return ScopeState.OPEN if self._open else ScopeState.STOPPED
+
+    @property
+    def is_open(self) -> bool:
+        """Return whether this scope still permits new dispatch."""
+        with self._lock:
+            return self._open
+
+    def _is_open_locked(self) -> bool:
+        return self._open
+
+    @property
+    def pending_task_count(self) -> int:
+        """Return unfinished tasks across this scope and its descendants."""
+        with self._lock:
+            return sum(
+                not task.done()
+                for current in self._subtree_locked()
+                for operation in current._operations
+                for task in operation._tasks
+            )
+
+    def create_child(self) -> Scope:
+        """Create a nested scope that shares this Goal's protection lock."""
+        with self._lock:
+            if not self._open:
+                raise ScopeClosedError("cannot create a child under a stopped scope")
+            child = Scope.__new__(Scope)
+            child._loop = self._loop
+            child._clock = self._clock
+            child._lock = self._lock
+            child._open = True
+            child._children = set()
+            child._activations = set()
+            child._operations = set()
+            child._next_generation = 0
+            self._children.add(child)
+            return child
+
+    def new_activation(self, *, label: str = "") -> Activation:
+        """Create a new activation generation in this scope."""
+        with self._lock:
+            if not self._open:
+                raise ScopeClosedError("cannot activate a stopped scope")
+            return self._new_activation_locked(label)
+
+    def _new_activation_locked(self, label: str) -> Activation:
+        self._next_generation += 1
+        activation = Activation(
+            scope=self,
+            generation=self._next_generation,
+            label=label,
+            lock=self._lock,
+        )
+        self._activations.add(activation)
+        return activation
+
+    def open_operation(self, *, label: str = "") -> Operation:
+        """Create and register one operation with an independent activation."""
+        with self._lock:
+            if not self._open:
+                raise ScopeClosedError("cannot open an operation on a stopped scope")
+            activation = self._new_activation_locked(label)
+            operation = Operation(
+                scope=self,
+                activation=activation,
+                label=label,
+                lock=self._lock,
+            )
+            self._operations.add(operation)
+            return operation
+
+    def stop(self) -> None:
+        """Close business dispatch and invalidate all descendants without blocking."""
+        with self._lock:
+            if not self._open:
+                return
+            scopes = self._subtree_locked()
+            for current in scopes:
+                current._open = False
+            for current in scopes:
+                for activation in tuple(current._activations):
+                    activation._active = False
+                current._activations.clear()
+                for operation in current._operations:
+                    operation._dispatch_open = False
+                    operation._activation._active = False
+                current._operations = {
+                    operation for operation in current._operations if operation._tasks
+                }
+
+    def _subtree_locked(self) -> list[Scope]:
+        scopes: list[Scope] = []
+        stack: list[Scope] = [cast(Scope, self)]
+        while stack:
+            current = stack.pop()
+            scopes.append(current)
+            for child in current._children:
+                stack.append(child)
+        return scopes
+
+    def _pending_tasks_locked(self) -> set[asyncio.Task[Any]]:
+        return {
+            task
+            for current in self._subtree_locked()
+            for operation in current._operations
+            for task in operation._tasks
+            if not task.done()
+        }
+
+    def _cancel_pending_tasks_locked(self) -> None:
+        for task in self._pending_tasks_locked():
+            task.cancel()
+
+    async def wait_cleanup(self, *, deadline: float | None = None) -> bool:
+        """Wait for tracked tasks; on an absolute deadline, cancel and return False."""
+        require_running_loop(self._loop)
+        while True:
+            with self._lock:
+                tasks = self._pending_tasks_locked()
+            if not tasks:
+                return True
+
+            timeout: float | None = None
+            if deadline is not None:
+                remaining = deadline - self._clock()
+                if remaining <= 0:
+                    with self._lock:
+                        self._cancel_pending_tasks_locked()
+                    await asyncio.sleep(0)
+                    return False
+                timeout = remaining
+
+            _, pending = await asyncio.wait(tasks, timeout=timeout)
+            if pending and deadline is not None:
+                with self._lock:
+                    self._cancel_pending_tasks_locked()
+                await asyncio.sleep(0)
+                return False

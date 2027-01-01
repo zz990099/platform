@@ -4,6 +4,7 @@ parallel = True
 relative_files = True
 source =
     command_platform_action_utils
+    command_platform_behavior_tree
     command_platform.builtin_tasks
     command_platform.common
     command_platform.devices

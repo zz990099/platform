@@ -1,0 +1,26 @@
+"""Public package surface smoke checks."""
+
+from __future__ import annotations
+
+import pytest
+
+import command_platform_behavior_tree
+
+pytestmark = pytest.mark.unit
+
+
+def test_public_package_exports_stage2_primitives() -> None:
+    """The wheel exposes its version and Phase 1 primitive API."""
+    assert command_platform_behavior_tree.__version__ == "0.1.0"
+    required = {
+        "Activation",
+        "BehaviorTreeEngine",
+        "Blackboard",
+        "ExecutionContext",
+        "Operation",
+        "Scope",
+        "TreeFactory",
+    }
+    assert required <= set(command_platform_behavior_tree.__all__)
+    for name in required:
+        assert hasattr(command_platform_behavior_tree, name), name
