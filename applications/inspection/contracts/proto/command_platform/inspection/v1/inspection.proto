@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package command_platform.inspection.v1;
+
+import "command_platform/common/v1/geometry.proto";
+import "command_platform/common/v1/task.proto";
+import "command_platform_sdk/platform/contract/v1/options.proto";
+
+message InspectionGoal {
+  command_platform.common.v1.TaskHeader header = 1;
+  string device_id = 2;
+  command_platform.common.v1.Position first = 3;
+  command_platform.common.v1.Position second = 4;
+}
+
+message InspectionFeedback {
+  uint32 completed_legs = 1;
+  double remaining_distance_m = 2;
+  command_platform.common.v1.Position active_target = 3;
+}
+
+message InspectionResult {
+  bool completed = 1;
+  uint32 completed_legs = 2;
+  command_platform.common.v1.Position final_position = 3;
+  string error_reason = 4;
+}
+
+service Inspection {
+  rpc Execute(InspectionGoal) returns (InspectionResult) {
+    option (platform.contract.v1.action) = {
+      feedback_type: ".command_platform.inspection.v1.InspectionFeedback"
+    };
+  }
+}

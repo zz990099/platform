@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-inspection-server"
+version = "0.1.0"
+description = "Standalone two-leg inspection example server built on the public behavior-tree package"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "command-platform-behavior-tree==0.1.0",
+  "command-platform-common-contracts==0.1.0",
+  "command-platform-device-contracts==0.1.0",
+  "command-platform-inspection-contracts==0.1.0",
+  "command-platform-sdk==0.1.0",
+  "py-trees==2.3.0",
+]
+
+[project.scripts]
+inspection-server = "inspection_server.__main__:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/inspection_server"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/pyproject.toml"]
+
+[tool.uv.sources]
+command-platform-behavior-tree = { workspace = true }
+command-platform-common-contracts = { workspace = true }
+command-platform-device-contracts = { workspace = true }
+command-platform-inspection-contracts = { workspace = true }
+command-platform-sdk = { workspace = true }

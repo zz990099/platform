@@ -136,6 +136,38 @@ POLICIES: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
+    "command-platform-inspection-contracts": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
+    "command-platform-inspection-server": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
     "command-platform-action-utils": frozenset(
         {
             "builtin_tasks",
@@ -323,8 +355,13 @@ POLICIES: dict[str, frozenset[str]] = {
 }
 
 for _distribution in tuple(POLICIES):
-    if _distribution != "command-platform-behavior-tree":
+    if _distribution not in {
+        "command-platform-behavior-tree",
+        "command-platform-inspection-server",
+    }:
         POLICIES[_distribution] = POLICIES[_distribution] | {"command_platform_behavior_tree"}
+    if _distribution != "command-platform-inspection-server":
+        POLICIES[_distribution] = POLICIES[_distribution] | {"inspection_server"}
 
 FORBIDDEN_MODULE_PREFIXES: dict[str, frozenset[str]] = {
     "command-platform-common-contracts": frozenset(
@@ -381,6 +418,25 @@ FORBIDDEN_MODULE_PREFIXES: dict[str, frozenset[str]] = {
             "command_platform.common",
             "command_platform.contracts",
             "command_platform.devices",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-inspection-contracts": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-inspection-server": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.examples",
             "command_platform.resources",
             "command_platform.tasks",
         }
@@ -669,6 +725,11 @@ def collect_violations(root: Path) -> tuple[int, list[str]]:
     for project in projects:
         forbidden_roots = POLICIES[project.distribution]
         forbidden_prefixes = FORBIDDEN_MODULE_PREFIXES.get(project.distribution, frozenset())
+        if project.distribution not in {
+            "command-platform-inspection-contracts",
+            "command-platform-inspection-server",
+        }:
+            forbidden_prefixes = forbidden_prefixes | {"command_platform.inspection"}
         if not forbidden_roots:
             raise BoundaryConfigurationError(
                 f"{project.distribution} has an empty import-boundary policy"

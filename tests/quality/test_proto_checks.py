@@ -18,6 +18,7 @@ EXPECTED_PROTO_MODULES = (
     "modules/resource_manager/contracts/proto",
     "modules/task_control/contracts/proto",
     "modules/task_control/tasks/builtin/contracts/proto",
+    "applications/inspection/contracts/proto",
     "examples/phase1/contracts/proto",
     "modules/device_manager/adapters/mock/proto",
 )
@@ -54,7 +55,7 @@ def test_real_proto_inventory_and_descriptors_cover_every_logical_file(tmp_path:
     inventories = check_protos.inventory_proto_modules(ROOT)
     assert [inventory.module for inventory in inventories] == list(EXPECTED_PROTO_MODULES)
     logical = {name for inventory in inventories for name in inventory.files}
-    assert len(logical) == 15
+    assert len(logical) == 16
     descriptors = check_protos.descriptor_inventory(
         ROOT,
         logical,

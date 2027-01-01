@@ -52,6 +52,13 @@
       "required": true
     },
     {
+      "name": "inspection_server",
+      "include": ["applications/inspection/server/src/inspection_server/*"],
+      "line_min": 90.0,
+      "branch_min": 85.0,
+      "required": true
+    },
+    {
       "name": "state_machine",
       "include": ["middleware/sdk/src/command_platform_sdk/*state_machine*.py"],
       "line_min": 95.0,

@@ -21,6 +21,7 @@ from scripts.check_contract_install import (
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = ROOT / "examples" / "phase1"
+INSPECTION_SERVER = ROOT / "applications" / "inspection" / "server" / "src"
 
 pytestmark = pytest.mark.unit
 
@@ -80,6 +81,37 @@ def test_preemption_example_adds_action_utils_only_for_server() -> None:
     assert "SimpleActionServer" in preemption.read_text(encoding="utf-8")
     assert {"send_goal", "result"} <= _call_attributes(preemption)
     assert {"send_goal", "result"} <= _call_attributes(standard)
+
+
+def test_inspection_example_imports_only_public_application_boundaries() -> None:
+    """The standalone inspection server uses no Core, tests, Mock, or workspace paths."""
+    roots: set[str] = set()
+    for path in sorted(INSPECTION_SERVER.rglob("*.py")):
+        roots.update(_import_roots(path))
+    assert roots <= {
+        "__future__",
+        "argparse",
+        "asyncio",
+        "collections",
+        "dataclasses",
+        "importlib",
+        "inspection_server",
+        "json",
+        "math",
+        "os",
+        "pathlib",
+        "py_trees",
+        "signal",
+        "types",
+        "typing",
+        "command_platform",
+        "command_platform_behavior_tree",
+        "command_platform_sdk",
+    }
+    assert "device_manager" not in roots
+    assert "mock_adapter" not in roots
+    assert "resource_manager" not in roots
+    assert "tests" not in roots
 
 
 def test_sdist_archive_must_include_contract_proto_sources(tmp_path: Path) -> None:
