@@ -626,7 +626,8 @@ class SubTree(_ControlBehaviour):
                     raise SubTreeError("subtree output mappings must be writable")
                 namespace_board.bind_alias(key, reference)
             try:
-                raw_child = tree_factory(execution, namespace_board)
+                with execution._temporary_scope(namespace_scope):  # pyright: ignore[reportPrivateUsage]
+                    raw_child = tree_factory(execution, namespace_board)
             except Exception as exc:
                 raise SubTreeError("subtree factory failed") from exc
             if inspect.iscoroutine(raw_child):

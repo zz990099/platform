@@ -29,9 +29,28 @@ from command_platform_behavior_tree import (
     validate_port_type,
     validate_protobuf_field_path,
 )
+from command_platform_behavior_tree.ports import compile_input_binding
 from command_platform_sdk.platform.contract.v1 import action_pb2
 
 pytestmark = pytest.mark.unit
+
+
+def test_compile_input_binding_normalizes_constants_and_checks_direction() -> None:
+    """Shared XML/code input compilation rejects wrong port shapes."""
+    binding = compile_input_binding(PortSpec("value", int), "7")
+    assert binding == ConstantBinding(7)
+    reference = compile_input_binding(
+        PortSpec("value", int),
+        "{key.field}",
+    )
+    assert reference == ReferenceBinding("key", ("field",))
+    with pytest.raises(PortSpecError):
+        compile_input_binding(cast(Any, object()), 1)
+    with pytest.raises(PortBindingError, match="not an input"):
+        compile_input_binding(
+            PortSpec("result", int, direction=PortDirection.OUT),
+            "1",
+        )
 
 
 def _build_dynamic_proto() -> tuple[type[Message], type[Message], object]:

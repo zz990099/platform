@@ -363,7 +363,7 @@ class NodeRegistry:
                 compiled,
                 context=context,
                 blackboard=blackboard,
-                scope=context.scope,
+                scope=context.current_scope,
                 path="root",
             )
 
@@ -380,13 +380,6 @@ class NodeRegistry:
     ) -> Behaviour:
         spec = compiled.spec
         plan = compiled.plan
-        dependencies: dict[str, object] = {}
-        for name in spec.dependencies:
-            if name not in context.dependencies:
-                raise NodeCreationError(
-                    f"{path} ({spec.node_id}): missing execution dependency {name!r}"
-                )
-            dependencies[name] = context.dependencies[name]
         children = tuple(
             self._instantiate(
                 child,
@@ -397,11 +390,76 @@ class NodeRegistry:
             )
             for index, child in enumerate(compiled.children)
         )
+        return self._instantiate_spec(
+            spec,
+            inputs=plan.inputs,
+            outputs=plan.outputs,
+            children=children,
+            context=context,
+            blackboard=blackboard,
+            scope=scope,
+            path=path,
+        )
+
+    def _instantiate_values(
+        self,
+        node_id: str,
+        *,
+        inputs: Mapping[str, object] | None = None,
+        outputs: Mapping[str, object] | None = None,
+        children: tuple[Behaviour, ...] = (),
+        context: ExecutionContext,
+        blackboard: Blackboard,
+        scope: Scope,
+        path: str,
+    ) -> Behaviour:
+        """Build one node from already-validated runtime values for XML factories."""
+        spec = self.get_node_spec(node_id)
+        child_count = len(children)
+        if child_count < spec.min_children or (
+            spec.max_children is not None and child_count > spec.max_children
+        ):
+            upper = "unbounded" if spec.max_children is None else str(spec.max_children)
+            raise NodePlanError(
+                f"{path} ({spec.node_id}): {child_count} children, "
+                f"expected {spec.min_children}..{upper}"
+            )
+        validate_port_bindings(spec.ports, inputs, outputs)
+        return self._instantiate_spec(
+            spec,
+            inputs={} if inputs is None else inputs,
+            outputs={} if outputs is None else outputs,
+            children=children,
+            context=context,
+            blackboard=blackboard,
+            scope=scope,
+            path=path,
+        )
+
+    def _instantiate_spec(
+        self,
+        spec: NodeSpec,
+        *,
+        inputs: Mapping[str, object],
+        outputs: Mapping[str, object],
+        children: tuple[Behaviour, ...],
+        context: ExecutionContext,
+        blackboard: Blackboard,
+        scope: Scope,
+        path: str,
+    ) -> Behaviour:
+        dependencies: dict[str, object] = {}
+        for name in spec.dependencies:
+            if name not in context.dependencies:
+                raise NodeCreationError(
+                    f"{path} ({spec.node_id}): missing execution dependency {name!r}"
+                )
+            dependencies[name] = context.dependencies[name]
         ports = PortBindings(
             spec.ports,
             blackboard,
-            inputs=plan.inputs,
-            outputs=plan.outputs,
+            inputs=inputs,
+            outputs=outputs,
         )
         build = NodeBuildContext(
             spec=spec,

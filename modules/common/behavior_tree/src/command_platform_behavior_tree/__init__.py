@@ -10,6 +10,7 @@ from command_platform_behavior_tree.blackboard import (
     Blackboard,
     BlackboardAliasError,
     BlackboardError,
+    BlackboardPathError,
     BlackboardReadOnlyError,
     BlackboardReference,
     BlackboardScopeError,
@@ -101,6 +102,15 @@ from command_platform_behavior_tree.server import (
     BtActionServer,
     CompletionDisposition,
 )
+from command_platform_behavior_tree.xml import (
+    BehaviorTreeXmlBindingError,
+    BehaviorTreeXmlError,
+    BehaviorTreeXmlFileError,
+    BehaviorTreeXmlLimitError,
+    BehaviorTreeXmlSecurityError,
+    BehaviorTreeXmlStructureError,
+    BehaviorTreeXmlSyntaxError,
+)
 
 __version__ = "0.1.0"
 
@@ -116,9 +126,17 @@ __all__ = [
     "ActivationClosedError",
     "BehaviorTreeEngine",
     "BehaviorTreeEngineError",
+    "BehaviorTreeXmlBindingError",
+    "BehaviorTreeXmlError",
+    "BehaviorTreeXmlFileError",
+    "BehaviorTreeXmlLimitError",
+    "BehaviorTreeXmlSecurityError",
+    "BehaviorTreeXmlStructureError",
+    "BehaviorTreeXmlSyntaxError",
     "Blackboard",
     "BlackboardAliasError",
     "BlackboardError",
+    "BlackboardPathError",
     "BlackboardReadOnlyError",
     "BlackboardReference",
     "BlackboardScopeError",

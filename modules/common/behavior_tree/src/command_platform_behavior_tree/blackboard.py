@@ -6,6 +6,7 @@ from __future__ import annotations
 # pyright: reportPrivateUsage=false
 import copy
 import inspect
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 from threading import RLock
@@ -13,9 +14,15 @@ from typing import cast
 
 from google.protobuf.message import Message
 
+from command_platform_behavior_tree.field_path import (
+    PROTOBUF_PATH_ABSENT,
+    FieldPathError,
+    read_protobuf_field_path,
+)
 from command_platform_behavior_tree.lifecycle import Activation, Scope
 
 _MISSING = object()
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class BlackboardError(RuntimeError):
@@ -32,6 +39,10 @@ class BlackboardAliasError(BlackboardError):
 
 class BlackboardReadOnlyError(BlackboardError):
     """Raised when a write targets a read-only mapping."""
+
+
+class BlackboardPathError(BlackboardError):
+    """Raised when a referenced Protobuf field path is invalid or unavailable."""
 
 
 def _require_key(key: object) -> str:
@@ -66,12 +77,14 @@ class _ResolvedTarget:
     key: str
     shared: bool
     read_only: bool
+    path: tuple[str, ...] = ()
+    constant: object = _MISSING
 
 
 class BlackboardReference:
     """Immutable location created by one Goal Blackboard view."""
 
-    __slots__ = ("_board", "_key", "_read_only", "_shared")
+    __slots__ = ("_board", "_constant", "_key", "_path", "_read_only", "_shared")
 
     def __init__(
         self,
@@ -80,6 +93,8 @@ class BlackboardReference:
         key: str,
         shared: bool,
         read_only: bool,
+        path: tuple[str, ...] = (),
+        constant: object = _MISSING,
     ) -> None:
         if not isinstance(board, Blackboard):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("board must be a Blackboard")
@@ -87,6 +102,13 @@ class BlackboardReference:
         self._key = _require_key(key)
         self._shared = _require_bool(shared, label="shared")
         self._read_only = _require_bool(read_only, label="read_only")
+        if not isinstance(path, tuple):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("path must be a tuple")
+        for segment in path:
+            if not isinstance(segment, str) or _IDENTIFIER.fullmatch(segment) is None:  # pyright: ignore[reportUnnecessaryIsInstance]
+                raise ValueError("field path segments must be identifiers")
+        self._path = path
+        self._constant = constant
 
     @property
     def key(self) -> str:
@@ -108,15 +130,24 @@ class BlackboardReference:
         """Return the scope whose local area this reference addresses."""
         return None if self._shared else self._board._scope
 
+    @property
+    def path(self) -> tuple[str, ...]:
+        """Return the read-only Protobuf field path applied after final key lookup."""
+        return self._path
+
     def with_read_only(self, read_only: bool = True) -> BlackboardReference:
         """Return another reference with an explicit read-only policy."""
         if not isinstance(read_only, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("read_only must be a bool")
+        if not read_only and (self._path or self._constant is not _MISSING):
+            raise ValueError("field-path and constant references are always read-only")
         return BlackboardReference(
             board=self._board,
             key=self._key,
             shared=self._shared,
             read_only=read_only,
+            path=self._path,
+            constant=self._constant,
         )
 
 
@@ -182,16 +213,32 @@ class Blackboard:
         *,
         shared: bool = False,
         read_only: bool = False,
+        path: tuple[str, ...] = (),
     ) -> BlackboardReference:
         """Create one durable location that follows current alias bindings at access."""
         validated = _require_key(key)
         shared_value = _require_bool(shared, label="shared")
         read_only_value = _require_bool(read_only, label="read_only")
+        if not isinstance(path, tuple):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("path must be a tuple")
+        if path:
+            read_only_value = True
         return BlackboardReference(
             board=self,
             key=validated,
             shared=shared_value,
             read_only=read_only_value,
+            path=path,
+        )
+
+    def constant_reference(self, value: object) -> BlackboardReference:
+        """Create one read-only alias value cloned on every read."""
+        return BlackboardReference(
+            board=self,
+            key="constant",
+            shared=False,
+            read_only=True,
+            constant=_clone(value),
         )
 
     def bind_alias(self, alias: str, reference: BlackboardReference) -> None:
@@ -226,6 +273,7 @@ class Blackboard:
         current_scope = self._scope
         current_key = key
         read_only = False
+        collected_paths: list[tuple[str, ...]] = []
         visited: set[tuple[Scope | None, str]] = set()
         while True:
             marker = (current_scope, current_key)
@@ -239,14 +287,38 @@ class Blackboard:
                     key=current_key,
                     shared=False,
                     read_only=read_only,
+                    path=tuple(
+                        segment
+                        for current_path in reversed(collected_paths)
+                        for segment in current_path
+                    ),
                 )
             read_only = read_only or reference._read_only
+            collected_paths.append(reference._path)
+            if reference._constant is not _MISSING:
+                return _ResolvedTarget(
+                    scope=None,
+                    key="",
+                    shared=False,
+                    read_only=True,
+                    path=tuple(
+                        segment
+                        for current_path in reversed(collected_paths)
+                        for segment in current_path
+                    ),
+                    constant=reference._constant,
+                )
             if reference._shared:
                 return _ResolvedTarget(
                     scope=None,
                     key=reference._key,
                     shared=True,
                     read_only=read_only,
+                    path=tuple(
+                        segment
+                        for current_path in reversed(collected_paths)
+                        for segment in current_path
+                    ),
                 )
             current_scope = reference._board._scope
             current_key = reference._key
@@ -274,7 +346,7 @@ class Blackboard:
         activation: Activation | None,
     ) -> None:
         self._check_write_activation_locked(activation)
-        if target.read_only:
+        if target.read_only or target.path or target.constant is not _MISSING:
             raise BlackboardReadOnlyError(f"blackboard mapping to {target.key!r} is read-only")
 
     def get(self, key: str, default: object = _MISSING) -> object:
@@ -289,12 +361,27 @@ class Blackboard:
         validated = _require_key(key)
         with self._lock:
             target = self._resolve_target_locked(validated, shared=shared)
-            values = self._target_values_locked(target)
-            if target.key not in values:
-                if default is _MISSING:
-                    raise KeyError(validated)
-                return _clone(default)
-            return _clone(values[target.key])
+            raw: object
+            if target.constant is not _MISSING:
+                raw = target.constant
+            else:
+                values = self._target_values_locked(target)
+                if target.key not in values:
+                    if default is _MISSING:
+                        raise KeyError(validated)
+                    return _clone(default)
+                raw = values[target.key]
+            value = _clone(raw)
+            if target.path:
+                try:
+                    value = read_protobuf_field_path(value, target.path)
+                except FieldPathError as exc:
+                    raise BlackboardPathError(str(exc)) from exc
+                if value is PROTOBUF_PATH_ABSENT:
+                    if default is _MISSING:
+                        raise KeyError(validated)
+                    return _clone(default)
+            return _clone(value)
 
     def set(
         self,
@@ -377,7 +464,20 @@ class Blackboard:
         validated = _require_key(key)
         with self._lock:
             target = self._resolve_target_locked(validated, shared=shared)
-            return target.key in self._target_values_locked(target)
+            if target.constant is not _MISSING:
+                raw = target.constant
+            else:
+                values = self._target_values_locked(target)
+                if target.key not in values:
+                    return False
+                raw = values[target.key]
+            if not target.path:
+                return True
+            try:
+                read = read_protobuf_field_path(_clone(raw), target.path)
+            except FieldPathError:
+                return False
+            return read is not PROTOBUF_PATH_ABSENT
 
     def update[ValueT](
         self,
@@ -412,10 +512,10 @@ class Blackboard:
             raise TypeError("blackboard updater must be callable")
         with self._lock:
             target = self._resolve_target_locked(validated, shared=shared)
+            self._check_writable_locked(target, activation)
             values = self._target_values_locked(target)
             if target.key not in values:
                 raise KeyError(validated)
-            self._check_writable_locked(target, activation)
             current = cast(ValueT, _clone(values[target.key]))
             updated: object = updater(current)
             if inspect.isawaitable(updated):
