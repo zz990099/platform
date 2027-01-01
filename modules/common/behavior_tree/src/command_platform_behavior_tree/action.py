@@ -14,6 +14,7 @@ from google.protobuf import message
 from py_trees.behaviour import Behaviour
 from py_trees.common import Status
 
+from command_platform_behavior_tree.blackboard import Blackboard
 from command_platform_behavior_tree.context import ExecutionContext
 from command_platform_behavior_tree.lifecycle import (
     ActivationClosedError,
@@ -201,6 +202,7 @@ class ActionNode[
         node_factory: ActionNodeFactory[GoalT, FeedbackT, ResultT] | None = None,
         feedback_key: str | None = None,
         result_key: str | None = None,
+        blackboard: Blackboard | None = None,
         submit_timeout_s: float = DEFAULT_ACTION_SUBMIT_TIMEOUT_S,
         result_timeout_s: float = DEFAULT_ACTION_RESULT_TIMEOUT_S,
         cleanup_timeout_s: float | None = None,
@@ -249,6 +251,10 @@ class ActionNode[
                 raise ValueError("action_uid is required when node_factory is provided")
         validated_feedback_key = _require_optional_key(feedback_key, label="feedback_key")
         validated_result_key = _require_optional_key(result_key, label="result_key")
+        if blackboard is not None and not isinstance(blackboard, Blackboard):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("blackboard must be a Blackboard")
+        if blackboard is not None and not blackboard.belongs_to(context.scope):
+            raise ValueError("blackboard must belong to this execution context")
         validated_submit_timeout = _require_positive_finite(
             submit_timeout_s,
             label="submit_timeout_s",
@@ -278,6 +284,7 @@ class ActionNode[
         self._node_factory = node_factory
         self._feedback_key = validated_feedback_key
         self._result_key = validated_result_key
+        self._blackboard = context.blackboard if blackboard is None else blackboard
         self._submit_timeout_s = validated_submit_timeout
         self._result_timeout_s = validated_result_timeout
         self._cleanup_timeout_s = validated_cleanup_timeout
@@ -386,7 +393,7 @@ class ActionNode[
             self._last_failure_reason = f"INPUT_ERROR:{type(exc).__name__}"
             return Status.FAILURE
         try:
-            activation_scope = self._context.scope.create_child()
+            activation_scope = self._context.current_scope.create_child()
             operation = activation_scope.open_operation(label=f"action:{self.name}")
         except ScopeClosedError:
             self._state = _ActionState.ENDED
@@ -733,7 +740,7 @@ class ActionNode[
             try:
                 if not isinstance(feedback, self._spec.feedback_type):
                     raise TypeError(f"feedback must be {self._spec.feedback_type.__name__}")
-                self._context.blackboard.set(
+                self._blackboard.set(
                     feedback_key,
                     feedback,
                     activation=token,
@@ -784,7 +791,7 @@ class ActionNode[
             return
         if result is not None and self._result_key is not None:
             try:
-                self._context.blackboard.set(
+                self._blackboard.set(
                     self._result_key,
                     result,
                     activation=self._operation(activation).activation,

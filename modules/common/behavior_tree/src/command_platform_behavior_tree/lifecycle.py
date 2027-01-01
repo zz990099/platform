@@ -321,6 +321,11 @@ class Scope:
             return ScopeState.OPEN if self._open else ScopeState.STOPPED
 
     @property
+    def parent(self) -> Scope | None:
+        """Return this scope's enclosing Goal or branch scope."""
+        return self._parent
+
+    @property
     def is_open(self) -> bool:
         """Return whether this scope still permits new dispatch."""
         with self._lock:
@@ -509,6 +514,24 @@ class Scope:
     def _cancel_pending_tasks_locked(self) -> None:
         for task in self._pending_tasks_locked():
             task.cancel()
+
+    def poll_cleanup(self, *, deadline: float | None = None) -> bool | None:
+        """Return True clean, None pending, or False failed/expired without blocking."""
+        if deadline is not None:
+            self.set_cleanup_deadline(deadline)
+        with self._lock:
+            self._finalize_completed_tasks_locked()
+            failure_reason = self._cleanup_failure_reason_locked()
+            tasks = self._pending_tasks_locked()
+            effective_deadline = self._cleanup_deadline
+            expired = effective_deadline is not None and self._clock() >= effective_deadline
+            if tasks and expired:
+                self.mark_cleanup_incomplete("CLEANUP_TIMEOUT")
+                self._cancel_pending_tasks_locked()
+                return False
+            if tasks:
+                return None
+            return failure_reason is None
 
     async def wait_cleanup(self, *, deadline: float | None = None) -> bool:
         """Wait for tracked tasks; on an absolute deadline, cancel and return False."""

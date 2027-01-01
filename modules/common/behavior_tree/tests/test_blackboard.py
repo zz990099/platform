@@ -350,6 +350,12 @@ async def test_scope_views_keep_local_values_private_and_share_goal_values() -> 
     other = ExecutionContext(goal_id=uuid.uuid4(), loop=loop)
     with pytest.raises(BlackboardScopeError):
         root.for_scope(other.scope)
+    assert root.belongs_to(context.scope)
+    assert root.belongs_to(child_scope)
+    assert not root.belongs_to(other.scope)
+    assert not Blackboard().belongs_to(child_scope)
+    with pytest.raises(TypeError):
+        root.belongs_to(cast(Any, object()))
 
 
 @pytest.mark.asyncio

@@ -703,6 +703,7 @@ class PortNode(Behaviour):
     def initialise(self) -> None:
         """Create one isolated activation generation before business work."""
         super().initialise()
+        self._scope = self._execution.current_scope
         if self._activation is not None:
             self._activation.invalidate()
         self._activation = self._scope.new_activation(label=f"node:{self.name}")

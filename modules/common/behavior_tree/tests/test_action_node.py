@@ -23,6 +23,7 @@ from command_platform_behavior_tree import (
     BtActionServer,
     CompletionDisposition,
     ExecutionContext,
+    ParallelAny,
 )
 from command_platform_behavior_tree.action import _Activation
 from command_platform_sdk import (
@@ -417,6 +418,7 @@ def _node(
         ({"feedback_key": "", "client": FakeClient()}, ValueError, "feedback_key"),
         ({"result_key": cast(Any, 1), "client": FakeClient()}, TypeError, "result_key"),
         ({"result_key": "", "client": FakeClient()}, ValueError, "result_key"),
+        ({"blackboard": cast(Any, object()), "client": FakeClient()}, TypeError, "blackboard"),
         ({"submit_timeout_s": 0.0, "client": FakeClient()}, ValueError, "submit_timeout_s"),
         ({"result_timeout_s": math.inf, "client": FakeClient()}, ValueError, "result_timeout_s"),
         ({"cleanup_timeout_s": math.nan, "client": FakeClient()}, ValueError, "cleanup_timeout_s"),
@@ -449,6 +451,90 @@ async def test_constructor_rejects_invalid_arguments(
             action_uid=cast(str | None, action_uid),
             **cast(dict[str, Any], kwargs),
         )
+
+
+@pytest.mark.asyncio
+async def test_action_node_uses_injected_scope_blackboard_for_outputs() -> None:
+    """Outputs stay in the injected subtree namespace instead of the Goal root view."""
+    context = _context()
+    scope = context.scope.create_child()
+    board = context.blackboard.for_scope(scope)
+    result_gate = asyncio.Event()
+
+    async def result(_timeout: float) -> Outcome[ComputeResult]:
+        await result_gate.wait()
+        return Outcome.succeeded(ComputeResult(done=8))
+
+    client = FakeClient(handles=[FakeHandle(result_handler=result)])
+    node = _node(
+        context,
+        client=client,
+        feedback_key="feedback",
+        result_key="result",
+        blackboard=board,
+    )
+    assert _tick(node) is Status.RUNNING
+    await asyncio.wait_for(client.send_entered.wait(), timeout=1.0)
+    client.emit_feedback(ComputeFeedback(done=2))
+    assert board.get("feedback") == ComputeFeedback(done=2)
+    assert not context.blackboard.exists("feedback")
+    result_gate.set()
+    await _wait_completion(node)
+    assert _tick(node) is Status.SUCCESS
+    assert board.get("result") == ComputeResult(done=8)
+    assert not context.blackboard.exists("result")
+
+    foreign = _context()
+    with pytest.raises(ValueError, match="belong"):
+        _node(
+            context,
+            client=FakeClient(),
+            blackboard=foreign.blackboard,
+        )
+
+
+@pytest.mark.asyncio
+async def test_parallel_any_stops_action_before_delayed_client_can_dispatch() -> None:
+    """Early control cleanup closes the ActionNode scope before queued preparation ends."""
+    context = _context()
+    client = FakeClient(handles=[FakeHandle()])
+    factory_started = asyncio.Event()
+    factory_release = asyncio.Event()
+
+    class SecondTickSuccess(py_trees.behaviour.Behaviour):
+        def __init__(self) -> None:
+            super().__init__("sibling")
+            self.ticks = 0
+
+        def update(self) -> Status:
+            self.ticks += 1
+            return Status.RUNNING if self.ticks == 1 else Status.SUCCESS
+
+    async def delayed_client() -> FakeClient:
+        factory_started.set()
+        await factory_release.wait()
+        return client
+
+    node = _node(
+        context,
+        client_factory=cast(Any, delayed_client),
+    )
+    root = ParallelAny(
+        "parallel",
+        execution=context,
+        children=[node, SecondTickSuccess()],
+    )
+    engine = context.create_engine(lambda _context, _board: root)
+    assert engine.tick() is Status.RUNNING
+    await asyncio.wait_for(factory_started.wait(), timeout=1.0)
+    assert engine.tick() is Status.RUNNING
+    assert client.send_calls == 0
+    factory_release.set()
+    await _wait_until(lambda: client.is_closed and context.scope.pending_task_count == 0)
+    assert client.send_calls == 0
+    assert client.close_calls == 1
+    assert engine.tick() is Status.SUCCESS
+    engine.stop()
 
 
 @pytest.mark.asyncio
