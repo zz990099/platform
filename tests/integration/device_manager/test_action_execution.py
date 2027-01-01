@@ -36,8 +36,6 @@ from device_manager.actions import bind_action_servers
 from device_manager.execution import (
     ClaimedActionExecutor,
     ClaimIdentity,
-    PendingClaimReason,
-    ReleaseResolution,
     ZenohResourceClaimService,
 )
 from mock_adapter import (
@@ -609,14 +607,12 @@ async def test_a407_preparation_cancel_disconnect_replace_and_normal_control(
 
 
 @pytest.mark.asyncio
-async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmation(
+async def test_a408_terminated_failures_release_claims_and_successor_can_run(
     isolated_router: RouterEndpoint,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A4-08: stopped failure releases; unknown stops survive reconnect until confirmation."""
+    """A4-08: terminated failures release their claim and the adapter decides successor work."""
     async with _running_stack(isolated_router, monkeypatch) as world:
-        release_uid = RESOURCE_SERVICE_BINDINGS.release.uid
-
         await world.reset_online(_local_pose("map2", 10.0, 5.0))
         world.injection.next_result = Outcome.aborted("SIMULATED_STOPPED_FAILURE")
         enqueue_before = len(world.enqueue_calls)
@@ -635,7 +631,6 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         assert await world.acquire_control(sibling) == resource_pb2.AcquireResponse.STATUS_GRANTED
         old_session = world.instance.session
         assert old_session is not None
-        old_session_id = old_session.session_id
         clock = _SimulationClock()
 
         def close_original(_step: int) -> None:
@@ -650,38 +645,17 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         assert shared.accepted
         shared_result = await shared.result(timeout=_TEST_TIMEOUT_S)
         assert shared_result == Outcome.aborted("EXECUTION_ERROR")
-        goal_claim = _claim("task-shared", str(shared.goal_id))
-        assert world.active_claim_ids("task-shared") == frozenset(
-            {sibling.claim_id, goal_claim.claim_id}
-        )
+        assert world.active_claim_ids("task-shared") == frozenset({sibling.claim_id})
         assert len(world.enqueue_calls) == enqueue_before + 1
         assert old_session.active_operation_count == 1
-        assert world.executor.pending_claim_reasons == {
-            goal_claim: PendingClaimReason.STOP_UNCONFIRMED
-        }
-        detail = world.executor.pending_claim_details[goal_claim]
-        assert detail.startswith(f"fleet_a:MockNavigationSessionError(session_id={old_session_id},")
-        assert "operation_id=" in detail
+        assert world.executor.pending_claims == frozenset()
 
         await world.reset_online(_local_pose("map2", 10.0, 5.0))
-        assert world.active_claim_ids("task-shared") == frozenset(
-            {sibling.claim_id, goal_claim.claim_id}
-        )
+        assert world.active_claim_ids("task-shared") == frozenset({sibling.claim_id})
         assert old_session.active_operation_count == 1
         other_busy = _claim("task-other", "22222222-2222-4222-8222-222222222222")
         assert await world.acquire_control(other_busy) == resource_pb2.AcquireResponse.STATUS_BUSY
 
-        assert await world.executor.confirm_stopped(goal_claim) is ReleaseResolution.RELEASED
-        assert world.executor.pending_claims == frozenset()
-        assert world.executor.pending_claim_details == {}
-        assert world.active_claim_ids("task-shared") == frozenset({sibling.claim_id})
-        assert (await shared.result(timeout=_TEST_TIMEOUT_S)) == Outcome.aborted("EXECUTION_ERROR")
-
-        still_busy = _claim("task-other", "33333333-3333-4333-8333-333333333333")
-        assert await world.acquire_control(still_busy) == resource_pb2.AcquireResponse.STATUS_BUSY
-        release_before = world.resource_manager.handler_entries[release_uid]
-        assert await world.executor.confirm_stopped(goal_claim) is ReleaseResolution.NOT_TRACKED
-        assert world.resource_manager.handler_entries[release_uid] == release_before
         assert await world.release_control(sibling) == resource_pb2.ReleaseResponse.STATUS_RELEASED
         assert world.store.active_snapshot() == frozenset()
         allowed = _claim("task-other", "44444444-4444-4444-8444-444444444444")
@@ -696,21 +670,19 @@ async def test_a408_stopped_failure_session_loss_reconnect_and_manual_confirmati
         )
         assert solo.accepted
         assert (await solo.result(timeout=_TEST_TIMEOUT_S)) == Outcome.aborted("EXECUTION_ERROR")
-        solo_claim = _claim("task-solo", str(solo.goal_id))
-        assert world.active_claim_ids("task-solo") == frozenset({solo_claim.claim_id})
-        assert world.executor.pending_claim_reasons == {
-            solo_claim: PendingClaimReason.STOP_UNCONFIRMED
-        }
-        assert world.executor.pending_claim_details[solo_claim] == ("fleet_a:RuntimeError")
-        solo_busy = _claim("task-other", "55555555-5555-4555-8555-555555555555")
-        assert await world.acquire_control(solo_busy) == resource_pb2.AcquireResponse.STATUS_BUSY
-        assert await world.executor.confirm_stopped(solo_claim) is ReleaseResolution.RELEASED
+        assert world.active_claim_ids("task-solo") == frozenset()
+        assert world.executor.pending_claims == frozenset()
         assert world.store.active_snapshot() == frozenset()
-        solo_allowed = _claim("task-other", "66666666-6666-4666-8666-666666666666")
-        assert (
-            await world.acquire_control(solo_allowed) == resource_pb2.AcquireResponse.STATUS_GRANTED
+        enqueue_before = len(world.enqueue_calls)
+        successor = await world.action_client.send_goal(
+            _goal("task-successor", x=10.4, y=5.0, speed_mps=2.0),
+            timeout=_TEST_TIMEOUT_S,
         )
-        await world.release_control(solo_allowed)
+        assert successor.accepted
+        assert (await successor.result(timeout=_TEST_TIMEOUT_S)).status == (
+            action_pb2.GOAL_STATUS_SUCCEEDED
+        )
+        assert len(world.enqueue_calls) == enqueue_before + 1
         assert world.store.active_snapshot() == frozenset()
 
 

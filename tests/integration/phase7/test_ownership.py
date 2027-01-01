@@ -13,8 +13,8 @@ import pytest
 
 from tests.integration.phase7.observations import RunObservations, TaskControlObservations
 from tests.integration.phase7.resource_probe import probe_resource_claim
-from tests.integration.phase7.site_driver import CLAIM_GRANTED as _CLAIM_GRANTED
-from tests.integration.phase7.site_driver import SUMMARY_OCCUPIED as _SUMMARY_OCCUPIED
+from tests.integration.phase7.site_driver import CLAIM_CLOSED as _CLAIM_CLOSED
+from tests.integration.phase7.site_driver import SUMMARY_FREE as _SUMMARY_FREE
 from tests.integration.phase7.site_driver import (
     SiteFactory,
     advance_device,
@@ -81,7 +81,7 @@ def _assert_process_cleanup(
 
 
 @pytest.mark.asyncio
-async def test_a7_04_stop_unconfirmed_survives_expiry_and_manual_confirmation(
+async def test_a7_04_failed_handler_releases_claim_before_successor(
     phase7_site: SiteFactory,
 ) -> None:
     with phase7_site(
@@ -111,16 +111,16 @@ async def test_a7_04_stop_unconfirmed_survives_expiry_and_manual_confirmation(
                 status="FAILED",
                 reason="EXECUTION_ERROR",
             )
-            held = await probe_resource_claim(
+            released = await probe_resource_claim(
                 endpoint=site.endpoint,
                 device_id="UAV-001",
                 task_id=task_a,
                 claim_id=claim_a,
             )
-            assert held.summary_status == _SUMMARY_OCCUPIED
-            assert held.owner_task_id == task_a
-            assert held.ref_count == 1
-            assert held.claim_status == _CLAIM_GRANTED
+            assert released.summary_status == _SUMMARY_FREE
+            assert released.owner_task_id is None
+            assert released.ref_count is None
+            assert released.claim_status == _CLAIM_CLOSED
 
             await advance_task_clock(site, sequence=1, value=1005.0)
             await wait_task_not_found(client, task_a)
@@ -130,72 +130,20 @@ async def test_a7_04_stop_unconfirmed_survives_expiry_and_manual_confirmation(
                 task_id=task_a,
                 claim_id=claim_a,
             )
-            assert after_expiry.summary_status == _SUMMARY_OCCUPIED
-            assert after_expiry.claim_status == _CLAIM_GRANTED
+            assert after_expiry.summary_status == _SUMMARY_FREE
+            assert after_expiry.claim_status == _CLAIM_CLOSED
 
             task_b = task_id(
-                await submit_payload(
-                    client,
-                    move_payload(
-                        request_id=str(uuid4()),
-                        speed_mps=1.0,
-                        y=60.0,
-                    ),
-                )
-            )
-            await wait_task_status(client, task_b, status="FAILED", reason="DEVICE_BUSY")
-            assert not (site.control_dir / f"enqueued-{task_b}.json").exists()
-            blocked = await probe_resource_claim(
-                endpoint=site.endpoint,
-                device_id="UAV-001",
-                task_id=task_a,
-                claim_id=claim_a,
-            )
-            assert blocked.summary_status == _SUMMARY_OCCUPIED
-            assert blocked.claim_status == _CLAIM_GRANTED
-
-            confirmed = await device_command(
-                site,
-                {"op": "confirm-stopped", "device_id": "UAV-001"},
-            )
-            confirm_result = mapping(confirmed.get("result"), label="confirm-stopped result")
-            pending_before = _list_of_mappings(
-                confirm_result.get("pending_before"),
-                label="pending_before",
-            )
-            resolutions = _list_of_mappings(
-                confirm_result.get("resolutions"),
-                label="resolutions",
-            )
-            assert any(
-                item.get("claim_id") == claim_a and item.get("reason") == "STOP_UNCONFIRMED"
-                for item in pending_before
-            )
-            assert any(
-                item.get("claim_id") == claim_a and item.get("resolution") == "RELEASED"
-                for item in resolutions
-            )
-            await wait_resource(client, "UAV-001", status="FREE")
-
-            repeated = await device_command(
-                site,
-                {"op": "confirm-stopped", "device_id": "UAV-001"},
-            )
-            repeated_result = mapping(repeated.get("result"), label="repeated confirm result")
-            assert repeated_result["pending_before"] == []
-            assert repeated_result["resolutions"] == []
-
-            task_c = task_id(
                 await submit_payload(
                     client,
                     move_payload(request_id=str(uuid4()), speed_mps=1.0),
                 )
             )
-            await wait_file(site.control_dir / f"enqueued-{task_c}.json")
-            await start_task(site, task_c)
+            await wait_file(site.control_dir / f"enqueued-{task_b}.json")
+            await start_task(site, task_b)
             await advance_device(site, 32.0)
-            await wait_file(site.control_dir / f"finished-{task_c}.json")
-            await wait_task_status(client, task_c, status="SUCCEEDED")
+            await wait_file(site.control_dir / f"finished-{task_b}.json")
+            await wait_task_status(client, task_b, status="SUCCEEDED")
             await wait_resource(client, "UAV-001", status="FREE")
 
     observations = RunObservations.from_reports(
@@ -205,19 +153,17 @@ async def test_a7_04_stop_unconfirmed_survives_expiry_and_manual_confirmation(
     task_control = TaskControlObservations.from_report(
         require_report(site.task_control_report, "task control")
     )
-    observations.assert_no_enqueue(task_b)
-    observations.assert_conflict(task_id=task_b, device_id="UAV-001")
     observations.assert_claim_lifecycle(
         task_id=task_a,
         device_id="UAV-001",
         expected_claim_ids=(claim_a,),
     )
-    command_c = observations.assert_single_enqueue(task_id=task_c, device_id="UAV-001")
-    assert command_c.status == "SUCCEEDED"
+    command_b = observations.assert_single_enqueue(task_id=task_b, device_id="UAV-001")
+    assert command_b.status == "SUCCEEDED"
     observations.assert_claim_lifecycle(
-        task_id=task_c,
+        task_id=task_b,
         device_id="UAV-001",
-        expected_claim_ids=(command_c.claim_id,),
+        expected_claim_ids=(command_b.claim_id,),
     )
     commands = _list_of_mappings(
         require_report(site.device_report, "device manager").get("commands"),
@@ -229,7 +175,6 @@ async def test_a7_04_stop_unconfirmed_survives_expiry_and_manual_confirmation(
     assert len(observations.enqueues) == 2
     assert task_control.send_calls[task_a] == 1
     assert task_control.send_calls[task_b] == 1
-    assert task_control.send_calls[task_c] == 1
     task_control.assert_stopped()
     observations.assert_clean_teardown()
 

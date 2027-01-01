@@ -58,7 +58,7 @@ def _commands_by_task(device_report: dict[str, object]) -> dict[str, dict[str, o
 
 
 @pytest.mark.asyncio
-async def test_p609_reply_truncation_stop_unconfirmed_and_post_auth_frame_change(
+async def test_p609_reply_truncation_failed_release_and_post_auth_frame_change(
     isolated_router: RouterEndpoint,
     tmp_path: Path,
     built_web: Path,
@@ -86,25 +86,12 @@ async def test_p609_reply_truncation_stop_unconfirmed_and_post_auth_frame_change
     assert truncated["upstream_status"] == 202
     assert truncated["conflict_status"] == 409
 
-    stop = _mapping(e2e["stop_unconfirmed"], label="stop_unconfirmed")
-    stop_task = cast(str, stop["task_id"])
-    competitor_task = cast(str, stop["competitor_task_id"])
-    recovered_task = cast(str, stop["recovered_task_id"])
-    confirm = _mapping(stop["confirm_result"], label="confirm_result")
-    pending_before = [
-        _mapping(item, label="pending_before")
-        for item in cast(list[object], confirm["pending_before"])
-    ]
-    assert any(
-        item["task_id"] == stop_task and item["reason"] == "STOP_UNCONFIRMED"
-        for item in pending_before
-    )
-    resolutions = [
-        _mapping(item, label="resolution") for item in cast(list[object], confirm["resolutions"])
-    ]
-    assert any(
-        item["task_id"] == stop_task and item["resolution"] == "RELEASED" for item in resolutions
-    )
+    failed = _mapping(e2e["failed_release"], label="failed_release")
+    stop_task = cast(str, failed["task_id"])
+    successor_task = cast(str, failed["successor_task_id"])
+    assert failed["successor_status"] == "SUCCEEDED"
+    assert failed["enqueued_total"] == 3
+    assert failed["final_resource"] == "FREE"
 
     post_auth = _mapping(e2e["post_auth_frame"], label="post_auth_frame")
     post_auth_task = cast(str, post_auth["task_id"])
@@ -112,15 +99,14 @@ async def test_p609_reply_truncation_stop_unconfirmed_and_post_auth_frame_change
     assert post_auth["final_resource"] == "FREE"
 
     by_task = _commands_by_task(device_report)
-    assert set(by_task) == {truncated_task, stop_task, recovered_task}
-    assert competitor_task not in by_task
+    assert set(by_task) == {truncated_task, stop_task, successor_task}
     assert post_auth_task not in by_task
     assert by_task[truncated_task]["status"] == "SUCCEEDED"
     assert by_task[stop_task]["error"] == "MockNavigationSessionError"
-    assert by_task[recovered_task]["status"] == "SUCCEEDED"
+    assert by_task[successor_task]["status"] == "SUCCEEDED"
     assert len(_dict_items(device_report, "commands")) == 3
 
-    for task_id in (truncated_task, recovered_task):
+    for task_id in (truncated_task, successor_task):
         acquired = _events_for_task(resource_report, task_id=task_id, operation="acquire")
         released = _events_for_task(resource_report, task_id=task_id, operation="release")
         assert len(acquired) == 1 and acquired[0]["status"] == "GRANTED"
@@ -128,17 +114,17 @@ async def test_p609_reply_truncation_stop_unconfirmed_and_post_auth_frame_change
 
     stop_acquired = _events_for_task(resource_report, task_id=stop_task, operation="acquire")
     stop_released = _events_for_task(resource_report, task_id=stop_task, operation="release")
-    competitor_acquired = _events_for_task(
+    successor_acquired = _events_for_task(
         resource_report,
-        task_id=competitor_task,
+        task_id=successor_task,
         operation="acquire",
     )
     assert len(stop_acquired) == 1 and stop_acquired[0]["status"] == "GRANTED"
     assert len(stop_released) == 1 and stop_released[0]["status"] == "RELEASED"
-    assert len(competitor_acquired) == 1 and competitor_acquired[0]["status"] == "BUSY"
-    assert cast(int, competitor_acquired[0]["sequence"]) < cast(
+    assert len(successor_acquired) == 1 and successor_acquired[0]["status"] == "GRANTED"
+    assert cast(int, stop_released[0]["sequence"]) < cast(
         int,
-        stop_released[0]["sequence"],
+        successor_acquired[0]["sequence"],
     )
 
     post_auth_acquired = _events_for_task(

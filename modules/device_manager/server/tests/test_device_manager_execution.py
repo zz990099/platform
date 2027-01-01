@@ -80,6 +80,7 @@ class _World:
     def __init__(self) -> None:
         self.handler_calls: list[UUID] = []
         self.handler_error: BaseException | None = None
+        self.handler_outcome: Outcome[Any] | None = None
         self.invalid_outcome = False
         declarations = DeclarationTable()
 
@@ -90,6 +91,8 @@ class _World:
             self.handler_calls.append(context.goal_id)
             if self.handler_error is not None:
                 raise self.handler_error
+            if self.handler_outcome is not None:
+                return self.handler_outcome
             if self.invalid_outcome:
                 return cast(Outcome[Any], object())
             return Outcome.succeeded(navigation_pb2.NavigateResult(remaining_distance_m=0.0))
@@ -528,8 +531,8 @@ async def test_cancel_before_during_and_after_acquire() -> None:
 
 
 @pytest.mark.asyncio
-async def test_post_grant_recheck_execution_and_stop_unconfirmed() -> None:
-    """Granted claims recheck target state, execute once, and retain uncertain stops."""
+async def test_post_grant_recheck_and_terminated_handler_claims_are_released() -> None:
+    """Every handler exit releases the exact claim while preserving its business result."""
     success_world = _World()
     success_service = _FakeResourceService()
     success_executor = _executor(success_world, success_service)
@@ -569,6 +572,18 @@ async def test_post_grant_recheck_execution_and_stop_unconfirmed() -> None:
     assert service.release_calls == [_claim().to_proto()]
     assert reconnected.handler_calls == []
 
+    failed_world = _World()
+    failed_world.handler_outcome = Outcome.aborted("HANDLER_FAILED")
+    failed_service = _FakeResourceService()
+    failed_executor = _executor(failed_world, failed_service)
+    failed = await failed_executor.execute(
+        failed_world.route,
+        cast(GoalContext[Any, Any], _context()),
+    )
+    assert failed == Outcome.aborted("HANDLER_FAILED")
+    assert failed_service.release_calls == [_claim().to_proto()]
+    assert failed_executor.pending_claims == frozenset()
+
     error_world = _World()
     error_world.handler_error = RuntimeError("device failure")
     error_service = _FakeResourceService()
@@ -578,11 +593,8 @@ async def test_post_grant_recheck_execution_and_stop_unconfirmed() -> None:
             error_world.route,
             cast(GoalContext[Any, Any], _context()),
         )
-    assert error_service.release_calls == []
-    assert error_executor.pending_claim_reasons == {_claim(): PendingClaimReason.STOP_UNCONFIRMED}
-    assert await error_executor.release_pending(_claim()) is ReleaseResolution.STOP_UNCONFIRMED
-    assert error_service.release_calls == []
-    assert error_executor.pending_claim_reasons == {_claim(): PendingClaimReason.STOP_UNCONFIRMED}
+    assert error_service.release_calls == [_claim().to_proto()]
+    assert error_executor.pending_claims == frozenset()
 
     cancel_world = _World()
     cancel_world.handler_error = asyncio.CancelledError()
@@ -593,8 +605,8 @@ async def test_post_grant_recheck_execution_and_stop_unconfirmed() -> None:
             cancel_world.route,
             cast(GoalContext[Any, Any], _context()),
         )
-    assert cancel_service.release_calls == []
-    assert cancel_executor.pending_claims == frozenset({_claim()})
+    assert cancel_service.release_calls == [_claim().to_proto()]
+    assert cancel_executor.pending_claims == frozenset()
 
     invalid_world = _World()
     invalid_world.invalid_outcome = True
@@ -605,9 +617,31 @@ async def test_post_grant_recheck_execution_and_stop_unconfirmed() -> None:
             invalid_world.route,
             cast(GoalContext[Any, Any], _context()),
         )
-    assert invalid_service.release_calls == []
-    assert invalid_executor.pending_claim_reasons == {_claim(): PendingClaimReason.STOP_UNCONFIRMED}
-    assert any("INVALID_OUTCOME" in entry for entry in invalid_executor.diagnostics)
+    assert invalid_service.release_calls == [_claim().to_proto()]
+    assert invalid_executor.pending_claims == frozenset()
+
+    unconfirmed_world = _World()
+    unconfirmed_world.handler_error = RuntimeError("device failure")
+    unconfirmed_service = _FakeResourceService(
+        release_result=ServiceTimeoutError(visible_replies=0),
+        get_claim_result=resource_pb2.GetResponse(status=resource_pb2.GetResponse.STATUS_GRANTED),
+    )
+    unconfirmed_executor = _executor(unconfirmed_world, unconfirmed_service)
+    with pytest.raises(RuntimeError, match="device failure"):
+        await unconfirmed_executor.execute(
+            unconfirmed_world.route,
+            cast(GoalContext[Any, Any], _context()),
+        )
+    assert unconfirmed_service.release_calls == [_claim().to_proto()]
+    assert unconfirmed_service.get_claim_calls == [_claim().to_proto()]
+    assert unconfirmed_executor.pending_claim_reasons == {
+        _claim(): PendingClaimReason.RELEASE_UNCONFIRMED
+    }
+    unconfirmed_service.release_result = resource_pb2.ReleaseResponse(
+        status=resource_pb2.ReleaseResponse.STATUS_RELEASED
+    )
+    assert await unconfirmed_executor.release_pending(_claim()) is ReleaseResolution.RELEASED
+    assert unconfirmed_executor.pending_claims == frozenset()
 
 
 @pytest.mark.asyncio
@@ -734,7 +768,7 @@ async def test_release_closed_mismatch_and_unknown_resolution_paths() -> None:
 
 @pytest.mark.asyncio
 async def test_release_pending_is_single_flight_per_claim() -> None:
-    """Concurrent explicit confirmations do not send duplicate Release requests."""
+    """Concurrent explicit release retries do not send duplicate requests."""
     world = _World()
     service = _FakeResourceService(
         release_result=ServiceTimeoutError(visible_replies=0),
@@ -760,99 +794,3 @@ async def test_release_pending_is_single_flight_per_claim() -> None:
     assert await first is ReleaseResolution.RELEASED
     assert executor.pending_claims == frozenset()
     assert len(service.release_calls) == 2
-
-
-class _SessionLossError(RuntimeError):
-    def __init__(self) -> None:
-        self.session_id = 7
-        self.operation_id = "op-1"
-        super().__init__("session lost")
-
-
-@pytest.mark.asyncio
-async def test_confirm_stopped_only_releases_matching_stop_unconfirmed_claim() -> None:
-    """Manual confirmation releases only the matching unresolved stop claim."""
-    world = _World()
-    world.handler_error = _SessionLossError()
-    service = _FakeResourceService()
-    executor = _executor(world, service)
-    with pytest.raises(_SessionLossError):
-        await executor.execute(
-            world.route,
-            cast(GoalContext[Any, Any], _context()),
-        )
-    assert executor.pending_claim_reasons == {_claim(): PendingClaimReason.STOP_UNCONFIRMED}
-    assert executor.pending_claim_details == {
-        _claim(): "fleet_a:_SessionLossError(session_id=7,operation_id=op-1)"
-    }
-
-    unknown = ClaimIdentity(
-        site_id=SITE_ID,
-        resource_id=DEVICE_ID,
-        task_id=TASK_ID,
-        claim_id="00000000-0000-4000-8000-000000000001",
-    )
-    assert await executor.confirm_stopped(unknown) is ReleaseResolution.NOT_TRACKED
-    assert service.release_calls == []
-
-    service.release_result = ServiceTimeoutError(visible_replies=0)
-    service.get_claim_result = resource_pb2.GetResponse(
-        status=resource_pb2.GetResponse.STATUS_GRANTED
-    )
-    assert await executor.confirm_stopped(_claim()) is ReleaseResolution.PENDING
-    assert executor.pending_claim_reasons == {_claim(): PendingClaimReason.STOP_UNCONFIRMED}
-    assert executor.pending_claim_details
-    assert len(service.release_calls) == 1
-
-    service.release_result = resource_pb2.ReleaseResponse(
-        status=resource_pb2.ReleaseResponse.STATUS_RELEASED
-    )
-    assert await executor.confirm_stopped(_claim()) is ReleaseResolution.RELEASED
-    assert executor.pending_claims == frozenset()
-    assert executor.pending_claim_details == {}
-    assert len(service.release_calls) == 2
-    assert await executor.confirm_stopped(_claim()) is ReleaseResolution.NOT_TRACKED
-    assert len(service.release_calls) == 2
-
-
-@pytest.mark.asyncio
-async def test_confirm_stopped_refuses_release_only_claim_and_is_single_flight() -> None:
-    """Release-only pending claims are not stop confirmations, and confirmations serialize."""
-    release_world = _World()
-    release_service = _FakeResourceService(
-        release_result=ServiceTimeoutError(visible_replies=0),
-        get_claim_result=resource_pb2.GetResponse(status=resource_pb2.GetResponse.STATUS_GRANTED),
-    )
-    release_executor = _executor(release_world, release_service)
-    await release_executor.execute(
-        release_world.route,
-        cast(GoalContext[Any, Any], _context()),
-    )
-    assert release_executor.pending_claim_reasons == {
-        _claim(): PendingClaimReason.RELEASE_UNCONFIRMED
-    }
-    assert await release_executor.confirm_stopped(_claim()) is ReleaseResolution.NOT_TRACKED
-    assert len(release_service.release_calls) == 1
-
-    stop_world = _World()
-    stop_world.handler_error = _SessionLossError()
-    stop_service = _FakeResourceService()
-    stop_executor = _executor(stop_world, stop_service)
-    with pytest.raises(_SessionLossError):
-        await stop_executor.execute(
-            stop_world.route,
-            cast(GoalContext[Any, Any], _context()),
-        )
-    stop_service.release_result = resource_pb2.ReleaseResponse(
-        status=resource_pb2.ReleaseResponse.STATUS_RELEASED
-    )
-    stop_service.release_wait = asyncio.Event()
-    stop_service.release_started = asyncio.Event()
-    first = asyncio.create_task(stop_executor.confirm_stopped(_claim()))
-    await stop_service.release_started.wait()
-    assert await stop_executor.confirm_stopped(_claim()) is ReleaseResolution.PENDING
-    assert len(stop_service.release_calls) == 1
-    stop_service.release_wait.set()
-    assert await first is ReleaseResolution.RELEASED
-    assert stop_executor.pending_claims == frozenset()
-    assert len(stop_service.release_calls) == 1

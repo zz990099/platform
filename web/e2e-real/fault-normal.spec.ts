@@ -142,44 +142,20 @@ test('P6-09 W04/W07/W10 real-site HTTP receipt truncation, stop-unconfirmed clea
   await expect(taskDetails(page).getByText('任务执行失败：EXECUTION_ERROR')).toBeVisible();
   await expect
     .poll(async () => (await getDevice(page, 'UAV-001')).resource)
-    .toMatchObject({
-      status: 'OCCUPIED',
-      owner_task_id: stopTaskId,
-      ref_count: 1,
-    });
+    .toMatchObject({ status: 'FREE' });
 
-  const competitor = await fetchJson<TaskInfo>(page, '/api/v1/tasks', {
+  const successor = await fetchJson<TaskInfo>(page, '/api/v1/tasks', {
     method: 'POST',
     body: submitRequest(randomUUID(), { x: 20, y: 60, z: 0 }),
   });
-  expect(competitor.status).toBe(202);
-  const competitorTaskId = competitor.body.summary.task_id;
-  await waitForTaskStatus(page, competitorTaskId, 'FAILED', 'DEVICE_BUSY');
-  expect(readMarker<{ count: number }>('enqueue-count.json').count).toBe(2);
-  await expect(page.getByRole('button', { name: /释放/ })).toHaveCount(0);
-
-  const confirmed = await sendCommand({ op: 'confirm-stopped', device_id: 'UAV-001' });
-  const resolution = confirmed.result as {
-    pending_before: { task_id: string }[];
-    resolutions: { resolution: string }[];
-  };
-  expect(resolution.pending_before.some((item) => item.task_id === stopTaskId)).toBe(true);
-  expect(resolution.resolutions.some((item) => item.resolution === 'RELEASED')).toBe(true);
-  await waitForResource(page, 'UAV-001', { status: 'FREE' });
-
-  const recoveredTask = await submitUavTarget(page, {
-    x: 20,
-    y: 60,
-    speedMps: 1,
-    fit: { minX: -10, maxX: 20, minY: 35, maxY: 90 },
-  });
-  const recoveredTaskId = recoveredTask.submit.taskInfo.summary.task_id;
-  await waitForMarker(`enqueued-${recoveredTaskId}.json`);
+  expect(successor.status).toBe(202);
+  const successorTaskId = successor.body.summary.task_id;
+  await waitForMarker(`enqueued-${successorTaskId}.json`);
   expect(readMarker<{ count: number }>('enqueue-count.json').count).toBe(3);
-  writeSignal(`start-${recoveredTaskId}.json`, { task_id: recoveredTaskId });
-  await waitForMarker(`started-${recoveredTaskId}.json`);
+  writeSignal(`start-${successorTaskId}.json`, { task_id: successorTaskId });
+  await waitForMarker(`started-${successorTaskId}.json`);
   await sendCommand({ op: 'advance', seconds: 25 });
-  await waitForTaskStatus(page, recoveredTaskId, 'SUCCEEDED');
+  await waitForTaskStatus(page, successorTaskId, 'SUCCEEDED');
   await waitForResource(page, 'UAV-001', { status: 'FREE' });
   await expect(deviceList(page).getByRole('button', { name: /UAV-001/ })).toContainText(
     'map2 (20.00, 60.00, 0.00) m',
@@ -223,11 +199,12 @@ test('P6-09 W04/W07/W10 real-site HTTP receipt truncation, stop-unconfirmed clea
       upstream_status: upstreamStatus,
       conflict_status: conflict.status,
     },
-    stop_unconfirmed: {
+    failed_release: {
       task_id: stopTaskId,
-      competitor_task_id: competitorTaskId,
-      recovered_task_id: recoveredTaskId,
-      confirm_result: resolution,
+      successor_task_id: successorTaskId,
+      successor_status: 'SUCCEEDED',
+      enqueued_total: 3,
+      final_resource: 'FREE',
     },
     post_auth_frame: {
       task_id: frameTaskId,

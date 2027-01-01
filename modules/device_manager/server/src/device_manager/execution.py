@@ -92,7 +92,6 @@ class PendingClaimReason(StrEnum):
     """Why one exact claim remains unresolved in this process."""
 
     RELEASE_UNCONFIRMED = "RELEASE_UNCONFIRMED"
-    STOP_UNCONFIRMED = "STOP_UNCONFIRMED"
 
 
 class ReleaseResolution(StrEnum):
@@ -102,7 +101,6 @@ class ReleaseResolution(StrEnum):
     CLOSED = "CLOSED"
     PENDING = "PENDING"
     NOT_TRACKED = "NOT_TRACKED"
-    STOP_UNCONFIRMED = "STOP_UNCONFIRMED"
 
 
 class ResourceClaimService(Protocol):
@@ -339,26 +337,14 @@ class ClaimedActionExecutor:
             try:
                 outcome = await route.handler(route.instance, context)
             except asyncio.CancelledError:
-                self._record_pending(
-                    claim,
-                    PendingClaimReason.STOP_UNCONFIRMED,
-                    f"{route.instance.adapter.config_name}:CancelledError",
-                )
+                await self._release_claim(claim)
                 raise
-            except Exception as exc:
-                self._record_pending(
-                    claim,
-                    PendingClaimReason.STOP_UNCONFIRMED,
-                    f"{route.instance.adapter.config_name}:{_describe_exception(exc)}",
-                )
+            except Exception:
+                await self._release_claim(claim)
                 raise
 
             if not isinstance(outcome, Outcome):  # pyright: ignore[reportUnnecessaryIsInstance]
-                self._record_pending(
-                    claim,
-                    PendingClaimReason.STOP_UNCONFIRMED,
-                    f"{route.instance.adapter.config_name}:INVALID_OUTCOME",
-                )
+                await self._release_claim(claim)
                 raise TypeError("Action handler must return Outcome")
 
             await self._release_claim(claim)
@@ -373,8 +359,6 @@ class ClaimedActionExecutor:
         reason = self._pending_claims.get(claim)
         if reason is None:
             return ReleaseResolution.NOT_TRACKED
-        if reason is PendingClaimReason.STOP_UNCONFIRMED:
-            return ReleaseResolution.STOP_UNCONFIRMED
         if claim in self._releasing:
             return ReleaseResolution.PENDING
         self._releasing.add(claim)
@@ -394,26 +378,6 @@ class ClaimedActionExecutor:
                 claim,
                 PendingClaimReason.RELEASE_UNCONFIRMED,
             )
-        return resolution
-
-    async def confirm_stopped(self, claim: ClaimIdentity) -> ReleaseResolution:
-        """Release one matching STOP_UNCONFIRMED claim after manual confirmation."""
-        if self._pending_claims.get(claim) is not PendingClaimReason.STOP_UNCONFIRMED:
-            return ReleaseResolution.NOT_TRACKED
-        if claim in self._releasing:
-            return ReleaseResolution.PENDING
-        self._releasing.add(claim)
-        try:
-            resolution = await self._settle_release(claim)
-        finally:
-            self._releasing.discard(claim)
-        if resolution in (
-            ReleaseResolution.RELEASED,
-            ReleaseResolution.CLOSED,
-        ):
-            self._pending_claims.pop(claim, None)
-            self._pending_details.pop(claim, None)
-            self._update_pending_gauge()
         return resolution
 
     async def _acquire_claim(
@@ -495,7 +459,6 @@ class ClaimedActionExecutor:
         else:
             self._record_pending(
                 claim,
-                PendingClaimReason.RELEASE_UNCONFIRMED,
                 resolution.value,
             )
         return resolution
@@ -540,9 +503,9 @@ class ClaimedActionExecutor:
     def _record_pending(
         self,
         claim: ClaimIdentity,
-        reason: PendingClaimReason,
         detail: str,
     ) -> None:
+        reason = PendingClaimReason.RELEASE_UNCONFIRMED
         self._pending_claims.setdefault(claim, reason)
         self._pending_details.setdefault(claim, detail)
         self._update_pending_gauge()
@@ -582,17 +545,6 @@ def _describe_error(exc: Exception) -> str:
         return f"{type(exc).__name__}({exc.reason.value})"
     if isinstance(exc, ServiceCallError) and exc.reason:
         return f"{type(exc).__name__}({exc.reason})"
-    return type(exc).__name__
-
-
-def _describe_exception(exc: Exception) -> str:
-    identifiers: list[str] = []
-    for field_name in ("session_id", "operation_id"):
-        value = getattr(exc, field_name, None)
-        if isinstance(value, (int, str)) and str(value):
-            identifiers.append(f"{field_name}={value}")
-    if identifiers:
-        return f"{type(exc).__name__}({','.join(identifiers)})"
     return type(exc).__name__
 
 

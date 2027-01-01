@@ -43,7 +43,7 @@ uv run --locked pytest -q tests/fault/phase6 tests/integration/phase6/test_two_p
 
 正常退出顺序固定为：关闭浏览器页面 → 停止 Vite preview → 停止 Gateway → 停止 Task Control（等待活动任务结束）→ 停止 Device Manager（存在未终态 Goal 时拒绝关闭）→ 停止 Resource Manager → 关闭 Router。若存在未确认停止的 Claim，测试先保留现场并用独立测试控制确认，不能通过清空内存伪造释放。
 
-测试专用 worker 的虚拟时钟、文件屏障、会话失联注入和 `confirm_stopped` 控制只在 `tests/support/phase6_site_worker.py --faults` 中启用；生产 Gateway、Task Control、Device Manager 与 Mock 配置不包含测试开关。双设备 Phase 4/5 回归继续使用 `UAV-001`、`UAV-002`，不得与三设备站点同时注册。
+测试专用 worker 的虚拟时钟、文件屏障和会话失联注入只在 `tests/support/phase6_site_worker.py --faults` 中启用；处理器异常退出后按原 Claim 精确 Release，后继操作由设备适配器决定是否接纳；生产 Gateway、Task Control、Device Manager 与 Mock 配置不包含测试开关。双设备 Phase 4/5 回归继续使用 `UAV-001`、`UAV-002`，不得与三设备站点同时注册。
 
 ## 已知范围
 
