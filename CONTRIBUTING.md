@@ -76,6 +76,8 @@ uv run --locked python scripts/check_contract_install.py \
   --dist-dir "$DIST_DIR"
 uv run --locked python scripts/check_behavior_tree_delivery.py \
   --dist-dir "$DIST_DIR"
+uv run --locked python scripts/check_behavior_tree_plugin_delivery.py \
+  --dist-dir "$DIST_DIR"
 uv run --locked python scripts/check_inspection_delivery.py \
   --dist-dir "$DIST_DIR"
 uv run --locked python scripts/check_phase2_delivery.py \
@@ -132,6 +134,8 @@ P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 
 `uv build --all-packages` 默认同时为当前 21 个 workspace 项目生成 42 个 wheel 与 sdist。`scripts/check_contract_install.py` 校验 SDK、六个平台契约包、action-utils、spatial、Resource Manager 与 Web Gateway 共 11 包 22 个归档的 `py.typed`、生成 `*.pyi`、契约 `.proto` 源与敏感文件边界；每个契约域分别从 wheel 和重建 sdist 的 wheel 安装，运行序列化往返及严格 Pyright 正反例；正、逆序安装全部契约 wheel 后核对 RECORD 路径互斥，卸载并重装叶子示例域；通信环境先只装 SDK 创建 Node，再加入 action-utils 运行 Service、Action 与取消；空间、Resource Manager 和 Gateway 还各有 wheel/sdist 独立环境，Gateway 只经服务入口提交且禁止服务实现与 ActionClient 导入。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
 
 `scripts/check_behavior_tree_delivery.py` 从同一候选归档校验 `command-platform-behavior-tree` 的 wheel 与重建 sdist wheel，核对精确的 SDK/Protobuf/`py_trees` 依赖、`py.typed`、`ActionNode` 等公开 API、仓外 `site-packages` 来源、无业务 Core 安装，以及最小树构造、setup、tick 与 stop 路径；传入 `--report` 输出标准制品和隔离环境探针摘要。
+
+`scripts/check_behavior_tree_plugin_delivery.py` 从仓外临时副本构建五个独立插件的真实 wheel/sdist，并在清空 `PYTHONPATH` 的新 venv 中安装候选行为树 wheel、SDK 与插件。探针验证 `command_platform.bt_nodes` 安装发现、两个独立 `BtActionServer`、筛选/空列表/本地注册、惰性工厂、真实 XML 执行、卸载后新 Server 拒绝旧标签，以及入口重复、节点冲突、导入失败、注册异常和指定入口缺失的原子失败；`--report` 保存制品摘要与 `site-packages` 相对来源。
 
 `scripts/check_inspection_delivery.py` 从同一候选归档校验 inspection 根契约与示例 Server 的 wheel、sdist 和 sdist 重建 wheel。两个隔离环境只安装行为树、SDK、common/device/inspection contracts 与示例 Server 的六个公开 workspace 包，不安装 Device Manager、Resource Manager、Mock、Task Control、设备 DevKit、runtime 或其他业务 Core；探针核对精确依赖、公开 API、`site-packages` 来源和缺失依赖负例，并在仓库外实际启动 `inspection-server`，确认 `inspection/execute` 根 Action 对真实 SDK 客户端可见。传入 `--report` 输出原归档、重建 wheel 与公开依赖 wheel 的 SHA-256 和脱敏来源清单。
 

@@ -6,9 +6,10 @@ import asyncio
 import math
 import threading
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from importlib import metadata
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -23,6 +24,7 @@ from py_trees.common import Status
 import command_platform_behavior_tree.xml as xml_module
 from command_platform.examples.v1 import compute_pb2
 from command_platform_behavior_tree import (
+    BT_NODE_PLUGIN_GROUP,
     BtActionServer,
     CompletionDisposition,
     EngineAlreadyAttemptedError,
@@ -32,6 +34,7 @@ from command_platform_behavior_tree import (
     NodeCategory,
     NodeRegistry,
     NodeSpec,
+    PluginLoadError,
 )
 from command_platform_sdk import ActionSpec, Node
 from command_platform_sdk.platform.contract.v1 import action_pb2
@@ -82,6 +85,21 @@ class _FakeQueryable:
         if self.undeclared:
             raise RuntimeError("queryable already undeclared")
         self.undeclared = True
+
+
+@dataclass(slots=True)
+class _DiscoveryEntry:
+    name: str
+    value: str
+    target: object | None = None
+    load_error: Exception | None = None
+    load_calls: int = 0
+
+    def load(self) -> object:
+        self.load_calls += 1
+        if self.load_error is not None:
+            raise self.load_error
+        return self.target
 
 
 class _FakeSession:
@@ -221,6 +239,7 @@ def _make_server(
     clock: Callable[[], float] = time.monotonic,
     sleep: SleepCallback = asyncio.sleep,
     node_registry: NodeRegistry | None = None,
+    bt_plugins: Sequence[str] | None = None,
 ) -> BtActionServer[ComputeGoal, ComputeFeedback, ComputeResult]:
     return BtActionServer(
         node,
@@ -237,6 +256,7 @@ def _make_server(
         clock=clock,
         sleep=sleep,
         node_registry=node_registry,
+        bt_plugins=bt_plugins,
     )
 
 
@@ -452,6 +472,192 @@ async def test_constructor_validation_and_async_callable_support() -> None:
             await server.close()
             assert server.is_closed
         assert server.is_closed
+
+
+@pytest.mark.asyncio
+async def test_servers_discover_plugins_with_independent_registries_and_goals(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Two servers auto-discover the same installed plugin into isolated registries."""
+    xml_path = tmp_path / "plugin.xml"
+    xml_path.write_text(
+        '<BehaviorTrees version="1" main="Main">'
+        '<BehaviorTree id="Main"><PluginLeaf/></BehaviorTree>'
+        "</BehaviorTrees>",
+        encoding="utf-8",
+    )
+    registrations = 0
+    instances: list[tuple[UUID, int]] = []
+
+    def plugin_factory(build: NodeBuildContext) -> Behaviour:
+        token = cast(int, build.execution.blackboard.get("token"))
+        instances.append((build.execution.goal_id, token))
+        return py_trees.behaviours.Success(name=build.spec.node_id)
+
+    def register_plugin(registry: NodeRegistry) -> None:
+        nonlocal registrations
+        registrations += 1
+        registry.register(
+            NodeSpec("PluginLeaf", NodeCategory.ACTION, plugin_factory),
+        )
+
+    entry = _DiscoveryEntry(
+        "example_nodes",
+        "example_plugin:register_nodes",
+        target=register_plugin,
+    )
+
+    def fake_entry_points(*, group: str) -> tuple[_DiscoveryEntry, ...]:
+        assert group == BT_NODE_PLUGIN_GROUP
+        return (entry,)
+
+    monkeypatch.setattr(metadata, "entry_points", fake_entry_points)
+
+    async def on_goal(execution: ExecutionContext, goal: ComputeGoal) -> None:
+        execution.blackboard.set("token", goal.steps)
+        await execution.load_behavior_tree(xml_path)
+
+    async def on_completion(
+        execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        if disposition is not CompletionDisposition.SUCCEEDED:
+            return None
+        return ComputeResult(done=cast(int, execution.blackboard.get("token")))
+
+    async with (
+        _node_harness() as (first_node, _first_session),
+        _node_harness() as (second_node, _second_session),
+        _make_server(
+            first_node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+        ) as first_server,
+        _make_server(
+            second_node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+        ) as second_server,
+    ):
+        assert first_server.node_registry is not second_server.node_registry
+        assert first_server.node_registry.node_ids == second_server.node_registry.node_ids
+        assert "PluginLeaf" in first_server.node_registry.node_ids
+        assert registrations == 2
+        assert entry.load_calls == 2
+        assert instances == []
+
+        first_id = uuid4()
+        second_id = uuid4()
+        assert (
+            first_server.submit_goal(first_id, ComputeGoal(steps=11)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        assert (
+            second_server.submit_goal(second_id, ComputeGoal(steps=22)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        first_result, second_result = await asyncio.gather(
+            first_server.wait_for_result(first_id),
+            second_server.wait_for_result(second_id),
+        )
+        assert first_result is not None
+        assert second_result is not None
+        assert first_result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert second_result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert _result_payload(first_result) == ComputeResult(done=11)
+        assert _result_payload(second_result) == ComputeResult(done=22)
+        assert set(instances) == {(first_id, 11), (second_id, 22)}
+        assert entry.load_calls == 2
+
+
+@pytest.mark.asyncio
+async def test_server_plugin_selection_preserves_local_registry_and_rejects_bad_load(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Server filtering imports only selected plugins and leaves injected registries untouched."""
+
+    def plugin_factory(build: NodeBuildContext) -> Behaviour:
+        return py_trees.behaviours.Success(name=build.spec.node_id)
+
+    def register_selected(registry: NodeRegistry) -> None:
+        registry.register(
+            NodeSpec("PluginOK", NodeCategory.ACTION, plugin_factory),
+        )
+
+    selected = _DiscoveryEntry(
+        "selected",
+        "selected_plugin:register_nodes",
+        target=register_selected,
+    )
+    broken = _DiscoveryEntry(
+        "broken",
+        "broken_plugin:register_nodes",
+        load_error=ImportError("broken import must stay unloaded"),
+    )
+
+    def fake_entry_points(*, group: str) -> tuple[_DiscoveryEntry, ...]:
+        assert group == BT_NODE_PLUGIN_GROUP
+        return (selected, broken)
+
+    monkeypatch.setattr(metadata, "entry_points", fake_entry_points)
+
+    local = NodeRegistry()
+    local.register(
+        NodeSpec("HostOnly", NodeCategory.ACTION, plugin_factory),
+        source="host-test",
+    )
+
+    async def on_goal(_execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        return None
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return None
+
+    async with _node_harness() as (node, session):
+        async with _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            node_registry=local,
+            bt_plugins=["selected"],
+        ) as server:
+            assert {"HostOnly", "PluginOK"} <= server.node_registry.node_ids
+            assert not local.frozen
+            assert local.node_ids == frozenset({"HostOnly"})
+            assert selected.load_calls == 1
+            assert broken.load_calls == 0
+
+        async with _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            node_registry=local,
+            bt_plugins=[],
+        ) as server:
+            assert "HostOnly" in server.node_registry.node_ids
+            assert "PluginOK" not in server.node_registry.node_ids
+            assert not local.frozen
+            assert selected.load_calls == 1
+            assert broken.load_calls == 0
+
+        publisher_count = len(session.publishers)
+        queryable_count = len(session.queryables)
+        with pytest.raises(PluginLoadError, match="broken"):
+            _make_server(
+                node,
+                on_goal=on_goal,
+                on_completion=on_completion,
+                node_registry=local,
+                bt_plugins=["broken"],
+            )
+        assert broken.load_calls == 1
+        assert not local.frozen
+        assert len(session.publishers) == publisher_count
+        assert len(session.queryables) == queryable_count
 
 
 @pytest.mark.asyncio

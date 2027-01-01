@@ -25,6 +25,7 @@ from command_platform_behavior_tree.ports import (
 from command_platform_behavior_tree.registry import (
     NodeBuildContext,
     NodeCategory,
+    NodeRegistrationError,
     NodeRegistry,
     NodeSpec,
 )
@@ -754,80 +755,84 @@ def _inverter_factory(build: NodeBuildContext) -> Behaviour:
     )
 
 
+_BUILTIN_CONTROL_SOURCE = "built-in-controls"
+_BUILTIN_CONTROL_SPECS: tuple[NodeSpec, ...] = (
+    NodeSpec(
+        "Sequence",
+        NodeCategory.CONTROL,
+        _sequence_factory,
+        min_children=1,
+        max_children=None,
+    ),
+    NodeSpec(
+        "Fallback",
+        NodeCategory.CONTROL,
+        _fallback_factory,
+        min_children=1,
+        max_children=None,
+    ),
+    NodeSpec(
+        "IfThenElse",
+        NodeCategory.CONTROL,
+        _if_then_else_factory,
+        ports=(PortSpec("condition", bool),),
+        min_children=2,
+        max_children=2,
+    ),
+    NodeSpec(
+        "ParallelAll",
+        NodeCategory.CONTROL,
+        _parallel_all_factory,
+        min_children=1,
+        max_children=None,
+    ),
+    NodeSpec(
+        "ParallelAny",
+        NodeCategory.CONTROL,
+        _parallel_any_factory,
+        min_children=1,
+        max_children=None,
+    ),
+    NodeSpec(
+        "RecoveryNode",
+        NodeCategory.CONTROL,
+        _recovery_factory,
+        ports=(PortSpec("number_of_retries", int, default=0),),
+        min_children=2,
+        max_children=2,
+    ),
+    NodeSpec(
+        "Inverter",
+        NodeCategory.DECORATOR,
+        _inverter_factory,
+        min_children=1,
+        max_children=1,
+    ),
+)
+
+
 def register_control_nodes(registry: NodeRegistry) -> None:
     """Register the frozen Phase 2 XML control nodes into one mutable registry."""
     if not isinstance(registry, NodeRegistry):  # pyright: ignore[reportUnnecessaryIsInstance]
         raise TypeError("registry must be a NodeRegistry")
-    source = "built-in-controls"
-    registry.register(
-        NodeSpec(
-            "Sequence",
-            NodeCategory.CONTROL,
-            _sequence_factory,
-            min_children=1,
-            max_children=None,
-        ),
-        source=source,
-    )
-    registry.register(
-        NodeSpec(
-            "Fallback",
-            NodeCategory.CONTROL,
-            _fallback_factory,
-            min_children=1,
-            max_children=None,
-        ),
-        source=source,
-    )
-    registry.register(
-        NodeSpec(
-            "IfThenElse",
-            NodeCategory.CONTROL,
-            _if_then_else_factory,
-            ports=(PortSpec("condition", bool),),
-            min_children=2,
-            max_children=2,
-        ),
-        source=source,
-    )
-    registry.register(
-        NodeSpec(
-            "ParallelAll",
-            NodeCategory.CONTROL,
-            _parallel_all_factory,
-            min_children=1,
-            max_children=None,
-        ),
-        source=source,
-    )
-    registry.register(
-        NodeSpec(
-            "ParallelAny",
-            NodeCategory.CONTROL,
-            _parallel_any_factory,
-            min_children=1,
-            max_children=None,
-        ),
-        source=source,
-    )
-    registry.register(
-        NodeSpec(
-            "RecoveryNode",
-            NodeCategory.CONTROL,
-            _recovery_factory,
-            ports=(PortSpec("number_of_retries", int, default=0),),
-            min_children=2,
-            max_children=2,
-        ),
-        source=source,
-    )
-    registry.register(
-        NodeSpec(
-            "Inverter",
-            NodeCategory.DECORATOR,
-            _inverter_factory,
-            min_children=1,
-            max_children=1,
-        ),
-        source=source,
-    )
+    for spec in _BUILTIN_CONTROL_SPECS:
+        registry.register(spec, source=_BUILTIN_CONTROL_SOURCE)
+
+
+def ensure_control_nodes(registry: NodeRegistry) -> None:
+    """Ensure the immutable built-in controls are present without masking conflicts."""
+    if not isinstance(registry, NodeRegistry):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise TypeError("registry must be a NodeRegistry")
+    for spec in _BUILTIN_CONTROL_SPECS:
+        existing_source = registry.node_source(spec.node_id)
+        if existing_source is None:
+            registry.register(spec, source=_BUILTIN_CONTROL_SOURCE)
+            continue
+        if (
+            existing_source != _BUILTIN_CONTROL_SOURCE
+            or registry.get_node_spec(spec.node_id) is not spec
+        ):
+            raise NodeRegistrationError(
+                f"built-in control {spec.node_id!r} conflicts with existing "
+                f"registration from {existing_source!r}"
+            )

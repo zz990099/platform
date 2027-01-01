@@ -138,6 +138,15 @@ jobs:
             --report .artifacts/phase1/behavior-tree-delivery.json \
             --require-clean
 
+      - name: Verify behavior tree plugin wheel and sdist delivery
+        shell: bash
+        run: |
+          set -euo pipefail
+          uv run --locked python scripts/check_behavior_tree_plugin_delivery.py \
+            --dist-dir .artifacts/phase1/dist \
+            --report .artifacts/phase2/behavior-tree-plugin-delivery.json \
+            --require-clean
+
       - name: Verify inspection example wheel and sdist delivery
         shell: bash
         run: |
@@ -183,6 +192,7 @@ jobs:
             .artifacts/phase1/behavior-tree-delivery.json
             .artifacts/phase1/inspection-delivery.json
             .artifacts/phase2/independent-delivery.json
+            .artifacts/phase2/behavior-tree-plugin-delivery.json
             .artifacts/phase5/task-plugin-delivery.json
             web/coverage/coverage-final.json
             web/coverage/coverage-summary.json

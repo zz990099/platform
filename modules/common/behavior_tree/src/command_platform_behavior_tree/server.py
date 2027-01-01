@@ -6,7 +6,7 @@ import asyncio
 import inspect
 import math
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import suppress
 from enum import Enum
 from types import TracebackType
@@ -20,8 +20,8 @@ from command_platform_behavior_tree.context import (
     EngineNotCreatedError,
     ExecutionContext,
 )
-from command_platform_behavior_tree.controls import register_control_nodes
 from command_platform_behavior_tree.engine import BehaviorTreeEngine
+from command_platform_behavior_tree.plugins import assemble_node_registry
 from command_platform_behavior_tree.registry import NodeRegistry
 from command_platform_sdk import (
     ActionServer,
@@ -120,6 +120,7 @@ class BtActionServer[
         clock: Callable[[], float] = time.monotonic,
         sleep: Sleep = asyncio.sleep,
         node_registry: NodeRegistry | None = None,
+        bt_plugins: Sequence[str] | None = None,
     ) -> None:
         if not isinstance(node, Node):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("node must be a command_platform_sdk.Node")
@@ -158,13 +159,10 @@ class BtActionServer[
         self._on_goal = on_goal
         self._on_completion = on_completion
         self._on_loop = on_loop
-        if node_registry is None:
-            assembled_registry = NodeRegistry()
-            register_control_nodes(assembled_registry)
-        else:
-            assembled_registry = node_registry
-        assembled_registry.freeze()
-        self._node_registry = assembled_registry
+        self._node_registry = assemble_node_registry(
+            local_registry=node_registry,
+            bt_plugins=bt_plugins,
+        )
         self._max_concurrent_goals = validated_max_concurrent
         self._tick_period_ms = validated_tick_period_ms
         self._cleanup_timeout_s = validated_cleanup_timeout

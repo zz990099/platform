@@ -1,0 +1,19 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "command-platform-example-broken-bt-plugin"
+version = "0.1.0"
+description = "Independent broken behavior-tree plugin fixture"
+requires-python = ">=3.12,<3.13"
+dependencies = ["command-platform-behavior-tree==0.1.0"]
+
+[project.entry-points."command_platform.bt_nodes"]
+broken_nodes = "example_broken_bt_plugin:register_nodes"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/example_broken_bt_plugin"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src/example_broken_bt_plugin"]
