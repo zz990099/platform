@@ -225,6 +225,11 @@ class Operation:
         *,
         required_cleanup: bool,
     ) -> asyncio.Task[ResultT]:
+        if self._scope._released:
+            coroutine.close()
+            raise DispatchClosedError(
+                f"operation {self._label!r} cannot create tasks after its scope was released"
+            )
         state = _TaskState(required_cleanup=required_cleanup)
 
         async def run_tracked() -> ResultT:
@@ -313,6 +318,7 @@ class Scope:
         self._next_generation = 0
         self._cleanup_deadline: float | None = None
         self._cleanup_failure: str | None = None
+        self._released = False
 
     @property
     def state(self) -> ScopeState:
@@ -362,6 +368,31 @@ class Scope:
             if current._cleanup_failure is not None:
                 return current._cleanup_failure
         return None
+
+    def _release_from_parent_if_idle(self) -> bool:
+        """Detach one closed, quiescent dynamic scope and seal its operations."""
+        with self._lock:
+            if self._released or self._open or self._parent is None:
+                return False
+            self._finalize_completed_tasks_locked()
+            if self._pending_tasks_locked():
+                return False
+            subtree = self._subtree_locked()
+            if any(current._open or current._operations for current in subtree):
+                return False
+            for current in subtree:
+                current._released = True
+            self._parent._children.discard(self)
+            return True
+
+    def _release_closed_children_if_idle(self) -> int:
+        """Detach direct closed children that cannot schedule more cleanup work."""
+        released = 0
+        with self._lock:
+            for child in tuple(self._children):
+                if child._release_from_parent_if_idle():
+                    released += 1
+        return released
 
     def set_cleanup_deadline(self, deadline: float) -> None:
         """Fix one absolute cleanup deadline and never extend an existing one."""
@@ -413,6 +444,7 @@ class Scope:
             child._next_generation = 0
             child._cleanup_deadline = self._cleanup_deadline
             child._cleanup_failure = None
+            child._released = False
             self._children.add(child)
             return child
 
@@ -452,6 +484,8 @@ class Scope:
     def stop(self, *, deadline: float | None = None) -> None:
         """Close business dispatch and apply an optional shared cleanup deadline."""
         with self._lock:
+            if self._released:
+                return
             if deadline is not None:
                 self.set_cleanup_deadline(deadline)
             if not self._open:
