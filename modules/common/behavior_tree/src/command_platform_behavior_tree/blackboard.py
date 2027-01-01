@@ -108,6 +108,17 @@ class BlackboardReference:
         """Return the scope whose local area this reference addresses."""
         return None if self._shared else self._board._scope
 
+    def with_read_only(self, read_only: bool = True) -> BlackboardReference:
+        """Return another reference with an explicit read-only policy."""
+        if not isinstance(read_only, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("read_only must be a bool")
+        return BlackboardReference(
+            board=self._board,
+            key=self._key,
+            shared=self._shared,
+            read_only=read_only,
+        )
+
 
 class Blackboard:
     """One Goal's shared store and scope-local views protected by one lock."""
@@ -151,6 +162,19 @@ class Blackboard:
             if current is not self._root_scope or scope._lock is not self._lock:
                 raise BlackboardScopeError("scope-local views must belong to the Blackboard's Goal")
             return self._new_view_locked(scope)
+
+    def belongs_to(self, scope: Scope) -> bool:
+        """Return whether this view belongs to one scope in the same Goal tree."""
+        if not isinstance(scope, Scope):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("scope must be a behavior-tree Scope")
+        if self._root_scope is None:
+            return False
+        current: Scope | None = scope
+        while current is not None:
+            if current is self._root_scope:
+                return True
+            current = current.parent
+        return False
 
     def reference(
         self,
@@ -343,6 +367,11 @@ class Blackboard:
     def exists_shared(self, key: str) -> bool:
         """Return whether a Goal-wide shared key currently exists."""
         return self._exists(key, shared=True)
+
+    def clear_local(self) -> None:
+        """Remove current-scope local values while preserving aliases and shared data."""
+        with self._lock:
+            self._local_values[self._scope].clear()
 
     def _exists(self, key: str, *, shared: bool) -> bool:
         validated = _require_key(key)

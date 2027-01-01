@@ -7,7 +7,6 @@ from collections.abc import Callable
 from types import TracebackType
 from typing import Self
 
-import py_trees
 from py_trees.behaviour import Behaviour
 from py_trees.common import Status
 
@@ -23,6 +22,7 @@ from command_platform_behavior_tree import (
     BtActionServer,
     CompletionDisposition,
     ExecutionContext,
+    Sequence,
 )
 from command_platform_sdk import ActionClient, ActionSpec, Node
 from inspection_server.config import InspectionServerSettings
@@ -274,9 +274,9 @@ class InspectionServer:
                 execution=context,
                 leg_index=1,
             )
-            return py_trees.composites.Sequence(
+            return Sequence(
                 name="Inspection",
-                memory=True,
+                execution=context,
                 children=[first, second],
             )
 

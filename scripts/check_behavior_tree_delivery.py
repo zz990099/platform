@@ -52,6 +52,7 @@ REQUIRED_ARCHIVE_MEMBERS = (
     f"{IMPORT_ROOT}/action.py",
     f"{IMPORT_ROOT}/blackboard.py",
     f"{IMPORT_ROOT}/context.py",
+    f"{IMPORT_ROOT}/controls.py",
     f"{IMPORT_ROOT}/engine.py",
     f"{IMPORT_ROOT}/lifecycle.py",
     f"{IMPORT_ROOT}/ports.py",
@@ -117,6 +118,14 @@ assert behavior_tree.BlackboardReadOnlyError.__name__ == "BlackboardReadOnlyErro
 assert behavior_tree.PortSpec.__name__ == "PortSpec"
 assert behavior_tree.NodeRegistry.__name__ == "NodeRegistry"
 assert behavior_tree.NodePlan.__name__ == "NodePlan"
+assert behavior_tree.Sequence.__name__ == "Sequence"
+assert behavior_tree.Fallback.__name__ == "Fallback"
+assert behavior_tree.IfThenElse.__name__ == "IfThenElse"
+assert behavior_tree.ParallelAll.__name__ == "ParallelAll"
+assert behavior_tree.ParallelAny.__name__ == "ParallelAny"
+assert behavior_tree.RecoveryNode.__name__ == "RecoveryNode"
+assert behavior_tree.Inverter.__name__ == "Inverter"
+assert behavior_tree.SubTree.__name__ == "SubTree"
 assert behavior_tree.CompletionDisposition.CANCELED.value == "CANCELED"
 for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")
@@ -144,6 +153,7 @@ async def exercise() -> None:
 
     registry = behavior_tree.NodeRegistry()
     assert registry.resolve_type("int") is int
+    behavior_tree.register_control_nodes(registry)
 
     def port_factory(build):
         assert build.ports.read_input("value") == 7
@@ -159,19 +169,26 @@ async def exercise() -> None:
     )
     registry.freeze()
     registry_factory = registry.make_tree_factory(
-        behavior_tree.NodePlan("PortCheck", inputs={"value": "7"})
+        behavior_tree.NodePlan(
+            "Sequence",
+            children=(
+                behavior_tree.NodePlan("PortCheck", inputs={"value": "7"}),
+            ),
+        )
     )
     registry_context = behavior_tree.ExecutionContext(
         goal_id=uuid.uuid4(),
         loop=asyncio.get_running_loop(),
     )
     registry_engine = registry_context.create_engine(registry_factory)
+    assert registry_engine.tick() is py_trees.common.Status.RUNNING
     assert registry_engine.tick() is py_trees.common.Status.SUCCESS
     registry_engine.stop()
 
     leaf = py_trees.behaviours.Success(name="leaf")
-    root = py_trees.composites.Sequence(name="root", memory=False, children=[leaf])
+    root = behavior_tree.Sequence(name="root", execution=context, children=[leaf])
     engine = context.create_engine(lambda _context, _blackboard: root)
+    assert engine.tick() is py_trees.common.Status.RUNNING
     assert engine.tick() is py_trees.common.Status.SUCCESS
     engine.stop()
 

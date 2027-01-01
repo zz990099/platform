@@ -6,7 +6,8 @@ import asyncio
 import inspect
 import math
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import contextmanager
 from enum import Enum
 from threading import RLock
 from types import MappingProxyType
@@ -95,6 +96,7 @@ class ExecutionContext:
         self._goal_id = goal_id
         self._loop = loop
         self._scope = Scope(loop, clock=clock)
+        self._scope_stack: list[Scope] = [self._scope]
         self._blackboard = Blackboard(scope=self._scope)
         self._stop_event = asyncio.Event() if stop_event is None else stop_event
         self._clock = clock
@@ -123,6 +125,30 @@ class ExecutionContext:
     def scope(self) -> Scope:
         """Return the root lifetime scope for this Goal."""
         return self._scope
+
+    @property
+    def current_scope(self) -> Scope:
+        """Return the innermost scope active for the current synchronous tick."""
+        return self._scope_stack[-1]
+
+    @contextmanager
+    def use_scope(self, scope: Scope) -> Generator[None, None, None]:
+        """Push one branch or subtree scope for the duration of a synchronous tick."""
+        require_running_loop(self._loop)
+        if not isinstance(scope, Scope):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("scope must be a behavior-tree Scope")
+        current: Scope | None = scope
+        while current is not None and current is not self._scope:
+            current = current._parent  # pyright: ignore[reportPrivateUsage]
+        if current is not self._scope or scope._lock is not self._scope._lock:  # pyright: ignore[reportPrivateUsage]
+            raise ValueError("scope must belong to this execution context")
+        self._scope_stack.append(scope)
+        try:
+            yield
+        finally:
+            popped = self._scope_stack.pop()
+            if popped is not scope:
+                raise RuntimeError("execution scope stack was modified out of order")
 
     @property
     def blackboard(self) -> Blackboard:
