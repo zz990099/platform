@@ -5,7 +5,7 @@
 | 阶段 | 当前状态 |
 |---|---|
 | Stage 1 | Phase 0–8 工程实现完成；本机单容器部署、本机浏览器访问与三台 Mock 设备验收通过。原完整 Phase 8 外场交付项（离线空缓存、真实异机、独立人员签收）尚未执行。 |
-| Stage 2 | Phase 0–8 设计已冻结、实施方案及联合自审已完成（62 个计划 PR、209 组正式验收）。Phase 0、Phase 1 PASS；Phase 2 的 P2-2-01–03 已完成，P2-2-04 候选验证 PASS、等待 PR 合并与 main CI；Phase 3–8 尚未开始，Stage 2 最终验收尚未完成。 |
+| Stage 2 | Phase 0–8 设计已冻结、实施方案及联合自审已完成（62 个计划 PR、209 组正式验收）。Phase 0、Phase 1 PASS；Phase 2 的 P2-2-01–04 已完成，P2-2-05 候选验证 PASS、等待 PR 合并与 main CI；Phase 3–8 尚未开始，Stage 2 最终验收尚未完成。 |
 | Stage 3 | 仅登记后续增强，不属于 Stage 2 实施范围。 |
 
 ## 文档入口
@@ -16,7 +16,7 @@
 - Stage 3：[增强清单](docs/stage3/00.enhancements.md)
 - [工程协作规则](AGENTS.md) · [开发与验证入口](CONTRIBUTING.md) · [本地开发指南](docs/development/00.repository-setup.md)
 
-当前主分支已完成 Stage 2 Phase 0、Phase 1 与 Phase 2 的 P2-2-01–03，正在推进 P2-2-04 本地 XML DSL、受控展开、实时 SubTree 映射与后台加载取消，候选验证证据已齐备，等待 PR 合并与 main CI。Phase 3–8 尚未开工，Stage 2 最终验收尚未完成。文档合入、候选自测或单个 PR 合并不等于后续阶段放行或产品验收；现行实施进度以 [Stage 2 索引](docs/stage2/README.md)与各 Phase 实际记录为准。
+当前主分支已完成 Stage 2 Phase 0、Phase 1 与 Phase 2 的 P2-2-01–04，正在推进 P2-2-05 Entry Points 插件自动发现、原子装配与真实 wheel/sdist 独立交付，候选验证证据已齐备，等待 PR 合并与 main CI。Phase 3–8 尚未开工，Stage 2 最终验收尚未完成。文档合入、候选自测或单个 PR 合并不等于后续阶段放行或产品验收；现行实施进度以 [Stage 2 索引](docs/stage2/README.md)与各 Phase 实际记录为准。
 
 ## 快速验证（当前 Stage 1 代码基线）
 
