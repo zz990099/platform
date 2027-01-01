@@ -9,16 +9,18 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 DESCRIPTOR: _descriptor.FileDescriptor
 
 class InspectionGoal(_message.Message):
-    __slots__ = ("header", "device_id", "first", "second")
+    __slots__ = ("header", "device_id", "first", "second", "behavior_tree_url")
     HEADER_FIELD_NUMBER: _ClassVar[int]
     DEVICE_ID_FIELD_NUMBER: _ClassVar[int]
     FIRST_FIELD_NUMBER: _ClassVar[int]
     SECOND_FIELD_NUMBER: _ClassVar[int]
+    BEHAVIOR_TREE_URL_FIELD_NUMBER: _ClassVar[int]
     header: _task_pb2.TaskHeader
     device_id: str
     first: _geometry_pb2.Position
     second: _geometry_pb2.Position
-    def __init__(self, header: _Optional[_Union[_task_pb2.TaskHeader, _Mapping]] = ..., device_id: _Optional[str] = ..., first: _Optional[_Union[_geometry_pb2.Position, _Mapping]] = ..., second: _Optional[_Union[_geometry_pb2.Position, _Mapping]] = ...) -> None: ...
+    behavior_tree_url: str
+    def __init__(self, header: _Optional[_Union[_task_pb2.TaskHeader, _Mapping]] = ..., device_id: _Optional[str] = ..., first: _Optional[_Union[_geometry_pb2.Position, _Mapping]] = ..., second: _Optional[_Union[_geometry_pb2.Position, _Mapping]] = ..., behavior_tree_url: _Optional[str] = ...) -> None: ...
 
 class InspectionFeedback(_message.Message):
     __slots__ = ("completed_legs", "remaining_distance_m", "active_target")

@@ -21,6 +21,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--endpoint", required=True, help="Zenoh Router endpoint")
     parser.add_argument("--config", type=Path, default=None, help="Optional JSON settings file")
     parser.add_argument(
+        "--xml",
+        type=Path,
+        default=None,
+        help="Optional default absolute behavior-tree XML path",
+    )
+    parser.add_argument(
         "--ready-file",
         type=Path,
         default=None,
@@ -49,6 +55,7 @@ async def serve(
     endpoint: str,
     settings: InspectionServerSettings,
     ready_file: Path | None,
+    default_xml: Path | None = None,
 ) -> None:
     """Run the inspection server until SIGINT or SIGTERM."""
     stop = asyncio.Event()
@@ -57,7 +64,7 @@ async def serve(
     session = await open_session(client_session_config(endpoint))
     try:
         async with Node("inspection-server", session) as node:
-            server = InspectionServer(node, settings)
+            server = InspectionServer(node, settings, default_xml=default_xml)
             for sig in (signal.SIGINT, signal.SIGTERM):
                 loop.add_signal_handler(sig, stop.set)
                 installed.append(sig)
@@ -78,8 +85,16 @@ def main(argv: list[str] | None = None) -> int:
     endpoint = cast(str, args.endpoint)
     config_path = cast(Path | None, args.config)
     ready_file = cast(Path | None, args.ready_file)
+    default_xml = cast(Path | None, args.xml)
     settings = load_settings(config_path)
-    asyncio.run(serve(endpoint=endpoint, settings=settings, ready_file=ready_file))
+    asyncio.run(
+        serve(
+            endpoint=endpoint,
+            settings=settings,
+            ready_file=ready_file,
+            default_xml=default_xml,
+        )
+    )
     return 0
 
 

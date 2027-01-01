@@ -1,0 +1,32 @@
+<BehaviorTrees version="1" main="Inspection">
+  <BehaviorTree id="Inspection">
+    <Sequence>
+      <SubTree
+        ref="Leg"
+        point="{@goal.first}"
+        feedback="{first_feedback}"
+        result="{first_result}"
+        failure="{@first_failure}"
+      />
+      <SubTree
+        ref="Leg"
+        point="{@goal.second}"
+        feedback="{second_feedback}"
+        result="{second_result}"
+        failure="{@second_failure}"
+      />
+    </Sequence>
+  </BehaviorTree>
+  <BehaviorTree id="Leg">
+    <Input name="point" type="Position" />
+    <Output name="feedback" type="NavigateFeedback" />
+    <Output name="result" type="NavigateResult" />
+    <Output name="failure" type="str" />
+    <Navigate
+      header="{@goal.header}"
+      device_id="{@goal.device_id}"
+      target="{point}"
+      speed_mps="1.0"
+    />
+  </BehaviorTree>
+</BehaviorTrees>

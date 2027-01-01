@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from collections.abc import Sequence as SequenceCollection
+from pathlib import Path
 from types import TracebackType
-from typing import Self
+from typing import Self, cast
 
 from py_trees.behaviour import Behaviour
 from py_trees.common import Status
 
-from command_platform.common.v1 import geometry_pb2
+from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.inspection.v1 import inspection_pb2
 from command_platform.inspection.v1.bindings import (
@@ -19,9 +21,15 @@ from command_platform.inspection.v1.bindings import (
 )
 from command_platform_behavior_tree import (
     ActionNode,
+    Blackboard,
     BtActionServer,
     CompletionDisposition,
     ExecutionContext,
+    NodeBuildContext,
+    NodeCategory,
+    NodeRegistry,
+    NodeSpec,
+    PortSpec,
     Sequence,
 )
 from command_platform_sdk import ActionClient, ActionSpec, Node
@@ -49,6 +57,7 @@ _LEG_KEYS = (
 )
 
 type NavigationGoalFactory = Callable[[ExecutionContext], navigation_pb2.NavigateGoal]
+type NavigationGoalSource = navigation_pb2.NavigateGoal | NavigationGoalFactory
 type NavigationClient = ActionClient[
     navigation_pb2.NavigateGoal,
     navigation_pb2.NavigateFeedback,
@@ -70,11 +79,13 @@ class _InspectionActionNode(
         name: str,
         *,
         context: ExecutionContext,
-        goal: NavigationGoalFactory,
+        goal: NavigationGoalSource,
         feedback_key: str,
         result_key: str,
         failure_key: str,
+        failure_shared: bool = True,
         client: NavigationClient | None,
+        blackboard: Blackboard | None = None,
         submit_timeout_s: float,
         result_timeout_s: float,
         cleanup_timeout_s: float,
@@ -88,20 +99,23 @@ class _InspectionActionNode(
             client=client,
             feedback_key=feedback_key,
             result_key=result_key,
+            blackboard=blackboard,
             submit_timeout_s=submit_timeout_s,
             result_timeout_s=result_timeout_s,
             cleanup_timeout_s=cleanup_timeout_s,
         )
-        self._blackboard = context.blackboard
+        self._failure_blackboard = context.blackboard if blackboard is None else blackboard
         self._failure_key = failure_key
+        self._failure_shared = failure_shared
 
     def update(self) -> Status:
         status = super().update()
         if status is Status.FAILURE:
-            self._blackboard.set_shared(
-                self._failure_key,
-                self.last_failure_reason or "NAVIGATION_FAILED",
-            )
+            reason = self.last_failure_reason or "NAVIGATION_FAILED"
+            if self._failure_shared:
+                self._failure_blackboard.set_shared(self._failure_key, reason)
+            else:
+                self._failure_blackboard.set(self._failure_key, reason)
         return status
 
 
@@ -185,13 +199,19 @@ class InspectionServer:
         self,
         node: Node,
         settings: InspectionServerSettings | None = None,
+        *,
+        default_xml: Path | None = None,
+        bt_plugins: SequenceCollection[str] | None = None,
     ) -> None:
         if settings is not None and not isinstance(  # pyright: ignore[reportUnnecessaryIsInstance]
             settings,
             InspectionServerSettings,
         ):
             raise TypeError("settings must be InspectionServerSettings")
+        if default_xml is not None and not isinstance(default_xml, Path):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("default_xml must be a pathlib.Path")
         self._settings = InspectionServerSettings() if settings is None else settings
+        self._default_xml = default_xml
         self._server: BtActionServer[
             inspection_pb2.InspectionGoal,
             inspection_pb2.InspectionFeedback,
@@ -208,6 +228,8 @@ class InspectionServer:
             result_timeout=self._settings.result_timeout_s,
             tick_period_ms=self._settings.tick_period_ms,
             cleanup_timeout_s=self._settings.cleanup_timeout_s,
+            node_registry=self._build_node_registry(),
+            bt_plugins=bt_plugins,
         )
 
     @property
@@ -258,6 +280,11 @@ class InspectionServer:
             execution.blackboard.set_shared(_VALIDATION_ERROR_KEY, str(exc))
             raise
 
+        tree_path: str | Path | None = goal.behavior_tree_url or self._default_xml
+        if tree_path is not None:
+            await execution.load_behavior_tree(tree_path)
+            return
+
         def build_tree(
             context: ExecutionContext,
             _blackboard: object,
@@ -281,6 +308,52 @@ class InspectionServer:
             )
 
         execution.create_engine(build_tree)
+
+    def _build_node_registry(self) -> NodeRegistry:
+        registry = NodeRegistry()
+        registry.register_type("Position", geometry_pb2.Position)
+        registry.register_type("NavigateFeedback", navigation_pb2.NavigateFeedback)
+        registry.register_type("NavigateResult", navigation_pb2.NavigateResult)
+        registry.register(
+            NodeSpec(
+                "Navigate",
+                NodeCategory.ACTION,
+                self._xml_navigation_factory,
+                ports=(
+                    PortSpec("header", task_pb2.TaskHeader),
+                    PortSpec("device_id", str),
+                    PortSpec("target", geometry_pb2.Position),
+                    PortSpec(
+                        "speed_mps",
+                        float,
+                        default=self._settings.navigation_speed_mps,
+                    ),
+                ),
+            ),
+        )
+        return registry
+
+    def _xml_navigation_factory(self, build: NodeBuildContext) -> Behaviour:
+        goal = navigation_pb2.NavigateGoal(
+            header=cast(task_pb2.TaskHeader, build.ports.read_input("header")),
+            device_id=cast(str, build.ports.read_input("device_id")),
+            target=cast(geometry_pb2.Position, build.ports.read_input("target")),
+            speed_mps=cast(float, build.ports.read_input("speed_mps")),
+        )
+        return _InspectionActionNode(
+            build.spec.node_id,
+            context=build.execution,
+            goal=goal,
+            feedback_key="feedback",
+            result_key="result",
+            failure_key="failure",
+            failure_shared=False,
+            client=None,
+            blackboard=build.blackboard,
+            submit_timeout_s=self._settings.navigation_submit_timeout_s,
+            result_timeout_s=self._settings.navigation_result_timeout_s,
+            cleanup_timeout_s=self._settings.cleanup_timeout_s,
+        )
 
     def _new_navigation_node(
         self,

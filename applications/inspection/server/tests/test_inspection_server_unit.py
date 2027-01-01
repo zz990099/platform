@@ -6,6 +6,7 @@ from __future__ import annotations
 # pyright: reportPrivateUsage=false
 import asyncio
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
 
@@ -15,7 +16,12 @@ import zenoh
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.inspection.v1 import inspection_pb2
-from command_platform_behavior_tree import CompletionDisposition, ExecutionContext
+from command_platform_behavior_tree import (
+    BehaviorTreeXmlFileError,
+    CompletionDisposition,
+    ExecutionContext,
+    NodeRegistry,
+)
 from command_platform_sdk import Node
 from inspection_server import InspectionServer
 from inspection_server.server import _LEG_KEYS, _goal_for_leg, _validate_goal
@@ -104,11 +110,12 @@ def _goal(
     return goal
 
 
-def _context() -> ExecutionContext:
+def _context(*, node_registry: NodeRegistry | None = None) -> ExecutionContext:
     return ExecutionContext(
         goal_id=uuid4(),
         loop=asyncio.get_running_loop(),
         cleanup_timeout_s=1.0,
+        node_registry=node_registry,
     )
 
 
@@ -166,6 +173,8 @@ async def test_server_lifecycle_properties_and_invalid_settings() -> None:
         invalid = cast(Any, object())
         with pytest.raises(TypeError, match="InspectionServerSettings"):
             InspectionServer(node, invalid)
+        with pytest.raises(TypeError, match="default_xml"):
+            InspectionServer(node, default_xml=cast(Any, "inspection-tree.xml"))
 
         server = InspectionServer(node)
         assert server.settings.max_concurrent_goals == 4
@@ -176,6 +185,39 @@ async def test_server_lifecycle_properties_and_invalid_settings() -> None:
             assert entered is server
         assert server.is_closed
         await server.close()
+    finally:
+        if server is not None:
+            await server.close()
+        await node.close()
+
+
+@pytest.mark.asyncio
+async def test_explicit_behavior_tree_url_does_not_fall_back_to_default(
+    tmp_path: Path,
+) -> None:
+    """A non-empty Goal path owns selection; a load failure never retries default XML."""
+    node = Node("inspection-xml-precedence-unit", cast(zenoh.Session, _FakeSession()))
+    server: InspectionServer | None = None
+    try:
+        default_xml = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "inspection_server"
+            / "inspection-tree.xml"
+        )
+        server = InspectionServer(node, default_xml=default_xml)
+        registry = server._build_node_registry()
+        registry.freeze()
+        explicit_missing = tmp_path / "missing-explicit.xml"
+        goal = _goal()
+        goal.behavior_tree_url = str(explicit_missing)
+
+        with pytest.raises(BehaviorTreeXmlFileError) as raised:
+            await server._prepare_goal(
+                _context(node_registry=registry),
+                goal,
+            )
+        assert str(explicit_missing) in str(raised.value)
     finally:
         if server is not None:
             await server.close()

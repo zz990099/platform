@@ -75,6 +75,7 @@ SERVER_ARCHIVE_MEMBERS = (
     "inspection_server/__main__.py",
     "inspection_server/config.py",
     "inspection_server/inspection-server.json",
+    "inspection_server/inspection-tree.xml",
     "inspection_server/py.typed",
     "inspection_server/server.py",
 )
@@ -95,6 +96,7 @@ import asyncio
 import json
 import platform
 import sys
+from importlib.resources import files
 from importlib.metadata import requires, version
 from importlib.util import find_spec
 from pathlib import Path
@@ -184,13 +186,18 @@ origins["command_platform.devices"] = site_relative(Path(navigation_pb2.__file__
 first = geometry_pb2.Position(
     local=geometry_pb2.LocalPosition(frame_id="map2", x=10.25, y=5.0, z=0.0)
 )
+installed_tree = Path(str(files("inspection_server").joinpath("inspection-tree.xml")))
+assert installed_tree.is_file()
+assert "<BehaviorTrees" in installed_tree.read_text(encoding="utf-8")
 goal = inspection_pb2.InspectionGoal(
     header=task_pb2.TaskHeader(task_id="external-delivery"),
     device_id="UAV-001",
     first=first,
+    behavior_tree_url=str(installed_tree),
 )
 assert inspection_pb2.InspectionGoal.FromString(goal.SerializeToString()) == goal
 assert not goal.HasField("second")
+assert goal.behavior_tree_url == str(installed_tree)
 assert bindings.INSPECTION_EXECUTE_UID == "inspection/execute"
 assert bindings.INSPECTION_EXECUTE_SPEC.contract == (
     "command_platform.inspection.v1.Inspection.Execute"
@@ -198,6 +205,12 @@ assert bindings.INSPECTION_EXECUTE_SPEC.contract == (
 assert InspectionServer.__module__ == "inspection_server.server"
 assert InspectionServerSettings().max_concurrent_goals == 4
 assert parse_args(["--endpoint", "tcp/127.0.0.1:7447"]).endpoint == "tcp/127.0.0.1:7447"
+assert (
+    parse_args(
+        ["--endpoint", "tcp/127.0.0.1:7447", "--xml", str(installed_tree)]
+    ).xml
+    == installed_tree
+)
 
 for entry in sys.path:
     normalized = entry.replace("\\\\", "/")
@@ -216,8 +229,30 @@ print(
     json.dumps(
         {
             "module_origins": origins,
+            "packaged_behavior_tree": site_relative(installed_tree),
             "python_version": platform.python_version(),
             "versions": expected_versions,
+        },
+        sort_keys=True,
+    )
+)
+"""
+
+INSTALLED_XML_PROBE = """\
+import json
+from importlib.resources import files
+from pathlib import Path
+
+resource = files("inspection_server").joinpath("inspection-tree.xml")
+path = Path(str(resource)).resolve()
+assert path.is_file()
+parts = path.parts
+index = parts.index("site-packages")
+print(
+    json.dumps(
+        {
+            "origin": "/".join(parts[index:]),
+            "path": str(path),
         },
         sort_keys=True,
     )
@@ -471,6 +506,12 @@ def _validate_probe(summary: dict[str, object], *, label: str) -> None:
         if not origin.startswith("site-packages/"):
             raise RuntimeError(f"{label} module {name} did not import from site-packages")
     require_str(summary.get("python_version"), f"{label} python_version")
+    packaged_tree = require_str(
+        summary.get("packaged_behavior_tree"),
+        f"{label} packaged_behavior_tree",
+    )
+    if packaged_tree != "site-packages/inspection_server/inspection-tree.xml":
+        raise RuntimeError(f"{label} packaged behavior tree is {packaged_tree!r}")
 
 
 def _install_probe(
@@ -552,6 +593,24 @@ def _exercise_external_start(
     temporary_root.mkdir(parents=True, exist_ok=True)
     ready_file = temporary_root / "external-ready.json"
     log_path = temporary_root / "external-server.log"
+    installed_xml_probe = run_json_program(
+        python,
+        INSTALLED_XML_PROBE,
+        cwd=temporary_root,
+        label="installed inspection XML probe",
+    )
+    installed_xml = require_str(
+        installed_xml_probe.get("path"),
+        "installed inspection XML path",
+    )
+    installed_xml_origin = require_str(
+        installed_xml_probe.get("origin"),
+        "installed inspection XML origin",
+    )
+    if not installed_xml_origin.startswith("site-packages/inspection_server/"):
+        raise RuntimeError(
+            f"installed inspection XML resolved outside site-packages: {installed_xml_origin!r}"
+        )
     environment = clean_environment()
     environment.pop("ZENOH_CONFIG", None)
     with log_path.open("wb") as log_handle:
@@ -563,6 +622,8 @@ def _exercise_external_start(
                 "inspection_server",
                 "--endpoint",
                 endpoint,
+                "--xml",
+                installed_xml,
                 "--ready-file",
                 str(ready_file),
             ],
@@ -591,6 +652,8 @@ def _exercise_external_start(
             _stop_process(process, log_path=log_path)
     return {
         "outside_repository_cwd": True,
+        "packaged_xml_origin": installed_xml_origin,
+        "packaged_xml_used": True,
         "pid_present": isinstance(ready.get("pid"), int),
         "root_matching": True,
         "ready_action_uid": ready.get("action_uid"),
@@ -776,6 +839,7 @@ def main() -> int:
                 "negative": negative,
                 "checks": {
                     "exact_dependency_metadata": True,
+                    "packaged_behavior_tree_in_wheel_and_sdist": True,
                     "only_public_workspace_closure": True,
                     "no_business_core_packages": True,
                     "wheel_installed_outside_repository": True,
