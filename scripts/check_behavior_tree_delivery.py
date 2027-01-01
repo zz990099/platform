@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Verify the behavior-tree wheel and sdist in isolated clean environments."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import zipfile
+from email.parser import Parser
+from email.policy import compat32
+from pathlib import Path
+from typing import Literal, cast
+
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.check_contract_install import (  # noqa: E402
+    EXPECTED_VERSION,
+    FORBIDDEN_ARCHIVE_SUFFIXES,
+    Artifact,
+    archive_members,
+    build_distributions,
+    build_wheel_from_sdist,
+    create_venv,
+    find_one,
+    git_source_identity,
+    install_files,
+    require_installed_workspace,
+    require_mapping,
+    require_pip_check,
+    require_str,
+    run_json_program,
+    sha256_file,
+    temporary_workspace,
+)
+
+DISTRIBUTION = "command-platform-behavior-tree"
+ARTIFACT_PREFIX = "command_platform_behavior_tree"
+IMPORT_ROOT = "command_platform_behavior_tree"
+EXPECTED_DEPENDENCIES = {
+    "protobuf": "==7.37.1",
+    "py-trees": "==2.3.0",
+}
+REQUIRED_ARCHIVE_MEMBERS = (
+    f"{IMPORT_ROOT}/__init__.py",
+    f"{IMPORT_ROOT}/blackboard.py",
+    f"{IMPORT_ROOT}/context.py",
+    f"{IMPORT_ROOT}/engine.py",
+    f"{IMPORT_ROOT}/lifecycle.py",
+    f"{IMPORT_ROOT}/py.typed",
+)
+PROBE_PROGRAM = """\
+import asyncio
+import json
+import platform
+import sys
+import uuid
+from importlib.metadata import requires, version
+from importlib.util import find_spec
+from pathlib import Path
+
+import google.protobuf as protobuf
+import py_trees
+
+import command_platform_behavior_tree as behavior_tree
+
+
+def site_relative(path: Path) -> str:
+    parts = path.resolve().parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+assert version("command-platform-behavior-tree") == "0.1.0"
+assert version("protobuf") == "7.37.1"
+assert version("py_trees") == "2.3.0"
+assert set(requires("command-platform-behavior-tree") or []) == {
+    "protobuf==7.37.1",
+    "py-trees==2.3.0",
+}
+for forbidden in (
+    "command_platform",
+    "command_platform_action_utils",
+    "command_platform_runtime",
+    "command_platform_sdk",
+    "command_platform_spatial",
+    "device_devkit",
+    "device_manager",
+    "mock_adapter",
+    "resource_manager",
+    "task_control",
+    "task_devkit",
+    "builtin_tasks",
+    "web_gateway",
+):
+    assert find_spec(forbidden) is None, forbidden
+
+package_root = Path(behavior_tree.__file__).resolve().parent
+assert "site-packages" in package_root.parts
+assert (package_root / "py.typed").is_file()
+for entry in sys.path:
+    assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")
+
+
+async def exercise() -> None:
+    context = behavior_tree.ExecutionContext(
+        goal_id=uuid.uuid4(),
+        loop=asyncio.get_running_loop(),
+    )
+    leaf = py_trees.behaviours.Success(name="leaf")
+    root = py_trees.composites.Sequence(name="root", memory=False, children=[leaf])
+    engine = context.create_engine(lambda _context, _blackboard: root)
+    assert engine.tick() is py_trees.common.Status.SUCCESS
+    engine.stop()
+
+
+asyncio.run(exercise())
+print(
+    json.dumps(
+        {
+            "module_origins": {
+                "command_platform_behavior_tree": site_relative(
+                    Path(behavior_tree.__file__)
+                ),
+                "py_trees": site_relative(Path(py_trees.__file__)),
+                "protobuf": site_relative(Path(protobuf.__file__)),
+            },
+            "python_version": platform.python_version(),
+            "versions": {
+                "command-platform-behavior-tree": version(
+                    "command-platform-behavior-tree"
+                ),
+                "protobuf": version("protobuf"),
+                "py_trees": version("py_trees"),
+            },
+        },
+        sort_keys=True,
+    )
+)
+"""
+
+
+def parse_args() -> argparse.Namespace:
+    """Parse artifact, report, and clean-source options."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--dist-dir",
+        type=Path,
+        default=None,
+        help="Reuse an existing directory containing the behavior-tree wheel and sdist",
+    )
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=None,
+        help="Optional path for a sanitized behavior-tree delivery manifest",
+    )
+    parser.add_argument(
+        "--require-clean",
+        action="store_true",
+        help="Require a clean Git worktree before validating the candidate",
+    )
+    return parser.parse_args()
+
+
+def validate_archive(
+    path: Path,
+    *,
+    kind: Literal["wheel", "sdist"],
+) -> None:
+    """Require public package members and reject sensitive archive entries."""
+    members = archive_members(path, kind)
+    for required in REQUIRED_ARCHIVE_MEMBERS:
+        present = (
+            required in members
+            if kind == "wheel"
+            else any(member.endswith(f"/src/{required}") for member in members)
+        )
+        if not present:
+            raise RuntimeError(f"{path.name} is missing required member {required}")
+    for member in members:
+        normalized = member.replace("\\", "/").lower()
+        if normalized.endswith(FORBIDDEN_ARCHIVE_SUFFIXES) or Path(normalized).name in {
+            ".env",
+            "id_rsa",
+        }:
+            raise RuntimeError(f"{path.name} contains forbidden sensitive member {member}")
+
+
+def validate_wheel_metadata(path: Path) -> None:
+    """Require the exact frozen runtime dependency set and package version."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            metadata_members = sorted(
+                name
+                for name in archive.namelist()
+                if name.count("/") == 1 and name.endswith(".dist-info/METADATA")
+            )
+            if len(metadata_members) != 1:
+                raise RuntimeError(f"{path.name} must contain exactly one dist-info METADATA")
+            raw_metadata = archive.read(metadata_members[0])
+    except (OSError, zipfile.BadZipFile) as exc:
+        raise RuntimeError(f"cannot read {path.name} metadata: {exc}") from exc
+    message = Parser(policy=compat32).parsestr(raw_metadata.decode("utf-8"))
+    if message.get("Name") != DISTRIBUTION:
+        raise RuntimeError(f"{path.name} has unexpected Name metadata")
+    if message.get("Version") != EXPECTED_VERSION:
+        raise RuntimeError(f"{path.name} has unexpected Version metadata")
+    raw_requirements = message.get_all("Requires-Dist", [])
+    requirements = [Requirement(raw) for raw in raw_requirements]
+    actual = {
+        str(canonicalize_name(requirement.name)): str(requirement.specifier)
+        for requirement in requirements
+    }
+    if actual != EXPECTED_DEPENDENCIES:
+        raise RuntimeError(
+            f"{path.name} dependencies are {actual!r}, expected {EXPECTED_DEPENDENCIES!r}"
+        )
+
+
+def collect_artifact(
+    dist_dir: Path,
+    *,
+    kind: Literal["wheel", "sdist"],
+) -> Artifact:
+    """Find, validate, and hash the single requested behavior-tree artifact."""
+    if kind == "wheel":
+        path = find_one(
+            sorted(dist_dir.glob(f"{ARTIFACT_PREFIX}-{EXPECTED_VERSION}-*.whl")),
+            f"{DISTRIBUTION} wheel in {dist_dir}",
+        )
+    else:
+        path = find_one(
+            sorted(dist_dir.glob(f"{ARTIFACT_PREFIX}-{EXPECTED_VERSION}.tar.gz")),
+            f"{DISTRIBUTION} sdist in {dist_dir}",
+        )
+    validate_archive(path, kind=kind)
+    if kind == "wheel":
+        validate_wheel_metadata(path)
+    return Artifact(name=path.name, kind=kind, path=path, sha256=sha256_file(path))
+
+
+def validate_probe(summary: dict[str, object], *, label: str) -> None:
+    """Validate the installed metadata and site-packages origins."""
+    versions = require_mapping(summary.get("versions"), f"{label} versions")
+    expected_versions = {
+        DISTRIBUTION: EXPECTED_VERSION,
+        "protobuf": "7.37.1",
+        "py_trees": "2.3.0",
+    }
+    if versions != expected_versions:
+        raise RuntimeError(f"{label} versions are {versions!r}, expected {expected_versions!r}")
+    origins = require_mapping(summary.get("module_origins"), f"{label} module origins")
+    expected_origins = {IMPORT_ROOT, "py_trees", "protobuf"}
+    if set(origins) != expected_origins:
+        raise RuntimeError(
+            f"{label} module origins are {sorted(origins)!r}, expected {sorted(expected_origins)!r}"
+        )
+    for name, raw_origin in origins.items():
+        origin = require_str(raw_origin, f"{label} module origin {name}")
+        if not origin.startswith("site-packages/"):
+            raise RuntimeError(f"{label} module {name} did not import from site-packages")
+    require_str(summary.get("python_version"), f"{label} python_version")
+
+
+def run_install_probe(
+    artifact: Path,
+    *,
+    label: str,
+    temporary_root: Path,
+) -> dict[str, object]:
+    """Install one artifact into an empty environment and exercise the package."""
+    python = create_venv(temporary_root / f"{label}-venv")
+    install_files(
+        python,
+        [artifact],
+        cwd=temporary_root,
+        label=f"{label} isolated install",
+    )
+    require_installed_workspace(
+        python,
+        (DISTRIBUTION,),
+        cwd=temporary_root,
+        label=f"{label} workspace closure",
+    )
+    require_pip_check(
+        python,
+        cwd=temporary_root,
+        label=f"{label} pip check",
+    )
+    summary = run_json_program(
+        python,
+        PROBE_PROGRAM,
+        cwd=temporary_root,
+        label=f"{label} installed package probe",
+    )
+    validate_probe(summary, label=label)
+    return summary
+
+
+def main() -> int:
+    """Build or reuse candidate artifacts and verify both delivery formats."""
+    args = parse_args()
+    try:
+        source_identity = git_source_identity(require_clean=bool(args.require_clean))
+        with temporary_workspace() as temp_dir:
+            temporary_root = Path(temp_dir)
+            if args.dist_dir is None:
+                dist_dir = temporary_root / "dist"
+                build_distributions(dist_dir)
+            else:
+                dist_dir = cast(Path, args.dist_dir).expanduser().resolve()
+            wheel = collect_artifact(dist_dir, kind="wheel")
+            sdist = collect_artifact(dist_dir, kind="sdist")
+            sdist_wheel = build_wheel_from_sdist(
+                sdist.path,
+                out_dir=temporary_root / "sdist-rebuilt",
+                cwd=temporary_root,
+            )
+            validate_wheel_metadata(sdist_wheel)
+            wheel_probe = run_install_probe(
+                wheel.path,
+                label="wheel",
+                temporary_root=temporary_root,
+            )
+            sdist_probe = run_install_probe(
+                sdist_wheel,
+                label="sdist-rebuilt",
+                temporary_root=temporary_root,
+            )
+            report: dict[str, object] = {
+                "schema_version": 1,
+                "source": source_identity,
+                "artifacts": [
+                    {
+                        "name": artifact.name,
+                        "kind": artifact.kind,
+                        "sha256": artifact.sha256,
+                    }
+                    for artifact in (wheel, sdist)
+                ],
+                "rebuilt_sdist_wheel": {
+                    "name": sdist_wheel.name,
+                    "sha256": sha256_file(sdist_wheel),
+                },
+                "probes": {
+                    "wheel": wheel_probe,
+                    "sdist_rebuilt_wheel": sdist_probe,
+                },
+                "checks": {
+                    "wheel_installed_outside_repository": True,
+                    "sdist_rebuilt_and_installed_outside_repository": True,
+                    "exact_dependency_metadata": True,
+                    "no_business_workspace_packages": True,
+                    "api_import_and_tick": True,
+                },
+            }
+            if args.report is not None:
+                report_path = cast(Path, args.report).expanduser()
+                report_path.parent.mkdir(parents=True, exist_ok=True)
+                report_path.write_text(
+                    json.dumps(report, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+            print(
+                "Behavior-tree delivery check passed: wheel and sdist-rebuilt wheel "
+                "installed in isolated environments with exact dependencies and no Core."
+            )
+    except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
