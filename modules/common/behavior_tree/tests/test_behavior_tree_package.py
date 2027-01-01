@@ -10,15 +10,17 @@ pytestmark = pytest.mark.unit
 
 
 def test_public_package_exports_stage2_primitives() -> None:
-    """The wheel exposes its version and Phase 1 primitive API."""
+    """The wheel exposes its version and Stage 2 primitive API."""
     assert command_platform_behavior_tree.__version__ == "0.1.0"
     required = {
         "ActionNode",
         "Activation",
         "BehaviorTreeEngine",
+        "BehaviorTreeXmlError",
         "Blackboard",
         "BlackboardAliasError",
         "BlackboardError",
+        "BlackboardPathError",
         "BlackboardReadOnlyError",
         "BlackboardReference",
         "BlackboardScopeError",
@@ -30,6 +32,9 @@ def test_public_package_exports_stage2_primitives() -> None:
         "DEFAULT_ACTION_SUBMIT_TIMEOUT_S",
         "DEFAULT_TICK_PERIOD_MS",
         "ExecutionContext",
+        "Fallback",
+        "IfThenElse",
+        "Inverter",
         "NO_PORT_VALUE",
         "NodeBuildContext",
         "NodeCategory",
@@ -38,13 +43,19 @@ def test_public_package_exports_stage2_primitives() -> None:
         "NodeSpec",
         "Operation",
         "OutputBinding",
+        "ParallelAll",
+        "ParallelAny",
         "PortBindings",
         "PortDirection",
         "PortNode",
         "PortSpec",
         "ReferenceBinding",
+        "RecoveryNode",
         "Scope",
+        "Sequence",
+        "SubTree",
         "TreeFactory",
+        "register_control_nodes",
     }
     assert required <= set(command_platform_behavior_tree.__all__)
     for name in required:

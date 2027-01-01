@@ -54,16 +54,19 @@ REQUIRED_ARCHIVE_MEMBERS = (
     f"{IMPORT_ROOT}/context.py",
     f"{IMPORT_ROOT}/controls.py",
     f"{IMPORT_ROOT}/engine.py",
+    f"{IMPORT_ROOT}/field_path.py",
     f"{IMPORT_ROOT}/lifecycle.py",
     f"{IMPORT_ROOT}/ports.py",
     f"{IMPORT_ROOT}/py.typed",
     f"{IMPORT_ROOT}/registry.py",
+    f"{IMPORT_ROOT}/xml.py",
 )
 PROBE_PROGRAM = """\
 import asyncio
 import json
 import platform
 import sys
+import tempfile
 import uuid
 from importlib.metadata import requires, version
 from importlib.util import find_spec
@@ -113,6 +116,7 @@ assert (package_root / "py.typed").is_file()
 assert behavior_tree.BtActionServer.__name__ == "BtActionServer"
 assert behavior_tree.ActionNode.__name__ == "ActionNode"
 assert behavior_tree.BlackboardReference.__name__ == "BlackboardReference"
+assert behavior_tree.BlackboardPathError.__name__ == "BlackboardPathError"
 assert behavior_tree.BlackboardAliasError.__name__ == "BlackboardAliasError"
 assert behavior_tree.BlackboardReadOnlyError.__name__ == "BlackboardReadOnlyError"
 assert behavior_tree.PortSpec.__name__ == "PortSpec"
@@ -126,6 +130,7 @@ assert behavior_tree.ParallelAny.__name__ == "ParallelAny"
 assert behavior_tree.RecoveryNode.__name__ == "RecoveryNode"
 assert behavior_tree.Inverter.__name__ == "Inverter"
 assert behavior_tree.SubTree.__name__ == "SubTree"
+assert behavior_tree.BehaviorTreeXmlError.__name__ == "BehaviorTreeXmlError"
 assert behavior_tree.CompletionDisposition.CANCELED.value == "CANCELED"
 for entry in sys.path:
     assert not entry.replace("\\\\", "/").endswith("/modules/common/behavior_tree/src")
@@ -184,6 +189,25 @@ async def exercise() -> None:
     assert registry_engine.tick() is py_trees.common.Status.RUNNING
     assert registry_engine.tick() is py_trees.common.Status.SUCCESS
     registry_engine.stop()
+
+    with tempfile.TemporaryDirectory() as temporary_directory:
+        xml_path = Path(temporary_directory) / "tree.xml"
+        xml_path.write_text(
+            '<BehaviorTrees version="1" main="Main">'
+            '<BehaviorTree id="Main"><Sequence>'
+            '<PortCheck value="7"/>'
+            "</Sequence></BehaviorTree></BehaviorTrees>",
+            encoding="utf-8",
+        )
+        xml_context = behavior_tree.ExecutionContext(
+            goal_id=uuid.uuid4(),
+            loop=asyncio.get_running_loop(),
+            node_registry=registry,
+        )
+        xml_engine = await xml_context.load_behavior_tree(xml_path)
+        assert xml_engine.tick() is py_trees.common.Status.RUNNING
+        assert xml_engine.tick() is py_trees.common.Status.SUCCESS
+        xml_engine.stop()
 
     leaf = py_trees.behaviours.Success(name="leaf")
     root = behavior_tree.Sequence(name="root", execution=context, children=[leaf])

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import math
+import threading
 import time
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID, uuid4
@@ -18,6 +20,7 @@ import zenoh
 from py_trees.behaviour import Behaviour
 from py_trees.common import Status
 
+import command_platform_behavior_tree.xml as xml_module
 from command_platform.examples.v1 import compute_pb2
 from command_platform_behavior_tree import (
     BtActionServer,
@@ -25,6 +28,10 @@ from command_platform_behavior_tree import (
     EngineAlreadyAttemptedError,
     EngineStoppedError,
     ExecutionContext,
+    NodeBuildContext,
+    NodeCategory,
+    NodeRegistry,
+    NodeSpec,
 )
 from command_platform_sdk import ActionSpec, Node
 from command_platform_sdk.platform.contract.v1 import action_pb2
@@ -213,6 +220,7 @@ def _make_server(
     cleanup_timeout_s: float = 2.0,
     clock: Callable[[], float] = time.monotonic,
     sleep: SleepCallback = asyncio.sleep,
+    node_registry: NodeRegistry | None = None,
 ) -> BtActionServer[ComputeGoal, ComputeFeedback, ComputeResult]:
     return BtActionServer(
         node,
@@ -228,6 +236,7 @@ def _make_server(
         cleanup_timeout_s=cleanup_timeout_s,
         clock=clock,
         sleep=sleep,
+        node_registry=node_registry,
     )
 
 
@@ -406,6 +415,13 @@ async def test_constructor_validation_and_async_callable_support() -> None:
                 on_completion=completion_callback,
                 cleanup_timeout_s=cast(Any, "slow"),
             )
+        with pytest.raises(TypeError, match="node_registry"):
+            _make_server(
+                node,
+                on_goal=goal_callback,
+                on_completion=completion_callback,
+                node_registry=cast(Any, object()),
+            )
 
         async with BtActionServer(
             node,
@@ -422,6 +438,16 @@ async def test_constructor_validation_and_async_callable_support() -> None:
             assert server.max_goals == 64
             assert server.result_timeout == 3600.0
             assert server.cleanup_timeout_s == 5.0
+            assert server.node_registry.frozen
+            assert {
+                "Sequence",
+                "Fallback",
+                "IfThenElse",
+                "ParallelAll",
+                "ParallelAny",
+                "RecoveryNode",
+                "Inverter",
+            } <= server.node_registry.node_ids
             await server.close()
             await server.close()
             assert server.is_closed
@@ -681,6 +707,108 @@ async def test_cancel_during_preparation_wakes_and_rejects_late_engine_creation(
         assert late_construction_rejected.is_set()
         assert leaves == []
         assert dispositions == [CompletionDisposition.CANCELED]
+
+
+@pytest.mark.asyncio
+async def test_xml_load_cancel_is_terminal_and_other_goal_is_unaffected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Root cancellation during XML loading discards its plan while another Goal succeeds."""
+    blocked_path = tmp_path / "blocked.xml"
+    valid_path = tmp_path / "valid.xml"
+    xml_text = (
+        '<BehaviorTrees version="1" main="M">'
+        '<BehaviorTree id="M"><Leaf/></BehaviorTree></BehaviorTrees>'
+    )
+    blocked_path.write_text(xml_text, encoding="utf-8")
+    valid_path.write_text(xml_text, encoding="utf-8")
+    registry = NodeRegistry()
+    factory_calls = 0
+
+    def leaf_factory(_build: NodeBuildContext) -> Behaviour:
+        nonlocal factory_calls
+        factory_calls += 1
+        return py_trees.behaviours.Success("leaf")
+
+    registry.register(
+        NodeSpec("Leaf", NodeCategory.ACTION, leaf_factory),
+        source="server-xml-test",
+    )
+    real_loader = xml_module.load_behavior_tree_plan
+    started = threading.Event()
+    release = threading.Event()
+    finished = threading.Event()
+
+    def delayed_loader(
+        path_value: object,
+        registry_value: NodeRegistry,
+    ) -> object:
+        if Path(cast(Any, path_value)) == blocked_path:
+            started.set()
+            try:
+                if not release.wait(3.0):
+                    raise RuntimeError("server XML loader test barrier timed out")
+            finally:
+                finished.set()
+        return real_loader(cast(Any, path_value), registry_value)
+
+    monkeypatch.setattr(xml_module, "load_behavior_tree_plan", delayed_loader)
+
+    async def on_goal(execution: ExecutionContext, goal: ComputeGoal) -> None:
+        path = blocked_path if goal.steps == 1 else valid_path
+        await execution.load_behavior_tree(path)
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return ComputeResult(done=2) if disposition is CompletionDisposition.SUCCEEDED else None
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            max_concurrent_goals=2,
+            max_goals=4,
+            node_registry=registry,
+        ) as server,
+    ):
+        canceled_id = uuid4()
+        succeeded_id = uuid4()
+        assert (
+            server.submit_goal(canceled_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        assert await asyncio.to_thread(started.wait, 2.0)
+        assert (
+            server.submit_goal(succeeded_id, ComputeGoal(steps=2)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        succeeded = await asyncio.wait_for(
+            server.wait_for_result(succeeded_id),
+            timeout=2.0,
+        )
+        assert succeeded is not None
+        assert succeeded.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert _result_payload(succeeded) == ComputeResult(done=2)
+
+        assert server.cancel_goal(canceled_id).decision == action_pb2.CANCEL_DECISION_ACCEPTED
+        canceled = await asyncio.wait_for(
+            server.wait_for_result(canceled_id),
+            timeout=2.0,
+        )
+        assert canceled is not None
+        assert canceled.status == action_pb2.GOAL_STATUS_CANCELED
+        assert canceled.stop_reason == "USER_CANCEL"
+        release.set()
+        assert await asyncio.to_thread(finished.wait, 2.0)
+        assert factory_calls == 1
+        assert server.unfinished_goal_count == 0
+        assert server.goal_status(canceled_id) == action_pb2.GOAL_STATUS_CANCELED
+        assert server.goal_status(succeeded_id) == action_pb2.GOAL_STATUS_SUCCEEDED
 
 
 @pytest.mark.asyncio

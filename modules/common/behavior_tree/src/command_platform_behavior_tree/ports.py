@@ -16,8 +16,16 @@ from google.protobuf.message import Message
 from py_trees.behaviour import Behaviour
 from py_trees.common import Status
 
-from command_platform_behavior_tree.blackboard import Blackboard
+from command_platform_behavior_tree.blackboard import (
+    Blackboard,
+    BlackboardPathError,
+)
 from command_platform_behavior_tree.context import ExecutionContext
+from command_platform_behavior_tree.field_path import (
+    PROTOBUF_PATH_ABSENT,
+    FieldPathError,
+    read_protobuf_field_path,
+)
 from command_platform_behavior_tree.lifecycle import (
     Activation,
     ActivationClosedError,
@@ -29,7 +37,6 @@ _INTEGER = re.compile(r"^[+-]?[0-9]+$")
 _REFERENCE = re.compile(r"^\{(@)?([A-Za-z_][A-Za-z0-9_]*)((?:\.[A-Za-z_][A-Za-z0-9_]*)*)\}$")
 _OUTPUT_REFERENCE = re.compile(r"^\{(@)?([A-Za-z_][A-Za-z0-9_]*)\}$")
 _NO_DEFAULT = object()
-_ABSENT = object()
 NO_PORT_VALUE = object()
 
 _SCALAR_TYPES = (bool, int, float, str, bytes)
@@ -381,6 +388,24 @@ def validate_port_declarations(
     return _validate_ports(ports)
 
 
+def compile_input_binding(port: PortSpec, expression: object) -> InputBinding:
+    """Parse one input and normalize constants against its declared type."""
+    if not isinstance(port, PortSpec):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise PortSpecError("port must be a PortSpec")
+    if port.direction is not PortDirection.IN:
+        raise PortBindingError(f"port {port.name!r} is not an input")
+    binding = parse_input_binding(expression)
+    if isinstance(binding, ConstantBinding):
+        return ConstantBinding(
+            _normalize_constant(
+                binding.value,
+                port.value_type,
+                label=f"input port {port.name!r}",
+            )
+        )
+    return binding
+
+
 def _compile_bindings(
     ports: tuple[PortSpec, ...],
     inputs: Mapping[str, object] | None,
@@ -411,16 +436,10 @@ def _compile_bindings(
                 if port.required:
                     raise PortMissingError(f"required input port {port.name!r} is not bound")
                 continue
-            binding = parse_input_binding(input_values[port.name])
-            if isinstance(binding, ConstantBinding):
-                binding = ConstantBinding(
-                    _normalize_constant(
-                        binding.value,
-                        port.value_type,
-                        label=f"input port {port.name!r}",
-                    )
-                )
-            compiled_inputs[port.name] = binding
+            compiled_inputs[port.name] = compile_input_binding(
+                port,
+                input_values[port.name],
+            )
         elif port.name not in output_values:
             if port.required:
                 raise PortMissingError(f"required output port {port.name!r} is not bound")
@@ -437,23 +456,6 @@ def validate_port_bindings(
     """Validate declarations, names, constants, defaults, and required bindings."""
     validated_ports = _validate_ports(ports)
     _compile_bindings(validated_ports, inputs, outputs)
-
-
-def _read_field_path(message: Message, path: tuple[str, ...]) -> object:
-    current: object = message
-    for field_name in path:
-        if not isinstance(current, Message):
-            raise PortBindingError(f"cannot read field {field_name!r} from a non-message value")
-        descriptor = current.DESCRIPTOR
-        field = descriptor.fields_by_name.get(field_name)
-        if field is None:
-            raise PortBindingError(f"unknown field {field_name!r} on {descriptor.full_name}")
-        if field.is_repeated:
-            raise PortBindingError(f"repeated or map field {field_name!r} is not readable")
-        if field.has_presence and not current.HasField(field_name):
-            return _ABSENT
-        current = getattr(current, field_name)
-    return current
 
 
 class _FieldTypeCarrier(Protocol):
@@ -595,9 +597,14 @@ class PortBindings:
             raise PortMissingError(
                 f"input port {port.name!r} references missing key {binding.key!r}"
             ) from exc
+        except BlackboardPathError as exc:
+            raise PortBindingError(str(exc)) from exc
         if binding.path:
-            raw = _read_field_path(cast(Message, raw), binding.path)
-            if raw is _ABSENT:
+            try:
+                raw = read_protobuf_field_path(raw, binding.path)
+            except FieldPathError as exc:
+                raise PortBindingError(str(exc)) from exc
+            if raw is PROTOBUF_PATH_ABSENT:
                 raise PortMissingError(f"input port {port.name!r} path is absent")
         validated = _validate_dynamic(
             raw,

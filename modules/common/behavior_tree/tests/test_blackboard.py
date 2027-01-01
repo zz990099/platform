@@ -10,13 +10,14 @@ from collections.abc import Callable
 from typing import Any, cast
 
 import pytest
-from google.protobuf import wrappers_pb2
+from google.protobuf import struct_pb2, wrappers_pb2
 
 from command_platform_behavior_tree import (
     Activation,
     ActivationClosedError,
     Blackboard,
     BlackboardAliasError,
+    BlackboardPathError,
     BlackboardReadOnlyError,
     BlackboardReference,
     BlackboardScopeError,
@@ -442,6 +443,93 @@ async def test_aliases_follow_live_storage_and_chain_without_copying() -> None:
 
     rear.delete("end")
     assert not root.exists("target")
+
+
+@pytest.mark.asyncio
+async def test_field_path_and_constant_references_are_live_cloned_and_readonly() -> None:
+    """Protobuf path aliases and constants stay live, isolated, and non-writable."""
+    context = ExecutionContext(
+        goal_id=uuid.uuid4(),
+        loop=asyncio.get_running_loop(),
+    )
+    root = context.blackboard
+    child_scope = context.scope.create_child()
+    child = root.for_scope(child_scope)
+    root.set_shared("message", wrappers_pb2.StringValue(value="first"))
+    field_reference = root.reference(
+        "message",
+        shared=True,
+        path=("value",),
+    )
+    assert field_reference.path == ("value",)
+    assert field_reference.read_only is True
+    with pytest.raises(ValueError, match="always read-only"):
+        field_reference.with_read_only(False)
+    child.bind_alias("field", field_reference)
+    child.bind_alias("chained", child.reference("field"))
+    assert child.get("field") == "first"
+    assert child.get("chained") == "first"
+    root.set_shared("message", wrappers_pb2.StringValue(value="second"))
+    assert child.get("field") == "second"
+    assert child.get("chained") == "second"
+    assert child.exists("field")
+    with pytest.raises(BlackboardReadOnlyError):
+        child.set("field", "bad")
+    with pytest.raises(BlackboardReadOnlyError):
+        child.delete("chained")
+    with pytest.raises(BlackboardReadOnlyError):
+        child.update("field", lambda _value: "bad")
+
+    constant = root.constant_reference({"items": [1]})
+    with pytest.raises(ValueError, match="always read-only"):
+        constant.with_read_only(False)
+    child.bind_alias("constant", constant)
+    first = cast(dict[str, list[int]], child.get("constant"))
+    first["items"].append(2)
+    assert child.get("constant") == {"items": [1]}
+    assert child.exists("constant")
+    with pytest.raises(BlackboardReadOnlyError):
+        child.set("constant", {"items": [3]})
+
+    root.set_shared("optional", struct_pb2.Value())
+    absent_reference = root.reference(
+        "optional",
+        shared=True,
+        path=("string_value",),
+    )
+    child.bind_alias("optional_value", absent_reference)
+    assert not child.exists("optional_value")
+    assert child.get("optional_value", "fallback") == "fallback"
+    with pytest.raises(KeyError):
+        child.get("optional_value")
+    root.set_shared(
+        "optional",
+        struct_pb2.Value(string_value="present"),
+    )
+    assert child.exists("optional_value")
+    assert child.get("optional_value") == "present"
+
+    bad_field = root.reference(
+        "message",
+        shared=True,
+        path=("missing",),
+    )
+    child.bind_alias("bad", bad_field)
+    assert not child.exists("bad")
+    with pytest.raises(BlackboardPathError, match="unknown field"):
+        child.get("bad")
+    with pytest.raises(TypeError, match="tuple"):
+        root.reference("message", path=cast(Any, ["value"]))
+    with pytest.raises(TypeError, match="tuple"):
+        BlackboardReference(
+            board=root,
+            key="message",
+            shared=False,
+            read_only=False,
+            path=cast(Any, ["value"]),
+        )
+    with pytest.raises(ValueError, match="identifiers"):
+        root.reference("message", path=("bad-name",))
 
 
 @pytest.mark.asyncio

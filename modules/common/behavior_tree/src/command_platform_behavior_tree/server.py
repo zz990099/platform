@@ -20,7 +20,9 @@ from command_platform_behavior_tree.context import (
     EngineNotCreatedError,
     ExecutionContext,
 )
+from command_platform_behavior_tree.controls import register_control_nodes
 from command_platform_behavior_tree.engine import BehaviorTreeEngine
+from command_platform_behavior_tree.registry import NodeRegistry
 from command_platform_sdk import (
     ActionServer,
     ActionSpec,
@@ -117,6 +119,7 @@ class BtActionServer[
         cleanup_timeout_s: float = _DEFAULT_CLEANUP_TIMEOUT_S,
         clock: Callable[[], float] = time.monotonic,
         sleep: Sleep = asyncio.sleep,
+        node_registry: NodeRegistry | None = None,
     ) -> None:
         if not isinstance(node, Node):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("node must be a command_platform_sdk.Node")
@@ -124,6 +127,8 @@ class BtActionServer[
         _require_async_callback(on_completion, label="on_completion")
         if on_loop is not None:
             _require_async_callback(on_loop, label="on_loop")
+        if node_registry is not None and not isinstance(node_registry, NodeRegistry):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("node_registry must be a NodeRegistry")
         _require_sync_callable(clock, label="clock")
         _require_async_callback(sleep, label="sleep")
 
@@ -153,6 +158,13 @@ class BtActionServer[
         self._on_goal = on_goal
         self._on_completion = on_completion
         self._on_loop = on_loop
+        if node_registry is None:
+            assembled_registry = NodeRegistry()
+            register_control_nodes(assembled_registry)
+        else:
+            assembled_registry = node_registry
+        assembled_registry.freeze()
+        self._node_registry = assembled_registry
         self._max_concurrent_goals = validated_max_concurrent
         self._tick_period_ms = validated_tick_period_ms
         self._cleanup_timeout_s = validated_cleanup_timeout
@@ -205,6 +217,11 @@ class BtActionServer[
     def cleanup_timeout_s(self) -> float:
         """Return the root cleanup budget in seconds."""
         return self._cleanup_timeout_s
+
+    @property
+    def node_registry(self) -> NodeRegistry:
+        """Return this server's frozen node registry."""
+        return self._node_registry
 
     @property
     def result_waiter_count(self) -> int:
@@ -291,6 +308,7 @@ class BtActionServer[
             dependencies={"node": self._node},
             cleanup_timeout_s=self._cleanup_timeout_s,
             external_stop_requested=lambda: goal_context.stop_requested,
+            node_registry=self._node_registry,
         )
         root_operation = execution.scope.open_operation(label="root")
         self._executions[goal_id] = execution

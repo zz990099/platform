@@ -9,9 +9,10 @@ import time
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from enum import Enum
+from os import PathLike
 from threading import RLock
 from types import MappingProxyType
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from uuid import UUID
 
 from py_trees.behaviour import Behaviour
@@ -24,6 +25,9 @@ from command_platform_behavior_tree.engine import (
     prepare_tree,
 )
 from command_platform_behavior_tree.lifecycle import Scope, require_running_loop
+
+if TYPE_CHECKING:
+    from command_platform_behavior_tree.registry import NodeRegistry
 
 DEFAULT_CLEANUP_TIMEOUT_S = 5.0
 
@@ -50,6 +54,7 @@ class EngineCreationError(ExecutionContextError):
 
 class _EngineState(Enum):
     UNCONSTRUCTED = "UNCONSTRUCTED"
+    LOADING = "LOADING"
     CONSTRUCTING = "CONSTRUCTING"
     READY = "READY"
     FAILED = "FAILED"
@@ -68,6 +73,7 @@ class ExecutionContext:
         dependencies: Mapping[str, object] | None = None,
         cleanup_timeout_s: float = DEFAULT_CLEANUP_TIMEOUT_S,
         external_stop_requested: Callable[[], bool] | None = None,
+        node_registry: NodeRegistry | None = None,
     ) -> None:
         if not isinstance(goal_id, UUID):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("goal_id must be a UUID")
@@ -93,6 +99,11 @@ class ExecutionContext:
             or inspect.iscoroutinefunction(external_stop_requested)
         ):
             raise TypeError("external_stop_requested must be a synchronous callable")
+        if node_registry is not None:
+            from command_platform_behavior_tree.registry import NodeRegistry
+
+            if not isinstance(node_registry, NodeRegistry):  # pyright: ignore[reportUnnecessaryIsInstance]
+                raise TypeError("node_registry must be a NodeRegistry")
         self._goal_id = goal_id
         self._loop = loop
         self._scope = Scope(loop, clock=clock)
@@ -102,6 +113,7 @@ class ExecutionContext:
         self._clock = clock
         self._cleanup_timeout_s = validated_cleanup_timeout
         self._external_stop_requested = external_stop_requested
+        self._node_registry = node_registry
         self._dependencies: Mapping[str, object] = MappingProxyType(
             {} if dependencies is None else dict(dependencies)
         )
@@ -135,6 +147,12 @@ class ExecutionContext:
     def use_scope(self, scope: Scope) -> Generator[None, None, None]:
         """Push one branch or subtree scope for the duration of a synchronous tick."""
         require_running_loop(self._loop)
+        with self._temporary_scope(scope):
+            yield
+
+    @contextmanager
+    def _temporary_scope(self, scope: Scope) -> Generator[None, None, None]:
+        """Push a validated scope during synchronous construction or one owner-loop tick."""
         if not isinstance(scope, Scope):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("scope must be a behavior-tree Scope")
         current: Scope | None = scope
@@ -164,6 +182,11 @@ class ExecutionContext:
     def dependencies(self) -> Mapping[str, object]:
         """Return the read-only mapping of shared execution dependencies."""
         return self._dependencies
+
+    @property
+    def node_registry(self) -> NodeRegistry | None:
+        """Return the server-supplied frozen node registry for XML loading, if any."""
+        return self._node_registry
 
     @property
     def cleanup_timeout_s(self) -> float:
@@ -240,8 +263,7 @@ class ExecutionContext:
                 self._engine_state = _EngineState.FAILED
             return engine
 
-    def create_engine(self, tree_factory: TreeFactory) -> BehaviorTreeEngine:
-        """Construct and synchronously validate one fresh engine for this Goal."""
+    def _reserve_engine_attempt(self, state: _EngineState) -> None:
         with self._engine_lock:
             if self._engine_state is not _EngineState.UNCONSTRUCTED:
                 if self._engine is not None:
@@ -251,8 +273,11 @@ class ExecutionContext:
                 raise EngineAlreadyAttemptedError(
                     "each Goal execution may attempt to construct only one engine"
                 )
-            self._engine_state = _EngineState.CONSTRUCTING
+            self._engine_state = state
             self._engine = None
+
+    def _construct_engine(self, tree_factory: TreeFactory) -> BehaviorTreeEngine:
+        """Instantiate and validate one tree under an already reserved construction state."""
         try:
             require_running_loop(self._loop)
             if not callable(tree_factory):
@@ -284,6 +309,51 @@ class ExecutionContext:
                 engine.shutdown()
                 raise EngineCreationError("engine construction was invalidated")
             return engine
+        except BaseException:
+            with self._engine_lock:
+                self._engine = None
+                self._engine_state = _EngineState.FAILED
+            raise
+
+    def create_engine(self, tree_factory: TreeFactory) -> BehaviorTreeEngine:
+        """Construct and synchronously validate one fresh engine for this Goal."""
+        self._reserve_engine_attempt(_EngineState.CONSTRUCTING)
+        return self._construct_engine(tree_factory)
+
+    async def load_behavior_tree(
+        self,
+        path: str | PathLike[str],
+    ) -> BehaviorTreeEngine:
+        """Read and validate one local XML root in the background, then bind its engine."""
+        self._reserve_engine_attempt(_EngineState.LOADING)
+        try:
+            require_running_loop(self._loop)
+            registry = self._node_registry
+            if registry is None:
+                raise EngineCreationError("behavior-tree XML loading requires a NodeRegistry")
+            if not registry.frozen:
+                raise EngineCreationError(
+                    "behavior-tree XML loading requires a frozen NodeRegistry"
+                )
+            if self.stop_requested:
+                raise EngineStoppedError("execution stopped before XML loading")
+            from command_platform_behavior_tree.xml import (
+                load_behavior_tree_plan,
+                make_behavior_tree_factory,
+            )
+
+            plan = await asyncio.to_thread(
+                load_behavior_tree_plan,
+                path,
+                registry,
+            )
+            with self._engine_lock:
+                if self._engine_state is not _EngineState.LOADING:
+                    raise EngineCreationError("behavior-tree XML loading was invalidated")
+                if not self._scope.is_open:
+                    raise EngineStoppedError("execution stopped before XML engine construction")
+                self._engine_state = _EngineState.CONSTRUCTING
+            return self._construct_engine(make_behavior_tree_factory(plan, registry))
         except BaseException:
             with self._engine_lock:
                 self._engine = None
