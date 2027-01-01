@@ -13,11 +13,15 @@ def test_public_package_exports_stage2_primitives() -> None:
     """The wheel exposes its version and Phase 1 primitive API."""
     assert command_platform_behavior_tree.__version__ == "0.1.0"
     required = {
+        "ActionNode",
         "Activation",
         "BehaviorTreeEngine",
         "Blackboard",
         "BtActionServer",
         "CompletionDisposition",
+        "DEFAULT_ACTION_READINESS_POLL_S",
+        "DEFAULT_ACTION_RESULT_TIMEOUT_S",
+        "DEFAULT_ACTION_SUBMIT_TIMEOUT_S",
         "DEFAULT_TICK_PERIOD_MS",
         "ExecutionContext",
         "Operation",

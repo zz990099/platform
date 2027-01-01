@@ -27,7 +27,7 @@ uv sync --all-packages --locked
 - `modules/task_control/tasks/builtin/contracts/`：内置任务参数契约，依赖 common contracts 与 Protobuf。
 - `examples/phase1/contracts/`：独立教学协议，依赖 SDK 与 Protobuf；不得进入生产站点闭包。
 - `modules/common/runtime/`：四个应用共用的站点本地接纳与关闭控制、日志和指标包，仅依赖 Python 标准库。SDK、契约、工具、空间包与插件不依赖该包，见[交付设计](docs/stage1/design/09.mock-delivery.md)。
-- `modules/common/behavior_tree/`：Stage 2 行为树公共包，提供组合式 `BtActionServer`、每 Goal 的 Blackboard、作用域/操作生命周期、ExecutionContext 与执行引擎；只依赖公开 SDK、Protobuf、`py_trees` 与标准库，不导入业务契约、业务 Core、Mock 或 Web，SDK 也不依赖它。
+- `modules/common/behavior_tree/`：Stage 2 行为树公共包，提供组合式 `BtActionServer`、异步 `ActionNode` 叶节点、每 Goal 的 Blackboard、作用域/操作生命周期、ExecutionContext 与执行引擎；只依赖公开 SDK、Protobuf、`py_trees` 与标准库，不导入业务契约、业务 Core、Mock 或 Web，SDK 也不依赖它。
 - `middleware/utils/`：建立在公开 SDK 之上的 Action 工具，提供 `SimpleActionServer` 与抢占协调，不依赖 contracts、空间工具、runtime、DevKit、Mock、Core 或业务服务。
 - `modules/common/spatial/`：建立在公共 common 契约与静态 PyYAML 解析之上的空间工具，提供几何类型、校验与 `FrameGraph`，不依赖 SDK、runtime、DevKit、Mock、Core 或业务服务。
 - `modules/device_manager/devkit/`：公开设备插件接口包，依赖 SDK、common/device contracts 与 Protobuf，不依赖 Device Manager Core 或具体 Mock。
@@ -125,7 +125,7 @@ P6-09 的故障与指标入口为 `uv run --locked pytest -q tests/fault/phase6 
 
 `uv build --all-packages` 默认同时为当前 19 个 workspace 项目生成 38 个 wheel 与 sdist。`scripts/check_contract_install.py` 校验 SDK、六个契约包、action-utils、spatial、Resource Manager 与 Web Gateway 共 11 包 22 个归档的 `py.typed`、生成 `*.pyi`、契约 `.proto` 源与敏感文件边界；每个契约域分别从 wheel 和重建 sdist 的 wheel 安装，运行序列化往返及严格 Pyright 正反例；正、逆序安装全部契约 wheel 后核对 RECORD 路径互斥，卸载并重装叶子示例域；通信环境先只装 SDK 创建 Node，再加入 action-utils 运行 Service、Action 与取消；空间、Resource Manager 和 Gateway 还各有 wheel/sdist 独立环境，Gateway 只经服务入口提交且禁止服务实现与 ActionClient 导入。传入 `--report` 可输出不含本机绝对路径的 SHA-256、版本与 `site-packages` 相对来源清单；CI 额外传入 `--require-clean` 关联干净候选提交。
 
-`scripts/check_behavior_tree_delivery.py` 从同一候选归档校验 `command-platform-behavior-tree` 的 wheel 与重建 sdist wheel，核对精确的 SDK/Protobuf/`py_trees` 依赖、`py.typed`、仓外 `site-packages` 来源、无业务 Core 安装，以及最小树构造、setup、tick 与 stop 路径；传入 `--report` 输出标准制品和隔离环境探针摘要。
+`scripts/check_behavior_tree_delivery.py` 从同一候选归档校验 `command-platform-behavior-tree` 的 wheel 与重建 sdist wheel，核对精确的 SDK/Protobuf/`py_trees` 依赖、`py.typed`、`ActionNode` 等公开 API、仓外 `site-packages` 来源、无业务 Core 安装，以及最小树构造、setup、tick 与 stop 路径；传入 `--report` 输出标准制品和隔离环境探针摘要。
 
 [Phase 1 示例目录](examples/phase1/README.md)包含两个可复制到仓库外的单文件脚本。标准示例只依赖 SDK 与 example contracts，展示 Service、LIVE 和普通 Action；抢占示例使用同一 `ActionClient` 与 `ComputeSpec`，仅把服务端替换为可选的 `SimpleActionServer`。两个脚本均显式接收 `--endpoint`，不导入仓库测试夹具或 Core。
 

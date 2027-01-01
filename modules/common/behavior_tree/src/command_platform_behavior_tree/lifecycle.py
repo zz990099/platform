@@ -5,6 +5,7 @@ from __future__ import annotations
 # Pyright: cooperative lifecycle objects in this module intentionally share one Goal lock.
 # pyright: reportPrivateUsage=false
 import asyncio
+import math
 import time
 from collections.abc import Callable, Coroutine
 from enum import Enum
@@ -246,6 +247,8 @@ class Scope:
         self._activations: set[Activation] = set()
         self._operations: set[Operation] = set()
         self._next_generation = 0
+        self._cleanup_deadline: float | None = None
+        self._cleanup_failure: str | None = None
 
     @property
     def state(self) -> ScopeState:
@@ -273,6 +276,54 @@ class Scope:
                 for task in operation._tasks
             )
 
+    @property
+    def cleanup_deadline(self) -> float | None:
+        """Return this scope's absolute monotonic cleanup deadline, if fixed."""
+        with self._lock:
+            return self._cleanup_deadline
+
+    @property
+    def cleanup_failure_reason(self) -> str | None:
+        """Return the first unresolved-cleanup reason in this scope subtree."""
+        with self._lock:
+            return self._cleanup_failure_reason_locked()
+
+    def _cleanup_failure_reason_locked(self) -> str | None:
+        for current in self._subtree_locked():
+            if current._cleanup_failure is not None:
+                return current._cleanup_failure
+        return None
+
+    def set_cleanup_deadline(self, deadline: float) -> None:
+        """Fix one absolute cleanup deadline and never extend an existing one."""
+        raw_deadline: object = deadline
+        if isinstance(raw_deadline, bool) or not isinstance(
+            raw_deadline,
+            (int, float),  # pyright: ignore[reportUnnecessaryIsInstance]
+        ):
+            raise TypeError("cleanup deadline must be a finite number")
+        converted = float(raw_deadline)
+        if not math.isfinite(converted):
+            raise ValueError("cleanup deadline must be a finite number")
+        with self._lock:
+            for current in self._subtree_locked():
+                if current._cleanup_deadline is None:
+                    current._cleanup_deadline = converted
+                else:
+                    current._cleanup_deadline = min(current._cleanup_deadline, converted)
+
+    def mark_cleanup_incomplete(self, reason: str) -> None:
+        """Record that necessary cleanup did not complete within its budget."""
+        raw_reason: object = reason
+        if (
+            not isinstance(raw_reason, str)  # pyright: ignore[reportUnnecessaryIsInstance]
+            or not raw_reason.strip()
+        ):
+            raise ValueError("cleanup failure reason must be a non-empty string")
+        with self._lock:
+            if self._cleanup_failure is None:
+                self._cleanup_failure = raw_reason
+
     def create_child(self) -> Scope:
         """Create a nested scope that shares this Goal's protection lock."""
         with self._lock:
@@ -287,6 +338,8 @@ class Scope:
             child._activations = set()
             child._operations = set()
             child._next_generation = 0
+            child._cleanup_deadline = None
+            child._cleanup_failure = None
             self._children.add(child)
             return child
 
@@ -323,9 +376,11 @@ class Scope:
             self._operations.add(operation)
             return operation
 
-    def stop(self) -> None:
-        """Close business dispatch and invalidate all descendants without blocking."""
+    def stop(self, *, deadline: float | None = None) -> None:
+        """Close business dispatch and apply an optional shared cleanup deadline."""
         with self._lock:
+            if deadline is not None:
+                self.set_cleanup_deadline(deadline)
             if not self._open:
                 return
             scopes = self._subtree_locked()
@@ -375,6 +430,8 @@ class Scope:
         require_running_loop(self._loop)
         while True:
             with self._lock:
+                if self._cleanup_failure_reason_locked() is not None:
+                    return False
                 tasks = self._pending_tasks_locked()
             if not tasks:
                 return True
