@@ -175,6 +175,7 @@ class BehaviorTreeEngine:
         self._terminal_status: Status | None = None
         self._failure: BaseException | None = None
         self._stopped = False
+        self._shutdown_complete = False
 
     def tick(self) -> Status:
         """Advance one cycle and latch natural terminal status without re-entry."""
@@ -183,6 +184,11 @@ class BehaviorTreeEngine:
             raise EngineStoppedError("behavior-tree engine is stopped")
         if self._failure is not None:
             raise EngineExecutionError("behavior-tree engine has failed") from self._failure
+        if not self._context._engine_is_current(self):  # pyright: ignore[reportPrivateUsage]
+            error = EngineExecutionError("execution context no longer owns this engine")
+            self._failure = error
+            self._terminal_status = Status.INVALID
+            raise error
         if self._terminal_status is not None:
             return self._terminal_status
         if not self._context.scope.is_open:
@@ -194,6 +200,11 @@ class BehaviorTreeEngine:
             self._failure = exc
             self._terminal_status = Status.INVALID
             raise
+        if not self._context._engine_is_current(self):  # pyright: ignore[reportPrivateUsage]
+            error = EngineExecutionError("execution context invalidated this engine during tick")
+            self._failure = error
+            self._terminal_status = Status.INVALID
+            raise error
         status = self._root.status
         if status in (Status.SUCCESS, Status.FAILURE):
             self._terminal_status = status
@@ -212,3 +223,11 @@ class BehaviorTreeEngine:
             return
         self._stopped = True
         self._root.stop(Status.INVALID)
+
+    def shutdown(self) -> None:
+        """Release setup-owned node resources once after stop and scoped cleanup."""
+        require_running_loop(self._context.loop)
+        if self._shutdown_complete:
+            return
+        self._shutdown_complete = True
+        _shutdown_nodes(_postorder_nodes(self._root))

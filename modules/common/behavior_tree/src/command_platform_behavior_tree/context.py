@@ -152,12 +152,19 @@ class ExecutionContext:
         await self._stop_event.wait()
 
     def _allow_engine_creation(self) -> bool:
-        return self._scope.is_open
+        with self._engine_lock:
+            return self._engine_state is _EngineState.CONSTRUCTING and self._scope.is_open
+
+    def _engine_is_current(self, engine: BehaviorTreeEngine) -> bool:
+        with self._engine_lock:
+            return self._engine_state is _EngineState.READY and self._engine is engine
 
     def create_engine(self, tree_factory: TreeFactory) -> BehaviorTreeEngine:
         """Construct and synchronously validate one fresh engine for this Goal."""
         with self._engine_lock:
             if self._engine_state is not _EngineState.UNCONSTRUCTED:
+                self._engine = None
+                self._engine_state = _EngineState.FAILED
                 raise EngineAlreadyAttemptedError(
                     "each Goal execution may attempt to construct only one engine"
                 )
@@ -186,8 +193,13 @@ class ExecutionContext:
             )
             engine = BehaviorTreeEngine(root=root, context=self)
             with self._engine_lock:
-                self._engine = engine
-                self._engine_state = _EngineState.READY
+                state_is_current = self._engine_state is _EngineState.CONSTRUCTING
+                if state_is_current:
+                    self._engine = engine
+                    self._engine_state = _EngineState.READY
+            if not state_is_current:
+                engine.shutdown()
+                raise EngineCreationError("engine construction was invalidated")
             return engine
         except BaseException:
             with self._engine_lock:

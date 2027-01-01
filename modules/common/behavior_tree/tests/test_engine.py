@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from collections.abc import Sequence
+from contextlib import suppress
 from typing import Any, cast
 
 import py_trees
@@ -257,6 +258,48 @@ async def test_engine_constructs_once_ticks_to_terminal_and_stops_idempotently()
         engine.tick()
     with pytest.raises(EngineAlreadyAttemptedError):
         context.create_engine(factory)
+    with pytest.raises(EngineNotCreatedError):
+        _ = context.engine
+
+
+@pytest.mark.asyncio
+async def test_duplicate_construction_attempt_poisons_ready_engine() -> None:
+    """A second construction attempt invalidates the first engine even if swallowed."""
+    context = ExecutionContext(
+        goal_id=uuid.uuid4(),
+        loop=asyncio.get_running_loop(),
+    )
+    leaf = RecordingLeaf()
+    first_root = make_sequence(leaf)
+    engine = context.create_engine(lambda _context, _blackboard: first_root)
+    with pytest.raises(EngineAlreadyAttemptedError):
+        context.create_engine(lambda _context, _blackboard: make_sequence(RecordingLeaf()))
+    with pytest.raises(EngineNotCreatedError):
+        _ = context.engine
+    with pytest.raises(EngineExecutionError, match="no longer owns"):
+        engine.tick()
+    assert leaf.tick_count == 0
+
+
+@pytest.mark.asyncio
+async def test_node_cannot_swallow_duplicate_construction_during_tick() -> None:
+    """A swallowed duplicate error still invalidates the currently executing engine."""
+    context = ExecutionContext(
+        goal_id=uuid.uuid4(),
+        loop=asyncio.get_running_loop(),
+    )
+
+    class DuplicateAttemptLeaf(RecordingLeaf):
+        def update(self) -> Status:
+            with suppress(EngineAlreadyAttemptedError):
+                context.create_engine(lambda _context, _blackboard: self)
+            return super().update()
+
+    leaf = DuplicateAttemptLeaf()
+    engine = context.create_engine(lambda _context, _blackboard: make_sequence(leaf))
+    with pytest.raises(EngineExecutionError, match="invalidated"):
+        engine.tick()
+    assert leaf.tick_count == 1
 
 
 @pytest.mark.asyncio
