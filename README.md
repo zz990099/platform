@@ -5,7 +5,7 @@
 | 阶段 | 当前状态 |
 |---|---|
 | Stage 1 | Phase 0–8 工程实现完成；本机单容器部署、本机浏览器访问与三台 Mock 设备验收通过。原完整 Phase 8 外场交付项（离线空缓存、真实异机、独立人员签收）尚未执行。 |
-| Stage 2 | Phase 0–8 设计已冻结、实施方案及联合自审已完成（62 个计划 PR、209 组正式验收）。Phase 0、Phase 1、Phase 2 PASS；Phase 3 的 P2-3-01–04 已合并且 A2-3-01–14 PASS，P2-3-05 候选实现与 A2-3-15–18 验证完成，待 PR 合并；Phase 4–8 尚未开始，Stage 2 最终验收尚未完成。 |
+| Stage 2 | Phase 0–8 设计已冻结、实施方案及联合自审已完成（62 个计划 PR、209 组正式验收）。Phase 0–2 PASS；Phase 3 的 P2-3-01–05 已合并且 A2-3-01–18 PASS，P2-3-06 候选实现与 A2-3-19–20 验证通过，待 PR 合并；Phase 4–8 尚未开始，Stage 2 最终验收尚未完成。 |
 | Stage 3 | 仅登记后续增强，不属于 Stage 2 实施范围。 |
 
 ## 文档入口
@@ -16,7 +16,7 @@
 - Stage 3：[增强清单](docs/stage3/00.enhancements.md)
 - [工程协作规则](AGENTS.md) · [开发与验证入口](CONTRIBUTING.md) · [本地开发指南](docs/development/00.repository-setup.md)
 
-当前主分支已完成 Stage 2 Phase 0、Phase 1、Phase 2，以及 Phase 3 切片 P2-3-01–04 的合入；P2-3-01 完成显式 Descriptor Action 绑定与标准 Action 生命周期，P2-3-02 完成显式 Service 调用与共享 `NodeRuntime`，P2-3-03 完成 WaitEvent/PublishEvent、短生命周期订阅与固定 UID Publisher 复用，P2-3-04 完成独立资源领域 WithResource 插件、受信站点注入、逐次完整 Claim 与清理核实，PR #87–#90 均已合并且 A2-3-01–14 闭环。P2-3-05 候选已交付可安装设备节点插件、真实多写方 ACL 与 Claim 联调、Inspection 手写示例迁移和双官方插件加第三方 Event/自定义节点的隔离交付矩阵；Phase 4–8 尚未开工，Stage 2 最终验收尚未完成。文档合入、候选自测或单个 PR 合并不等于后续阶段放行或产品验收；现行实施进度以 [Stage 2 索引](docs/stage2/README.md)与各 Phase 实际记录为准。
+当前主分支已完成 Stage 2 Phase 0、Phase 1、Phase 2，以及 Phase 3 切片 P2-3-01–05（PR #87–#91），A2-3-01–18 正式闭环；P2-3-06 候选已完成联合 Mock、并发/清理异常、R3 等待边界与同候选全量回归，A2-3-19–20 候选 PASS，待 PR 合并。Phase 4–8 尚未开工，Stage 2 最终验收尚未完成。文档合入、候选自测或单个 PR 合并不等于后续阶段放行或产品验收；现行实施进度以 [Stage 2 索引](docs/stage2/README.md)与各 Phase 实际记录为准。
 
 ## 快速验证（当前 Stage 1 代码基线）
 

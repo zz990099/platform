@@ -532,15 +532,34 @@ async def test_wait_event_100_real_loopback_activations_return_to_baseline(
         Node("phase3-cycles-waiter", waiter_session) as waiter_node,
     ):
         publisher = publisher_node.create_publisher(uid, telemetry_pb2.Telemetry)
-        registry = _wait_registry(name="WaitTelemetry", uid=uid)
+
+        def matches_cycle(
+            message_value: telemetry_pb2.Telemetry,
+            inputs: Mapping[str, object],
+        ) -> bool:
+            return message_value.source_id == inputs["source_id"]
+
+        registry = _wait_registry(
+            name="WaitTelemetry",
+            uid=uid,
+            filter_ports=(PortSpec("source_id", str),),
+            event_filter=matches_cycle,
+        )
         context = _context(waiter_node)
         node = _root(
             registry,
-            _wait_plan("WaitTelemetry", timeout_ms=3000),
+            _wait_plan(
+                "WaitTelemetry",
+                timeout_ms=3000,
+                filter_input_names=("source_id",),
+            ),
             context,
         )
         loop = asyncio.get_running_loop()
         for index in range(100):
+            # In-flight samples from the previous activation are not SDK history;
+            # bind each activation to its own phase so only the current cycle matches.
+            context.blackboard.set_shared("source_id", f"cycle-{index}")
             assert _tick(node) is Status.RUNNING
             deadline = loop.time() + 3.0
             sequence = 10_000 + index
