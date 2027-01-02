@@ -15,6 +15,8 @@ from command_platform.devices.v1.bindings import (
     DEVICE_LIST_UID,
     DEVICE_STATE_UID,
     GET_DEVICE_SPEC,
+    GET_LIMITS_SPEC,
+    GET_LIMITS_UID,
     LIST_DEVICES_SPEC,
     NAVIGATE_SPEC,
     NAVIGATE_UID,
@@ -82,6 +84,8 @@ def test_device_field_numbers_and_bindings_are_frozen() -> None:
         )
     )
     assert limits_spec.contract == "command_platform.devices.v1.Navigation.GetLimits"
+    assert GET_LIMITS_UID == "navigation/get_limits"
+    assert limits_spec == GET_LIMITS_SPEC
 
     list_spec: ServiceSpec[device_pb2.ListDevicesRequest, device_pb2.ListDevicesReply] = (
         ServiceSpec(

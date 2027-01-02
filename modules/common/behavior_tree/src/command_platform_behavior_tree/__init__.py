@@ -9,6 +9,7 @@ from command_platform_behavior_tree.action import (
 from command_platform_behavior_tree.binding import (
     ContractBindingError,
     bind_action,
+    bind_service,
 )
 from command_platform_behavior_tree.blackboard import (
     Blackboard,
@@ -110,6 +111,11 @@ from command_platform_behavior_tree.registry import (
     TypeRegistrationError,
     UnknownNodeError,
 )
+from command_platform_behavior_tree.runtime import (
+    NODE_RUNTIME_DEPENDENCY,
+    NodeRuntime,
+    NodeRuntimeError,
+)
 from command_platform_behavior_tree.server import (
     DEFAULT_TICK_PERIOD_MS,
     BtActionServer,
@@ -134,6 +140,7 @@ __all__ = [
     "DEFAULT_ACTION_SUBMIT_TIMEOUT_S",
     "DEFAULT_MAX_EXECUTION_DEPTH",
     "DEFAULT_TICK_PERIOD_MS",
+    "NODE_RUNTIME_DEPENDENCY",
     "NO_PORT_VALUE",
     "ActionNode",
     "Activation",
@@ -186,6 +193,8 @@ __all__ = [
     "NodeRegistrationError",
     "NodeRegistry",
     "NodeRegistryError",
+    "NodeRuntime",
+    "NodeRuntimeError",
     "NodeSpec",
     "NodeSpecError",
     "Operation",
@@ -224,6 +233,7 @@ __all__ = [
     "__version__",
     "assemble_node_registry",
     "bind_action",
+    "bind_service",
     "parse_input_binding",
     "parse_output_binding",
     "register_control_nodes",

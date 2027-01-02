@@ -61,6 +61,7 @@ REQUIRED_ARCHIVE_MEMBERS = (
     f"{IMPORT_ROOT}/ports.py",
     f"{IMPORT_ROOT}/py.typed",
     f"{IMPORT_ROOT}/registry.py",
+    f"{IMPORT_ROOT}/runtime.py",
     f"{IMPORT_ROOT}/xml.py",
 )
 PROBE_PROGRAM = """\
@@ -80,7 +81,7 @@ import command_platform_sdk
 from google.protobuf import descriptor_pb2, descriptor_pool, message_factory
 
 import command_platform_behavior_tree as behavior_tree
-from command_platform_sdk import ActionSpec
+from command_platform_sdk import ActionSpec, ServiceSpec
 from command_platform_sdk.platform.contract.v1 import options_pb2
 
 
@@ -121,7 +122,11 @@ assert (package_root / "py.typed").is_file()
 assert behavior_tree.BtActionServer.__name__ == "BtActionServer"
 assert behavior_tree.ActionNode.__name__ == "ActionNode"
 assert behavior_tree.bind_action.__name__ == "bind_action"
+assert behavior_tree.bind_service.__name__ == "bind_service"
 assert behavior_tree.ContractBindingError.__name__ == "ContractBindingError"
+assert behavior_tree.NodeRuntime.__name__ == "NodeRuntime"
+assert behavior_tree.NodeRuntimeError.__name__ == "NodeRuntimeError"
+assert behavior_tree.NODE_RUNTIME_DEPENDENCY == "node_runtime"
 assert behavior_tree.BlackboardReference.__name__ == "BlackboardReference"
 assert behavior_tree.BlackboardPathError.__name__ == "BlackboardPathError"
 assert behavior_tree.BlackboardAliasError.__name__ == "BlackboardAliasError"
@@ -176,6 +181,12 @@ def build_bound_action():
     method.options.Extensions[options_pb2.action].feedback_type = (
         ".delivery.probe.v1.ProbeFeedback"
     )
+    service_api = file_proto.service.add()
+    service_api.name = "ProbeServices"
+    service_method = service_api.method.add()
+    service_method.name = "Call"
+    service_method.input_type = ".delivery.probe.v1.ProbeGoal"
+    service_method.output_type = ".delivery.probe.v1.ProbeResult"
     descriptor_pool.Default().Add(file_proto)
     method_descriptor = descriptor_pool.Default().FindServiceByName(
         "delivery.probe.v1.ProbeActions"
@@ -191,23 +202,44 @@ def build_bound_action():
     result_class = message_factory.GetMessageClass(
         descriptor_pool.Default().FindMessageTypeByName("delivery.probe.v1.ProbeResult")
     )
+    service_method_descriptor = descriptor_pool.Default().FindServiceByName(
+        "delivery.probe.v1.ProbeServices"
+    ).methods_by_name["Call"]
     action_spec = ActionSpec(method_descriptor, goal_class, feedback_class, result_class)
-    node_spec = behavior_tree.bind_action(
+    action_node_spec = behavior_tree.bind_action(
         name="BoundProbe",
         uid="delivery/probe/action",
         spec=action_spec,
         inputs={"value": "value"},
         outputs={"feedback": "progress", "result": "outcome"},
     )
-    assert node_spec.category is behavior_tree.NodeCategory.ACTION
-    assert tuple(port.name for port in node_spec.inputs) == ("value",)
-    assert tuple(port.name for port in node_spec.outputs) == ("progress", "outcome")
-    assert node_spec.dependencies == ("node",)
-    return node_spec
+    assert action_node_spec.category is behavior_tree.NodeCategory.ACTION
+    assert tuple(port.name for port in action_node_spec.inputs) == ("value",)
+    assert tuple(port.name for port in action_node_spec.outputs) == ("progress", "outcome")
+    assert action_node_spec.dependencies == ("node",)
+    service_spec = ServiceSpec(
+        service_method_descriptor,
+        goal_class,
+        result_class,
+    )
+    service_node_spec = behavior_tree.bind_service(
+        name="BoundService",
+        uid="delivery/probe/service",
+        spec=service_spec,
+        inputs={"value": "value"},
+        outputs={"response": "response"},
+        is_success=lambda reply: reply.value == "ok",
+        timeout_s=1.0,
+    )
+    assert service_node_spec.category is behavior_tree.NodeCategory.SERVICE
+    assert tuple(port.name for port in service_node_spec.inputs) == ("value",)
+    assert tuple(port.name for port in service_node_spec.outputs) == ("response",)
+    assert service_node_spec.dependencies == (behavior_tree.NODE_RUNTIME_DEPENDENCY,)
+    return action_node_spec, service_node_spec, result_class
 
 
 async def exercise() -> None:
-    bound_action = build_bound_action()
+    bound_action, bound_service, service_result_class = build_bound_action()
     context = behavior_tree.ExecutionContext(
         goal_id=uuid.uuid4(),
         loop=asyncio.get_running_loop(),
@@ -244,6 +276,7 @@ async def exercise() -> None:
         )
     )
     registry.register(bound_action)
+    registry.register(bound_service)
     registry.freeze()
     registry_factory = registry.make_tree_factory(
         behavior_tree.NodePlan(
@@ -261,6 +294,48 @@ async def exercise() -> None:
     assert registry_engine.tick() is py_trees.common.Status.RUNNING
     assert registry_engine.tick() is py_trees.common.Status.SUCCESS
     registry_engine.stop()
+
+    class ServiceClientProbe:
+        async def call(self, request, *, timeout):
+            assert request.value == "delivery"
+            assert timeout == 1.0
+            return service_result_class(value="ok")
+
+    class ServiceRuntimeProbe:
+        def service_client(self, uid, spec):
+            assert uid == "delivery/probe/service"
+            assert spec.contract == "delivery.probe.v1.ProbeServices.Call"
+            return ServiceClientProbe()
+
+    service_context = behavior_tree.ExecutionContext(
+        goal_id=uuid.uuid4(),
+        loop=asyncio.get_running_loop(),
+        dependencies={
+            behavior_tree.NODE_RUNTIME_DEPENDENCY: ServiceRuntimeProbe(),
+        },
+    )
+    service_context.blackboard.set_shared("value", "delivery")
+    service_factory = registry.make_tree_factory(
+        behavior_tree.NodePlan(
+            "BoundService",
+            inputs={"value": behavior_tree.ReferenceBinding("value", shared=True)},
+            outputs={
+                "response": behavior_tree.OutputBinding("response", shared=True),
+            },
+        )
+    )
+    service_engine = service_context.create_engine(service_factory)
+    service_status = py_trees.common.Status.RUNNING
+    for _ in range(20):
+        service_status = service_engine.tick()
+        if service_status is not py_trees.common.Status.RUNNING:
+            break
+        await asyncio.sleep(0)
+    assert service_status is py_trees.common.Status.SUCCESS
+    assert service_context.blackboard.get_shared("response") == service_result_class(
+        value="ok"
+    )
+    service_engine.stop()
 
     with tempfile.TemporaryDirectory() as temporary_directory:
         xml_path = Path(temporary_directory) / "tree.xml"
