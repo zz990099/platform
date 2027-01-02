@@ -60,7 +60,9 @@ def test_public_package_exports_stage2_primitives() -> None:
         "SubTree",
         "TreeFactory",
         "bind_action",
+        "bind_publish_event",
         "bind_service",
+        "bind_wait_event",
         "register_control_nodes",
     }
     assert required <= set(command_platform_behavior_tree.__all__)

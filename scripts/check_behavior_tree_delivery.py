@@ -123,6 +123,8 @@ assert behavior_tree.BtActionServer.__name__ == "BtActionServer"
 assert behavior_tree.ActionNode.__name__ == "ActionNode"
 assert behavior_tree.bind_action.__name__ == "bind_action"
 assert behavior_tree.bind_service.__name__ == "bind_service"
+assert behavior_tree.bind_wait_event.__name__ == "bind_wait_event"
+assert behavior_tree.bind_publish_event.__name__ == "bind_publish_event"
 assert behavior_tree.ContractBindingError.__name__ == "ContractBindingError"
 assert behavior_tree.NodeRuntime.__name__ == "NodeRuntime"
 assert behavior_tree.NodeRuntimeError.__name__ == "NodeRuntimeError"
@@ -235,11 +237,49 @@ def build_bound_action():
     assert tuple(port.name for port in service_node_spec.inputs) == ("value",)
     assert tuple(port.name for port in service_node_spec.outputs) == ("response",)
     assert service_node_spec.dependencies == (behavior_tree.NODE_RUNTIME_DEPENDENCY,)
-    return action_node_spec, service_node_spec, result_class
+    publish_node_spec = behavior_tree.bind_publish_event(
+        name="PublishProbe",
+        uid="delivery/probe/event",
+        message_type=result_class,
+        inputs={"value": "value"},
+    )
+    assert publish_node_spec.category is behavior_tree.NodeCategory.EVENT
+    assert tuple(port.name for port in publish_node_spec.inputs) == ("value",)
+    assert publish_node_spec.outputs == ()
+    assert publish_node_spec.dependencies == (
+        behavior_tree.NODE_RUNTIME_DEPENDENCY,
+    )
+    wait_node_spec = behavior_tree.bind_wait_event(
+        name="WaitProbe",
+        uid="delivery/probe/event",
+        message_type=result_class,
+        inputs=[behavior_tree.PortSpec("expected", str)],
+        filter=lambda message, inputs: message.value == inputs["expected"],
+    )
+    assert wait_node_spec.category is behavior_tree.NodeCategory.EVENT
+    assert tuple(port.name for port in wait_node_spec.inputs) == (
+        "expected",
+        "wait_timeout_ms",
+    )
+    assert tuple(port.name for port in wait_node_spec.outputs) == ("message",)
+    assert wait_node_spec.dependencies == ("node",)
+    return (
+        action_node_spec,
+        service_node_spec,
+        publish_node_spec,
+        wait_node_spec,
+        result_class,
+    )
 
 
 async def exercise() -> None:
-    bound_action, bound_service, service_result_class = build_bound_action()
+    (
+        bound_action,
+        bound_service,
+        bound_publish_event,
+        bound_wait_event,
+        service_result_class,
+    ) = build_bound_action()
     context = behavior_tree.ExecutionContext(
         goal_id=uuid.uuid4(),
         loop=asyncio.get_running_loop(),
@@ -277,6 +317,8 @@ async def exercise() -> None:
     )
     registry.register(bound_action)
     registry.register(bound_service)
+    registry.register(bound_publish_event)
+    registry.register(bound_wait_event)
     registry.freeze()
     registry_factory = registry.make_tree_factory(
         behavior_tree.NodePlan(
@@ -301,17 +343,30 @@ async def exercise() -> None:
             assert timeout == 1.0
             return service_result_class(value="ok")
 
+    published = []
+
+    class PublisherProbe:
+        def publish(self, message):
+            published.append(service_result_class(value=message.value))
+
     class ServiceRuntimeProbe:
         def service_client(self, uid, spec):
             assert uid == "delivery/probe/service"
             assert spec.contract == "delivery.probe.v1.ProbeServices.Call"
             return ServiceClientProbe()
 
+        def publisher(self, uid, message_type):
+            assert uid == "delivery/probe/event"
+            assert message_type is service_result_class
+            return PublisherProbe()
+
+    runtime_probe = ServiceRuntimeProbe()
+
     service_context = behavior_tree.ExecutionContext(
         goal_id=uuid.uuid4(),
         loop=asyncio.get_running_loop(),
         dependencies={
-            behavior_tree.NODE_RUNTIME_DEPENDENCY: ServiceRuntimeProbe(),
+            behavior_tree.NODE_RUNTIME_DEPENDENCY: runtime_probe,
         },
     )
     service_context.blackboard.set_shared("value", "delivery")
@@ -336,6 +391,28 @@ async def exercise() -> None:
         value="ok"
     )
     service_engine.stop()
+
+    publish_context = behavior_tree.ExecutionContext(
+        goal_id=uuid.uuid4(),
+        loop=asyncio.get_running_loop(),
+        dependencies={
+            behavior_tree.NODE_RUNTIME_DEPENDENCY: runtime_probe,
+        },
+    )
+    publish_context.blackboard.set_shared("value", "delivery-event")
+    publish_engine = publish_context.create_engine(
+        registry.make_tree_factory(
+            behavior_tree.NodePlan(
+                "PublishProbe",
+                inputs={
+                    "value": behavior_tree.ReferenceBinding("value", shared=True),
+                },
+            )
+        )
+    )
+    assert publish_engine.tick() is py_trees.common.Status.SUCCESS
+    assert published == [service_result_class(value="delivery-event")]
+    publish_engine.stop()
 
     with tempfile.TemporaryDirectory() as temporary_directory:
         xml_path = Path(temporary_directory) / "tree.xml"
