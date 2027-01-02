@@ -6,7 +6,7 @@ import asyncio
 import math
 import threading
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from importlib import metadata
@@ -265,6 +265,7 @@ def _make_server(
     sleep: SleepCallback = asyncio.sleep,
     node_registry: NodeRegistry | None = None,
     bt_plugins: Sequence[str] | None = None,
+    dependencies: Mapping[str, object] | None = None,
 ) -> BtActionServer[ComputeGoal, ComputeFeedback, ComputeResult]:
     return BtActionServer(
         node,
@@ -282,6 +283,7 @@ def _make_server(
         sleep=sleep,
         node_registry=node_registry,
         bt_plugins=bt_plugins,
+        dependencies=dependencies,
     )
 
 
@@ -881,6 +883,81 @@ async def test_server_injects_one_shared_node_runtime_across_goals() -> None:
         assert observed[0][0] is node
         assert observed[1][0] is node
         assert observed[0][1] is observed[1][1]
+
+
+@pytest.mark.asyncio
+async def test_server_injects_extra_dependencies_as_read_only_context() -> None:
+    """Trusted application dependencies are merged without allowing internal overrides."""
+    observed: list[object] = []
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        assert execution.dependencies["resource_site_id"] == "site-a"
+        with pytest.raises(TypeError):
+            cast(Any, execution.dependencies)["resource_site_id"] = "changed"
+        observed.append(execution.dependencies["resource_site_id"])
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult:
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            tick_period_ms=5,
+            dependencies={"resource_site_id": "site-a"},
+        ) as server,
+    ):
+        goal_id = uuid4()
+        assert (
+            server.submit_goal(goal_id, ComputeGoal(steps=1)).decision
+            == action_pb2.SUBMIT_DECISION_ACCEPTED
+        )
+        result = await asyncio.wait_for(server.wait_for_result(goal_id), timeout=1.0)
+        assert result is not None
+        assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+    assert observed == ["site-a"]
+
+
+@pytest.mark.asyncio
+async def test_server_rejects_invalid_or_reserved_extra_dependencies() -> None:
+    """Caller dependencies are validated before a server Action endpoint is created."""
+
+    async def on_goal(_execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        return None
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult | None:
+        return None
+
+    async with _node_harness() as (node, _fake_session):
+        with pytest.raises(TypeError, match="dependencies"):
+            _make_server(
+                node,
+                on_goal=on_goal,
+                on_completion=on_completion,
+                dependencies=cast(Any, [("resource_site_id", "site-a")]),
+            )
+        for dependencies in (
+            {"node": object()},
+            {NODE_RUNTIME_DEPENDENCY: object()},
+            {"": "site-a"},
+            {"   ": "site-a"},
+        ):
+            with pytest.raises(ValueError, match="dependency"):
+                _make_server(
+                    node,
+                    on_goal=on_goal,
+                    on_completion=on_completion,
+                    dependencies=dependencies,
+                )
 
 
 @pytest.mark.asyncio

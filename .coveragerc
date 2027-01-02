@@ -10,6 +10,7 @@ source =
     command_platform.devices
     command_platform.examples
     command_platform.resources
+    command_platform_resource_bt_nodes
     command_platform_runtime
     command_platform_sdk
     command_platform_spatial

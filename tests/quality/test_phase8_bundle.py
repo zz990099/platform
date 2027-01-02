@@ -104,7 +104,7 @@ def _write_bundle(root: Path) -> None:
 def test_workspace_metadata_env_rendering_and_version_validation() -> None:
     """Packaging reads package and plugin truth from workspace metadata."""
     packages, plugins = package_mock.collect_workspace_metadata(ROOT)
-    assert len(packages) == 21
+    assert len(packages) == 22
     assert packages["command-platform-sdk"] == "0.1.0"
     assert packages["command-platform-action-utils"] == "0.1.0"
     assert packages["command-platform-behavior-tree"] == "0.1.0"
@@ -116,6 +116,7 @@ def test_workspace_metadata_env_rendering_and_version_validation() -> None:
     assert packages["command-platform-inspection-contracts"] == "0.1.0"
     assert packages["command-platform-inspection-server"] == "0.1.0"
     assert packages["command-platform-resource-contracts"] == "0.1.0"
+    assert packages["command-platform-resource-bt-nodes"] == "0.1.0"
     assert packages["command-platform-task-contracts"] == "0.1.0"
     assert {entry["name"] for entry in plugins["resources"]} == {
         "mock_discovery",

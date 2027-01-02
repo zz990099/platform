@@ -52,6 +52,20 @@
       "required": true
     },
     {
+      "name": "resource_bt_nodes",
+      "include": ["modules/resource_manager/bt_nodes/src/command_platform_resource_bt_nodes/*"],
+      "line_min": 90.0,
+      "branch_min": 85.0,
+      "required": true
+    },
+    {
+      "name": "with_resource_lifecycle",
+      "include": ["modules/resource_manager/bt_nodes/src/command_platform_resource_bt_nodes/with_resource.py"],
+      "line_min": 95.0,
+      "branch_min": 95.0,
+      "required": true
+    },
+    {
       "name": "inspection_server",
       "include": ["applications/inspection/server/src/inspection_server/*"],
       "line_min": 90.0,

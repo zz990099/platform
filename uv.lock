@@ -16,6 +16,7 @@ members = [
     "command-platform-inspection-contracts",
     "command-platform-inspection-server",
     "command-platform-mock-adapter",
+    "command-platform-resource-bt-nodes",
     "command-platform-resource-contracts",
     "command-platform-resource-manager",
     "command-platform-runtime",
@@ -305,6 +306,25 @@ requires-dist = [
     { name = "command-platform-device-devkit", editable = "modules/device_manager/devkit" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },
     { name = "protobuf", specifier = "==7.37.1" },
+]
+
+[[package]]
+name = "command-platform-resource-bt-nodes"
+version = "0.1.0"
+source = { editable = "modules/resource_manager/bt_nodes" }
+dependencies = [
+    { name = "command-platform-behavior-tree" },
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-resource-contracts" },
+    { name = "command-platform-sdk" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-behavior-tree", editable = "modules/common/behavior_tree" },
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-resource-contracts", editable = "modules/resource_manager/contracts" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
 ]
 
 [[package]]

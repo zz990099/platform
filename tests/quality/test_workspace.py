@@ -19,6 +19,7 @@ import command_platform.resources
 import command_platform.tasks
 import command_platform_action_utils
 import command_platform_behavior_tree
+import command_platform_resource_bt_nodes
 import command_platform_runtime
 import command_platform_sdk
 import command_platform_spatial
@@ -49,6 +50,7 @@ def test_public_package_modules_are_importable() -> None:
     assert command_platform_runtime.__version__ == "0.1.0"
     assert command_platform_sdk.__version__ == "0.1.0"
     assert command_platform_spatial.__version__ == "0.1.0"
+    assert command_platform_resource_bt_nodes.__version__ == "0.1.0"
     assert builtin_tasks.__version__ == "0.1.0"
     assert device_devkit.__version__ == "0.1.0"
     assert device_manager.__version__ == "0.1.0"
@@ -71,6 +73,7 @@ def test_distribution_metadata_matches_workspace_packages() -> None:
     assert version("command-platform-inspection-contracts") == "0.1.0"
     assert version("command-platform-inspection-server") == "0.1.0"
     assert version("command-platform-resource-contracts") == "0.1.0"
+    assert version("command-platform-resource-bt-nodes") == "0.1.0"
     assert version("command-platform-runtime") == "0.1.0"
     assert version("command-platform-sdk") == "0.1.0"
     assert version("command-platform-spatial") == "0.1.0"
@@ -88,7 +91,7 @@ def test_distribution_metadata_matches_workspace_packages() -> None:
 def test_workspace_inventory_and_check_coverage() -> None:
     """Every current project is discovered and covered by configured quality gates."""
     inventory = check_workspace_inventory.collect_inventory(ROOT)
-    assert inventory["project_count"] == 21
+    assert inventory["project_count"] == 22
     raw_projects = inventory["projects"]
     assert isinstance(raw_projects, list)
     distributions: set[str] = set()
