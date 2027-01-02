@@ -9,7 +9,9 @@ from command_platform_behavior_tree.action import (
 from command_platform_behavior_tree.binding import (
     ContractBindingError,
     bind_action,
+    bind_publish_event,
     bind_service,
+    bind_wait_event,
 )
 from command_platform_behavior_tree.blackboard import (
     Blackboard,
@@ -233,7 +235,9 @@ __all__ = [
     "__version__",
     "assemble_node_registry",
     "bind_action",
+    "bind_publish_event",
     "bind_service",
+    "bind_wait_event",
     "parse_input_binding",
     "parse_output_binding",
     "register_control_nodes",
