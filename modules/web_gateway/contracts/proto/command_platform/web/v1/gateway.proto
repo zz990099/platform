@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package command_platform.web.v1;
+
+import "command_platform/common/v1/geometry.proto";
+import "command_platform/devices/v1/device.proto";
+import "google/protobuf/any.proto";
+
+message GatewayError {
+  string code = 1;
+  string message = 2;
+  optional string field = 3;
+  optional string request_id = 4;
+}
+
+enum ResourceStatus {
+  RESOURCE_STATUS_UNSPECIFIED = 0;
+  RESOURCE_STATUS_FREE = 1;
+  RESOURCE_STATUS_OCCUPIED = 2;
+  RESOURCE_STATUS_UNKNOWN = 3;
+}
+
+message ResourceSummary {
+  ResourceStatus status = 1;
+  optional string owner_task_id = 2;
+  optional uint32 ref_count = 3;
+}
+
+message DeviceView {
+  command_platform.devices.v1.DeviceInfo info = 1;
+  optional command_platform.devices.v1.DeviceState state = 2;
+  GatewayError state_error = 3;
+  ResourceSummary resource = 4;
+  GatewayError resource_error = 5;
+}
+
+message ListDevicesResponse {
+  repeated DeviceView devices = 1;
+}
+
+message FrameTransform {
+  string parent = 1;
+  string child = 2;
+  command_platform.common.v1.Vector3 translation = 3;
+  command_platform.common.v1.Quaternion rotation = 4;
+}
+
+message FramesResponse {
+  string default_frame = 1;
+  repeated FrameTransform transforms = 2;
+}
+
+message WorkbenchInfo {
+  string scenario_id = 1;
+  string build_id = 2;
+  string workbench_id = 3;
+  repeated string interaction_types = 4;
+}
+
+message GatewayEvent {
+  string event_type = 1;
+  google.protobuf.Any payload = 2;
+}

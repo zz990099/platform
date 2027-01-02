@@ -110,6 +110,10 @@ jobs:
           pnpm run build
           pnpm run e2e
 
+      - name: Verify Web Protobuf contracts
+        shell: bash
+        run: uv run --locked python scripts/check_web_protocol_samples.py
+
       - name: Run tests with subprocess coverage
         shell: bash
         run: |

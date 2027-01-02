@@ -35,6 +35,7 @@ MEMBER_DISTRIBUTIONS = {
     "modules/task_control/server": "command-platform-task-control",
     "modules/task_control/tasks/builtin/contracts": "command-platform-builtin-task-contracts",
     "modules/task_control/tasks/builtin/plugin": "command-platform-builtin-tasks",
+    "modules/web_gateway/contracts": "command-platform-web-gateway-contracts",
     "modules/web_gateway/server": "command-platform-web-gateway",
 }
 
@@ -813,6 +814,72 @@ def test_web_gateway_action_client_attribute_is_rejected(tmp_path: Path) -> None
     result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import symbol 'command_platform_sdk.ActionClient'" in result.stderr
+
+
+def test_web_contracts_importing_public_dependencies_is_allowed(tmp_path: Path) -> None:
+    """Web contracts may use their declared common and device message dependencies."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "web_gateway"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "web"
+        / "v1"
+        / "good.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.common.v1 import geometry_pb2\n"
+        "from command_platform.devices.v1 import device_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 0, result.stderr
+
+
+def test_web_contracts_importing_other_domains_is_rejected(tmp_path: Path) -> None:
+    """Web contracts remain independent from runtime clients and other domains."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "web_gateway"
+        / "contracts"
+        / "src"
+        / "command_platform"
+        / "web"
+        / "v1"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.resources.v1 import resource_pb2\n"
+        "from command_platform_sdk import Node\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import module 'command_platform.resources'" in result.stderr
+    assert "forbidden import root 'command_platform_sdk'" in result.stderr
+
+
+def test_non_gateway_package_importing_web_contracts_is_rejected(tmp_path: Path) -> None:
+    """Only the Web Gateway package may consume the public Web contract module."""
+    source_file = (
+        tmp_path / "modules" / "task_control" / "server" / "src" / "task_control" / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.web.v1 import gateway_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import module 'command_platform.web'" in result.stderr
 
 
 def test_missing_boundary_policy_or_source_root_is_rejected(tmp_path: Path) -> None:

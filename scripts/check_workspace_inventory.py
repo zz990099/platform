@@ -44,6 +44,7 @@ CURRENT_DISTRIBUTIONS = frozenset(
         "command-platform-task-control",
         "command-platform-task-contracts",
         "command-platform-task-devkit",
+        "command-platform-web-gateway-contracts",
         "command-platform-web-gateway",
     }
 )
@@ -94,6 +95,7 @@ REQUIRED_WORKFLOW_COMMANDS = (
     "scripts/check_phase2_delivery.py",
     "scripts/check_site_packages.py",
     "scripts/check_task_plugin_delivery.py",
+    "scripts/check_web_protocol_samples.py",
     "docker compose -f infra/router/compose.yaml config --quiet",
     "pnpm run test:coverage",
 )

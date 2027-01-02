@@ -659,9 +659,18 @@ async def test_idempotency_uses_decoded_params_not_any_bytes_and_replays_without
 
         monkeypatch.setattr(definition, "build_goal", counted_build)
         first_request = _submit_request("same-request")
+        params = _params()
+        reordered_value = (
+            move_to_pb2.MoveToParams(target=params.target).SerializeToString()
+            + move_to_pb2.MoveToParams(speed_mps=params.speed_mps).SerializeToString()
+            + move_to_pb2.MoveToParams(device_id=params.device_id).SerializeToString()
+        )
         second_request = _submit_request(
             "same-request",
-            params_any=_pack_with_prefix(_params(), prefix="example.invalid"),
+            params_any=any_pb2.Any(
+                type_url=("type.googleapis.com/command_platform.builtin_tasks.v1.MoveToParams"),
+                value=reordered_value,
+            ),
         )
         assert first_request.params.SerializeToString() != second_request.params.SerializeToString()
 
@@ -680,9 +689,21 @@ async def test_idempotency_uses_decoded_params_not_any_bytes_and_replays_without
 
 
 @pytest.mark.asyncio
-async def test_request_conflicts_preserve_original_record() -> None:
+async def test_request_conflicts_preserve_original_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Same request_id with changed params or task type returns REQUEST_CONFLICT."""
     async with _running_manager() as harness:
+        definition = cast(Any, harness.manager)._registry.get("move_to")
+        original_build = definition.build_goal
+        build_calls = 0
+
+        def counted_build(params: move_to_pb2.MoveToParams) -> navigation_pb2.NavigateGoal:
+            nonlocal build_calls
+            build_calls += 1
+            return cast(navigation_pb2.NavigateGoal, original_build(params))
+
+        monkeypatch.setattr(definition, "build_goal", counted_build)
         first = harness.manager.submit(_submit_request("req-conflict")).task
         changed_params = _submit_request(
             "req-conflict",
@@ -699,6 +720,7 @@ async def test_request_conflicts_preserve_original_record() -> None:
 
         await harness.client.wait_for_send_call(0)
         assert len(harness.client.send_calls) == 1
+        assert build_calls == 1
         current = harness.manager.get(
             task_control_pb2.GetTaskRequest(task_id=first.summary.task_id)
         ).task
@@ -762,6 +784,20 @@ async def test_invalid_requests_and_plugin_failures_do_not_register_or_execute()
             _submit_request("req", params_any=no_slash_type),
             TaskControlReason.INVALID_TASK_PARAMS,
         )
+        for invalid_url in (
+            "https://example.invalid/command_platform.builtin_tasks.v1.MoveToParams",
+            "type.googleapis.com.command_platform.builtin_tasks.v1.MoveToParams",
+            "/command_platform.builtin_tasks.v1.MoveToParams",
+            "",
+        ):
+            _assert_reason(
+                harness.manager,
+                _submit_request(
+                    "req",
+                    params_any=any_pb2.Any(type_url=invalid_url, value=b""),
+                ),
+                TaskControlReason.INVALID_TASK_PARAMS,
+            )
         _assert_reason(
             harness.manager,
             _submit_request("req", task_type="invalid_params"),

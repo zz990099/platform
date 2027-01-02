@@ -36,6 +36,7 @@ PACKAGE_DISTRIBUTIONS = (
     "command_platform_task_contracts",
     "command_platform_builtin_task_contracts",
     "command_platform_example_contracts",
+    "command_platform_web_gateway_contracts",
     "command_platform_action_utils",
     "command_platform_spatial",
     "command_platform_resource_manager",
@@ -49,6 +50,7 @@ CONTRACT_DISTRIBUTIONS = (
     "command_platform_task_contracts",
     "command_platform_builtin_task_contracts",
     "command_platform_example_contracts",
+    "command_platform_web_gateway_contracts",
 )
 REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
     "command_platform_sdk": (
@@ -88,6 +90,10 @@ REQUIRED_ARCHIVE_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform/examples/v1/compute_pb2.pyi",
         "command_platform/examples/v1/ping_pb2.pyi",
         "command_platform/examples/v1/telemetry_pb2.pyi",
+    ),
+    "command_platform_web_gateway_contracts": (
+        "command_platform/web/py.typed",
+        "command_platform/web/v1/gateway_pb2.pyi",
     ),
     "command_platform_action_utils": (
         "command_platform_action_utils/py.typed",
@@ -134,6 +140,7 @@ REQUIRED_SDIST_PROTO_MEMBERS: dict[str, tuple[str, ...]] = {
         "command_platform/examples/v1/ping.proto",
         "command_platform/examples/v1/telemetry.proto",
     ),
+    "command_platform_web_gateway_contracts": ("command_platform/web/v1/gateway.proto",),
     "command_platform_action_utils": (),
     "command_platform_spatial": (),
     "command_platform_resource_manager": (),
@@ -146,6 +153,7 @@ CONTRACT_DOMAINS: dict[str, str] = {
     "command_platform_task_contracts": "tasks",
     "command_platform_builtin_task_contracts": "builtin_tasks",
     "command_platform_example_contracts": "examples",
+    "command_platform_web_gateway_contracts": "web",
 }
 FORBIDDEN_ARCHIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
@@ -337,6 +345,7 @@ import command_platform.common
 import command_platform.devices
 import command_platform.resources
 import command_platform.tasks
+import command_platform.web
 from command_platform.builtin_tasks.v1 import move_to_pb2
 from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.devices.v1 import bindings as device_bindings, device_pb2, navigation_pb2
@@ -346,6 +355,7 @@ from command_platform.tasks.v1 import (
     task_control_pb2,
     task_pb2 as task_contract_pb2,
 )
+from command_platform.web.v1 import gateway_pb2
 from command_platform_sdk import ActionSpec, Node, ServiceSpec
 
 
@@ -362,6 +372,7 @@ expected_versions = {
     "command-platform-resource-contracts": "0.1.0",
     "command-platform-task-contracts": "0.1.0",
     "command-platform-builtin-task-contracts": "0.1.0",
+    "command-platform-web-gateway-contracts": "0.1.0",
     "command-platform-sdk": "0.1.0",
 }
 for package_name, expected in expected_versions.items():
@@ -384,6 +395,11 @@ expected_requires = {
     },
     "command-platform-builtin-task-contracts": {
         "command-platform-common-contracts==0.1.0",
+        "protobuf==7.37.1",
+    },
+    "command-platform-web-gateway-contracts": {
+        "command-platform-common-contracts==0.1.0",
+        "command-platform-device-contracts==0.1.0",
         "protobuf==7.37.1",
     },
 }
@@ -413,6 +429,7 @@ roots = (
     command_platform.devices,
     command_platform.resources,
     command_platform.tasks,
+    command_platform.web,
     command_platform.builtin_tasks,
 )
 for package in roots:
@@ -473,6 +490,8 @@ assert move_to_pb2.MoveToParams.DESCRIPTOR.full_name == (
     "command_platform.builtin_tasks.v1.MoveToParams"
 )
 assert resource_pb2.GetResponse.Status.STATUS_OCCUPIED == 2
+assert gateway_pb2.GatewayError.CODE_FIELD_NUMBER == 1
+assert gateway_pb2.GatewayEvent.PAYLOAD_FIELD_NUMBER == 2
 assert Node.__module__ == "command_platform_sdk.node"
 
 print(
@@ -485,6 +504,7 @@ print(
                 "move_to_pb2": site_relative(Path(move_to_pb2.__file__)),
                 "resource_bindings": site_relative(Path(resource_bindings.__file__)),
                 "task_bindings": site_relative(Path(task_bindings.__file__)),
+                "web_gateway_pb2": site_relative(Path(gateway_pb2.__file__)),
             },
             "versions": {name: version(name) for name in expected_versions},
         },
@@ -623,6 +643,7 @@ import command_platform.devices
 import command_platform.examples
 import command_platform.resources
 import command_platform.tasks
+import command_platform.web
 import command_platform_action_utils
 import command_platform_sdk
 import command_platform_spatial
@@ -632,6 +653,7 @@ from command_platform.devices.v1 import device_pb2
 from command_platform.examples.v1 import compute_pb2
 from command_platform.resources.v1 import resource_pb2
 from command_platform.tasks.v1 import task_control_pb2
+from command_platform.web.v1 import gateway_pb2
 
 
 def site_relative(module_path: Path) -> str:
@@ -649,6 +671,7 @@ expected_versions = {
     "command-platform-task-contracts": "0.1.0",
     "command-platform-builtin-task-contracts": "0.1.0",
     "command-platform-example-contracts": "0.1.0",
+    "command-platform-web-gateway-contracts": "0.1.0",
     "command-platform-action-utils": "0.1.0",
     "command-platform-spatial": "0.1.0",
 }
@@ -665,6 +688,7 @@ assert resource_pb2.ResourceKey(resource_id="bus").resource_id == "bus"
 assert task_control_pb2.ListTasksRequest(limit=1).limit == 1
 assert move_to_pb2.MoveToParams(device_id="UAV-001").device_id == "UAV-001"
 assert compute_pb2.ComputeGoal(steps=1).steps == 1
+assert gateway_pb2.GatewayEvent.PAYLOAD_FIELD_NUMBER == 2
 
 print(
     json.dumps(
@@ -682,6 +706,7 @@ print(
                 "common_geometry": site_relative(Path(geometry_pb2.__file__)),
                 "device_pb2": site_relative(Path(device_pb2.__file__)),
                 "example_compute": site_relative(Path(compute_pb2.__file__)),
+                "web_gateway_pb2": site_relative(Path(gateway_pb2.__file__)),
             },
             "versions": {name: version(name) for name in expected_versions},
         },
@@ -1109,6 +1134,18 @@ elif scenario == "example":
     assert telemetry_pb2.Telemetry.FromString(telemetry.SerializeToString()) == telemetry
     method = compute_pb2.DESCRIPTOR.services_by_name["Calculator"].methods_by_name["Compute"]
     assert method.full_name == "command_platform.examples.v1.Calculator.Compute"
+elif scenario == "web":
+    from command_platform.devices.v1 import device_pb2
+    from command_platform.web.v1 import gateway_pb2
+
+    view = gateway_pb2.DeviceView(
+        info=device_pb2.DeviceInfo(device_id="UAV-001", name="无人机"),
+        resource=gateway_pb2.ResourceSummary(
+            status=gateway_pb2.RESOURCE_STATUS_FREE,
+        ),
+    )
+    assert gateway_pb2.DeviceView.FromString(view.SerializeToString()) == view
+    assert gateway_pb2.GatewayError.CODE_FIELD_NUMBER == 1
 elif scenario == "all":
     from command_platform.builtin_tasks.v1 import move_to_pb2
     from command_platform.common.v1 import geometry_pb2, task_pb2
@@ -1116,6 +1153,7 @@ elif scenario == "all":
     from command_platform.examples.v1 import telemetry_pb2
     from command_platform.resources.v1 import resource_pb2
     from command_platform.tasks.v1 import task_control_pb2, task_pb2 as task_contract_pb2
+    from command_platform.web.v1 import gateway_pb2
 
     assert geometry_pb2.LocalPosition(frame_id="map1").frame_id == "map1"
     assert task_pb2.TaskHeader(task_id="all-domain").task_id == "all-domain"
@@ -1126,12 +1164,14 @@ elif scenario == "all":
     assert task_control_pb2.ListTasksRequest(limit=1).limit == 1
     assert move_to_pb2.MoveToParams(device_id="UAV-001").device_id == "UAV-001"
     assert telemetry_pb2.Telemetry(source_id="sensor").source_id == "sensor"
+    assert gateway_pb2.WorkbenchInfo(workbench_id="inspection").workbench_id == "inspection"
 elif scenario == "all_without_examples":
     from command_platform.builtin_tasks.v1 import move_to_pb2
     from command_platform.common.v1 import geometry_pb2, task_pb2
     from command_platform.devices.v1 import device_pb2, navigation_pb2
     from command_platform.resources.v1 import resource_pb2
     from command_platform.tasks.v1 import task_control_pb2, task_pb2 as task_contract_pb2
+    from command_platform.web.v1 import gateway_pb2
 
     assert geometry_pb2.LocalPosition(frame_id="map1").frame_id == "map1"
     assert task_pb2.TaskHeader(task_id="all-domain").task_id == "all-domain"
@@ -1141,6 +1181,7 @@ elif scenario == "all_without_examples":
     assert task_contract_pb2.TaskSummary(task_id="task-a").task_id == "task-a"
     assert task_control_pb2.ListTasksRequest(limit=1).limit == 1
     assert move_to_pb2.MoveToParams(device_id="UAV-001").device_id == "UAV-001"
+    assert gateway_pb2.GatewayEvent(event_type="ready").event_type == "ready"
 else:
     raise AssertionError(f"unknown scenario {scenario}")
 
@@ -1566,6 +1607,22 @@ spec: ActionSpec[
 )
 """,
     ),
+    "web": (
+        """\
+from command_platform.devices.v1 import device_pb2
+from command_platform.web.v1 import gateway_pb2
+
+view = gateway_pb2.DeviceView(
+    info=device_pb2.DeviceInfo(device_id="UAV-001"),
+    resource=gateway_pb2.ResourceSummary(status=gateway_pb2.RESOURCE_STATUS_FREE),
+)
+""",
+        """\
+from command_platform.web.v1 import gateway_pb2
+
+view = gateway_pb2.DeviceView(info="not-a-device-info")
+""",
+    ),
 }
 
 DOMAIN_SCENARIOS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
@@ -1586,6 +1643,7 @@ DOMAIN_SCENARIOS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
             "resource_manager",
             "task_control",
             "web_gateway",
+            "command_platform.web",
             "yaml",
         ),
     ),
@@ -1610,6 +1668,7 @@ DOMAIN_SCENARIOS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
             "resource_manager",
             "task_control",
             "web_gateway",
+            "command_platform.web",
             "yaml",
         ),
     ),
@@ -1632,6 +1691,7 @@ DOMAIN_SCENARIOS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
             "resource_manager",
             "task_control",
             "web_gateway",
+            "command_platform.web",
             "yaml",
         ),
     ),
@@ -1654,6 +1714,7 @@ DOMAIN_SCENARIOS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
             "resource_manager",
             "task_control",
             "web_gateway",
+            "command_platform.web",
             "yaml",
         ),
     ),
@@ -1676,6 +1737,7 @@ DOMAIN_SCENARIOS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
             "resource_manager",
             "task_control",
             "web_gateway",
+            "command_platform.web",
             "yaml",
         ),
     ),
@@ -1698,6 +1760,32 @@ DOMAIN_SCENARIOS: dict[str, tuple[str, tuple[str, ...], tuple[str, ...]]] = {
             "resource_manager",
             "task_control",
             "web_gateway",
+            "command_platform.web",
+            "yaml",
+        ),
+    ),
+    "command_platform_web_gateway_contracts": (
+        "web",
+        (
+            "command-platform-common-contracts",
+            "command-platform-device-contracts",
+            "command-platform-sdk",
+            "command-platform-web-gateway-contracts",
+        ),
+        (
+            "command_platform.resources",
+            "command_platform.tasks",
+            "command_platform.builtin_tasks",
+            "command_platform.examples",
+            "command_platform_action_utils",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "web_gateway",
             "yaml",
         ),
     ),
@@ -1716,6 +1804,7 @@ FULL_CONTRACT_WORKSPACE = (
     "command-platform-task-contracts",
     "command-platform-builtin-task-contracts",
     "command-platform-example-contracts",
+    "command-platform-web-gateway-contracts",
 )
 RESOURCE_MANAGER_WORKSPACE = (
     "command-platform-resource-contracts",
@@ -2725,6 +2814,7 @@ def main() -> int:
                     artifact_for(artifacts, "command_platform_resource_contracts", "wheel"),
                     artifact_for(artifacts, "command_platform_task_contracts", "wheel"),
                     artifact_for(artifacts, "command_platform_builtin_task_contracts", "wheel"),
+                    artifact_for(artifacts, "command_platform_web_gateway_contracts", "wheel"),
                 ],
                 cwd=temporary_root,
                 label="install SDK and all product domain contract wheels",

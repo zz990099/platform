@@ -45,6 +45,7 @@ members = [
   "modules/task_control/server",
   "modules/task_control/tasks/builtin/contracts",
   "modules/task_control/tasks/builtin/plugin",
+  "modules/web_gateway/contracts",
   "modules/web_gateway/server",
 ]
 
@@ -74,6 +75,7 @@ src = [
   "modules/task_control/server/src",
   "modules/task_control/tasks/builtin/contracts/src",
   "modules/task_control/tasks/builtin/plugin/src",
+  "modules/web_gateway/contracts/src",
   "modules/web_gateway/server/src",
   "examples",
   "scripts",
@@ -164,6 +166,8 @@ include = [
   "modules/task_control/tasks/builtin/contracts/tests",
   "modules/task_control/tasks/builtin/plugin/src",
   "modules/task_control/tasks/builtin/plugin/tests",
+  "modules/web_gateway/contracts/src",
+  "modules/web_gateway/contracts/tests",
   "modules/web_gateway/server/src",
   "modules/web_gateway/server/tests",
   "scripts",
@@ -202,6 +206,7 @@ testpaths = [
   "modules/task_control/server",
   "modules/task_control/tasks/builtin/contracts",
   "modules/task_control/tasks/builtin/plugin",
+  "modules/web_gateway/contracts",
   "modules/web_gateway/server",
 ]
 norecursedirs = [".artifacts", ".venv", "build", "dist", "node_modules", "web"]

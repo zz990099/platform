@@ -48,7 +48,13 @@ export default defineConfig({
       reporter: ['text', 'json-summary', 'json'],
       reportsDirectory: './coverage',
       include: ['src/**/*.{ts,tsx}'],
-      exclude: ['src/main.tsx', 'src/vite-env.d.ts', 'src/test/**', 'src/**/*.test.{ts,tsx}'],
+      exclude: [
+        'src/main.tsx',
+        'src/vite-env.d.ts',
+        'src/generated/**',
+        'src/test/**',
+        'src/**/*.test.{ts,tsx}',
+      ],
       thresholds: {
         lines: 90,
         branches: 85,

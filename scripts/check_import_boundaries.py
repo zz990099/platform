@@ -352,6 +352,24 @@ POLICIES: dict[str, frozenset[str]] = {
             "task_devkit",
         }
     ),
+    "command-platform-web-gateway-contracts": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_sdk",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
     "command-platform-runtime": frozenset(
         {
             "builtin_tasks",
@@ -567,7 +585,27 @@ FORBIDDEN_MODULE_PREFIXES: dict[str, frozenset[str]] = {
             "command_platform.examples",
         }
     ),
+    "command-platform-web-gateway-contracts": frozenset(
+        {
+            "command_platform.builtin_tasks",
+            "command_platform.contracts",
+            "command_platform.examples",
+            "command_platform.inspection",
+            "command_platform.resources",
+            "command_platform.tasks",
+        }
+    ),
 }
+
+for _distribution in tuple(POLICIES):
+    if _distribution not in {
+        "command-platform-web-gateway",
+        "command-platform-web-gateway-contracts",
+    }:
+        FORBIDDEN_MODULE_PREFIXES[_distribution] = FORBIDDEN_MODULE_PREFIXES.get(
+            _distribution,
+            frozenset(),
+        ) | {"command_platform.web"}
 
 FORBIDDEN_SYMBOLS: dict[str, dict[str, frozenset[str]]] = {
     "command-platform-behavior-tree": {
