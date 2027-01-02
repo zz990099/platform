@@ -52,6 +52,7 @@ CONTRACTS_ARTIFACT_PREFIX = "command_platform_inspection_contracts"
 PUBLIC_WORKSPACE_CLOSURE = (
     "command-platform-behavior-tree",
     "command-platform-common-contracts",
+    "command-platform-device-bt-nodes",
     "command-platform-device-contracts",
     "command-platform-inspection-contracts",
     "command-platform-inspection-server",
@@ -60,6 +61,7 @@ PUBLIC_WORKSPACE_CLOSURE = (
 SERVER_DEPENDENCIES = {
     "command-platform-behavior-tree": "==0.1.0",
     "command-platform-common-contracts": "==0.1.0",
+    "command-platform-device-bt-nodes": "==0.1.0",
     "command-platform-device-contracts": "==0.1.0",
     "command-platform-inspection-contracts": "==0.1.0",
     "command-platform-sdk": "==0.1.0",
@@ -102,6 +104,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 import command_platform_behavior_tree as behavior_tree
+import command_platform_device_bt_nodes
 import command_platform_sdk as sdk
 import inspection_server
 import py_trees
@@ -122,6 +125,7 @@ def site_relative(path: Path) -> str:
 expected_versions = {
     "command-platform-behavior-tree": "0.1.0",
     "command-platform-common-contracts": "0.1.0",
+    "command-platform-device-bt-nodes": "0.1.0",
     "command-platform-device-contracts": "0.1.0",
     "command-platform-inspection-contracts": "0.1.0",
     "command-platform-inspection-server": "0.1.0",
@@ -141,6 +145,7 @@ assert set(requires("command-platform-inspection-contracts") or []) == {
 assert set(requires("command-platform-inspection-server") or []) == {
     "command-platform-behavior-tree==0.1.0",
     "command-platform-common-contracts==0.1.0",
+    "command-platform-device-bt-nodes==0.1.0",
     "command-platform-device-contracts==0.1.0",
     "command-platform-inspection-contracts==0.1.0",
     "command-platform-sdk==0.1.0",
@@ -159,6 +164,7 @@ for forbidden in (
     "device_devkit",
     "device_manager",
     "mock_adapter",
+    "command_platform_resource_bt_nodes",
     "resource_manager",
     "task_control",
     "task_devkit",
@@ -168,6 +174,7 @@ for forbidden in (
 
 managed_modules = {
     "command_platform_behavior_tree": behavior_tree,
+    "command_platform_device_bt_nodes": command_platform_device_bt_nodes,
     "command_platform_sdk": sdk,
     "inspection_server": inspection_server,
     "py_trees": py_trees,
@@ -221,6 +228,7 @@ for entry in sys.path:
             "/middleware/sdk/src",
             "/modules/common/behavior_tree/src",
             "/modules/common/contracts/src",
+            "/modules/device_manager/bt_nodes/src",
             "/modules/device_manager/contracts/src",
         )
     )
@@ -478,6 +486,7 @@ def _validate_probe(summary: dict[str, object], *, label: str) -> None:
     expected_versions = {
         "command-platform-behavior-tree": "0.1.0",
         "command-platform-common-contracts": "0.1.0",
+        "command-platform-device-bt-nodes": "0.1.0",
         "command-platform-device-contracts": "0.1.0",
         "command-platform-inspection-contracts": "0.1.0",
         "command-platform-inspection-server": "0.1.0",
@@ -494,6 +503,7 @@ def _validate_probe(summary: dict[str, object], *, label: str) -> None:
         "command_platform.common",
         "command_platform.devices",
         "command_platform_behavior_tree",
+        "command_platform_device_bt_nodes",
         "command_platform_sdk",
         "inspection_server",
         "py_trees",

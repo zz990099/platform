@@ -15,9 +15,7 @@ _CONFIG_KEYS = frozenset(
         "cleanup_timeout_s",
         "max_concurrent_goals",
         "max_goals",
-        "navigation_result_timeout_s",
         "navigation_speed_mps",
-        "navigation_submit_timeout_s",
         "result_timeout_s",
         "tick_period_ms",
     }
@@ -50,8 +48,6 @@ class InspectionServerSettings:
     result_timeout_s: float = 60.0
     tick_period_ms: int = 25
     cleanup_timeout_s: float = 5.0
-    navigation_submit_timeout_s: float = 5.0
-    navigation_result_timeout_s: float = 60.0
     navigation_speed_mps: float = 1.0
 
     def __post_init__(self) -> None:
@@ -65,14 +61,6 @@ class InspectionServerSettings:
         _require_positive_finite(self.result_timeout_s, label="result_timeout_s")
         _require_positive_int(self.tick_period_ms, label="tick_period_ms")
         _require_positive_finite(self.cleanup_timeout_s, label="cleanup_timeout_s")
-        _require_positive_finite(
-            self.navigation_submit_timeout_s,
-            label="navigation_submit_timeout_s",
-        )
-        _require_positive_finite(
-            self.navigation_result_timeout_s,
-            label="navigation_result_timeout_s",
-        )
         _require_positive_finite(self.navigation_speed_mps, label="navigation_speed_mps")
 
 
@@ -115,20 +103,6 @@ def settings_from_mapping(value: object) -> InspectionServerSettings:
         cleanup_timeout_s=_require_positive_finite(
             mapping.get("cleanup_timeout_s", defaults.cleanup_timeout_s),
             label="cleanup_timeout_s",
-        ),
-        navigation_submit_timeout_s=_require_positive_finite(
-            mapping.get(
-                "navigation_submit_timeout_s",
-                defaults.navigation_submit_timeout_s,
-            ),
-            label="navigation_submit_timeout_s",
-        ),
-        navigation_result_timeout_s=_require_positive_finite(
-            mapping.get(
-                "navigation_result_timeout_s",
-                defaults.navigation_result_timeout_s,
-            ),
-            label="navigation_result_timeout_s",
         ),
         navigation_speed_mps=_require_positive_finite(
             mapping.get("navigation_speed_mps", defaults.navigation_speed_mps),

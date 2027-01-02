@@ -269,7 +269,7 @@ async def test_wait_event_filters_snapshots_no_replay_and_reenters_real_router(
         assert _CountingEventNode.subscription_calls == 1
         assert _CountingEventNode.closed == 1
 
-        context.blackboard.set_shared("source_id", "mutated")
+        context.blackboard.set_shared("source_id", "reentry-target")
         context.blackboard.set_shared("minimum", 0.0)
         assert _tick(node) is Status.RUNNING
         deadline = loop.time() + 3.0
@@ -277,13 +277,13 @@ async def test_wait_event_filters_snapshots_no_replay_and_reenters_real_router(
         status = Status.RUNNING
         while loop.time() < deadline:
             publisher.publish(
-                telemetry_pb2.Telemetry(source_id="match", value=3.0, sequence=sequence)
+                telemetry_pb2.Telemetry(source_id="reentry-decoy", value=3.0, sequence=sequence)
             )
             sequence += 1
             match_sequence = sequence
             publisher.publish(
                 telemetry_pb2.Telemetry(
-                    source_id="mutated",
+                    source_id="reentry-target",
                     value=5.0,
                     sequence=match_sequence,
                 )
@@ -296,7 +296,7 @@ async def test_wait_event_filters_snapshots_no_replay_and_reenters_real_router(
             await asyncio.sleep(0.002)
         assert status is Status.SUCCESS
         second_output = cast(telemetry_pb2.Telemetry, context.blackboard.get_shared("message"))
-        assert second_output.source_id == "mutated"
+        assert second_output.source_id == "reentry-target"
         assert second_output.sequence in reentry_sequences
         assert _CountingEventNode.created == 2
         assert _CountingEventNode.subscription_calls == 2

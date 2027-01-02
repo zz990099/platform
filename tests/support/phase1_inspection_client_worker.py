@@ -448,8 +448,8 @@ async def _run_conflict_and_atomic(
     typed_conflict = cast(dict[str, object], conflict_result)
     _require(typed_conflict["completed"] is False, "device conflict was marked completed")
     _require(
-        typed_conflict["error_reason"] == "ACTION_ABORTED",
-        "device conflict did not retain the ActionNode failure diagnostic",
+        typed_conflict["error_reason"] == "NAVIGATION_FAILED",
+        "device conflict did not retain the bounded business failure marker",
     )
     _require(
         "inspection-conflict"

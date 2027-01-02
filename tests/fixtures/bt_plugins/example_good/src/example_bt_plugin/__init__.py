@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import cast
 
+from google.protobuf import descriptor_pb2, descriptor_pool, message, message_factory
 from py_trees.behaviour import Behaviour
 from py_trees.behaviours import Success
 from py_trees.common import Status
@@ -16,9 +17,41 @@ from command_platform_behavior_tree import (
     PortDirection,
     PortNode,
     PortSpec,
+    bind_publish_event,
 )
 
 __version__ = "0.1.0"
+MOCK_EVENT_UID = "test/bt-plugin/mock_event"
+
+
+def _mock_event_type() -> type[message.Message]:
+    pool = descriptor_pool.Default()
+    try:
+        descriptor = pool.FindMessageTypeByName("example.bt_plugin.v1.MockEvent")
+    except KeyError:
+        file_proto = descriptor_pb2.FileDescriptorProto()
+        file_proto.name = "example_bt_plugin_event.proto"
+        file_proto.package = "example.bt_plugin.v1"
+        file_proto.syntax = "proto3"
+        message_proto = file_proto.message_type.add()
+        message_proto.name = "MockEvent"
+        fields = (
+            ("source_id", 1, descriptor_pb2.FieldDescriptorProto.TYPE_STRING),
+            ("value", 2, descriptor_pb2.FieldDescriptorProto.TYPE_DOUBLE),
+            ("sequence", 3, descriptor_pb2.FieldDescriptorProto.TYPE_UINT64),
+        )
+        for name, number, field_type in fields:
+            field = message_proto.field.add()
+            field.name = name
+            field.number = number
+            field.label = descriptor_pb2.FieldDescriptorProto.LABEL_OPTIONAL
+            field.type = field_type
+        pool.AddSerializedFile(file_proto.SerializeToString())
+        descriptor = pool.FindMessageTypeByName("example.bt_plugin.v1.MockEvent")
+    return message_factory.GetMessageClass(descriptor)
+
+
+MockEvent = _mock_event_type()
 
 registration_count = 0
 instantiation_count = 0
@@ -69,4 +102,12 @@ def register_nodes(registry: NodeRegistry) -> None:
             NodeCategory.ACTION,
             _success_factory,
         ),
+    )
+    registry.register(
+        bind_publish_event(
+            name="ExamplePublishMockEvent",
+            uid=MOCK_EVENT_UID,
+            message_type=MockEvent,
+            inputs=("source_id", "value", "sequence"),
+        )
     )

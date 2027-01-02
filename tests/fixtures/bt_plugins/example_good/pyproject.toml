@@ -7,7 +7,10 @@ name = "command-platform-example-bt-plugin"
 version = "0.1.0"
 description = "Independent Stage 2 behavior-tree plugin delivery fixture"
 requires-python = ">=3.12,<3.13"
-dependencies = ["command-platform-behavior-tree==0.1.0"]
+dependencies = [
+  "command-platform-behavior-tree==0.1.0",
+  "protobuf==7.37.1",
+]
 
 [project.entry-points."command_platform.bt_nodes"]
 example_nodes = "example_bt_plugin:register_nodes"

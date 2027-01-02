@@ -164,6 +164,7 @@ def test_real_site_roots_match_services_plugins_and_configuration(tmp_path: Path
         "command-platform-web-gateway",
     ]
     projects = check_site_packages.load_workspace_projects(ROOT)
+    assert not projects["command-platform-device-bt-nodes"].has_plugins
     assert not projects["command-platform-resource-bt-nodes"].has_plugins
 
     invalid = tmp_path / "invalid-roots.toml"
