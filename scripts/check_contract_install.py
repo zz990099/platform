@@ -434,6 +434,17 @@ navigate_spec = ActionSpec(
 assert navigate_spec.contract == "command_platform.devices.v1.Navigation.Navigate"
 assert device_bindings.NAVIGATE_UID == "navigation/navigate"
 assert device_bindings.NAVIGATE_SPEC == navigate_spec
+limits_method = (
+    navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name["GetLimits"]
+)
+limits_spec = ServiceSpec(
+    limits_method,
+    navigation_pb2.GetLimitsRequest,
+    navigation_pb2.GetLimitsReply,
+)
+assert limits_spec.contract == "command_platform.devices.v1.Navigation.GetLimits"
+assert device_bindings.GET_LIMITS_UID == "navigation/get_limits"
+assert device_bindings.GET_LIMITS_SPEC == limits_spec
 
 list_method = (
     device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"].methods_by_name["ListDevices"]

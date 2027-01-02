@@ -23,6 +23,10 @@ from command_platform_behavior_tree.context import (
 from command_platform_behavior_tree.engine import BehaviorTreeEngine
 from command_platform_behavior_tree.plugins import assemble_node_registry
 from command_platform_behavior_tree.registry import NodeRegistry
+from command_platform_behavior_tree.runtime import (
+    NODE_RUNTIME_DEPENDENCY,
+    NodeRuntime,
+)
 from command_platform_sdk import (
     ActionServer,
     ActionSpec,
@@ -155,6 +159,7 @@ class BtActionServer[
 
         _ = asyncio.get_running_loop()
         self._node = node
+        self._node_runtime = NodeRuntime(node)
         self._action_spec = action_spec
         self._on_goal = on_goal
         self._on_completion = on_completion
@@ -303,7 +308,10 @@ class BtActionServer[
             goal_id=goal_id,
             loop=asyncio.get_running_loop(),
             clock=self._clock,
-            dependencies={"node": self._node},
+            dependencies={
+                "node": self._node,
+                NODE_RUNTIME_DEPENDENCY: self._node_runtime,
+            },
             cleanup_timeout_s=self._cleanup_timeout_s,
             external_stop_requested=lambda: goal_context.stop_requested,
             node_registry=self._node_registry,

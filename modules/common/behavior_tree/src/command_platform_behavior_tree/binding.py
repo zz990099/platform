@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import inspect
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from google.protobuf import descriptor, message, message_factory
 from google.protobuf.descriptor import EnumDescriptor, FieldDescriptor
 from py_trees.behaviour import Behaviour
+from py_trees.common import Status
 
 from command_platform_behavior_tree.action import (
     DEFAULT_ACTION_READINESS_POLL_S,
@@ -18,11 +21,19 @@ from command_platform_behavior_tree.action import (
     ActionNode,
 )
 from command_platform_behavior_tree.context import ExecutionContext
-from command_platform_behavior_tree.lifecycle import Activation
+from command_platform_behavior_tree.lifecycle import (
+    Activation,
+    ActivationClosedError,
+    DispatchClosedError,
+    Operation,
+    ScopeClosedError,
+)
 from command_platform_behavior_tree.ports import (
     NO_PORT_VALUE,
     PortBindingError,
+    PortBindings,
     PortDirection,
+    PortNode,
     PortSpec,
 )
 from command_platform_behavior_tree.registry import (
@@ -32,7 +43,20 @@ from command_platform_behavior_tree.registry import (
     NodeSpec,
     NodeSpecError,
 )
-from command_platform_sdk import ActionSpec, InvalidUidError, validate_uid
+from command_platform_behavior_tree.runtime import NODE_RUNTIME_DEPENDENCY
+from command_platform_sdk import (
+    ActionSpec,
+    InvalidUidError,
+    ServiceCallError,
+    ServiceClient,
+    ServiceMultipleRepliesError,
+    ServiceProtocolError,
+    ServiceRejectedError,
+    ServiceSpec,
+    ServiceTimeoutError,
+    ServiceUnavailableError,
+    validate_uid,
+)
 
 _OUTPUT_ROLES = ("feedback", "result")
 
@@ -45,6 +69,25 @@ class ContractBindingError(NodeSpecError):
 class _BoundInput:
     field: Any
     port_name: str
+
+
+class _ServiceClientProvider(Protocol):
+    def service_client[
+        RequestT: message.Message,
+        ResponseT: message.Message,
+    ](
+        self,
+        uid: str,
+        spec: ServiceSpec[RequestT, ResponseT],
+    ) -> ServiceClient[RequestT, ResponseT]: ...
+
+
+def _is_async_callable(callback: object) -> bool:
+    if not callable(callback):
+        return False
+    if inspect.iscoroutinefunction(callback):
+        return True
+    return inspect.iscoroutinefunction(type(callback).__call__)
 
 
 def _positive_finite(value: object, *, label: str) -> float:
@@ -64,14 +107,14 @@ def _enum_port_type(descriptor_value: EnumDescriptor) -> object:
     return type("_BoundEnumPortType", (), {"DESCRIPTOR": descriptor_value})
 
 
-def _field_port_type(field: Any) -> object:
+def _field_port_type(field: Any, *, message_label: str) -> object:
     if field.is_repeated:
         raise ContractBindingError(
-            f"Goal field {field.full_name!r} is repeated/map and cannot be an input port"
+            f"{message_label} field {field.full_name!r} is repeated/map and cannot be an input port"
         )
     if field.type == FieldDescriptor.TYPE_GROUP:
         raise ContractBindingError(
-            f"Goal field {field.full_name!r} uses unsupported Protobuf group type"
+            f"{message_label} field {field.full_name!r} uses unsupported Protobuf group type"
         )
     if field.message_type is not None:
         return _message_class(field.message_type)
@@ -99,14 +142,20 @@ def _field_port_type(field: Any) -> object:
     if field.type == FieldDescriptor.TYPE_BYTES:
         return bytes
     raise ContractBindingError(
-        f"Goal field {field.full_name!r} has unsupported Protobuf type {field.type}"
+        f"{message_label} field {field.full_name!r} has unsupported Protobuf type {field.type}"
     )
 
 
-def _validate_port_type(field: Any, expected: object, port: PortSpec) -> None:
+def _validate_port_type(
+    field: Any,
+    expected: object,
+    port: PortSpec,
+    *,
+    message_label: str,
+) -> None:
     if port.direction is not PortDirection.IN:
         raise ContractBindingError(
-            f"Goal field {field.full_name!r} binding port {port.name!r} must be IN"
+            f"{message_label} field {field.full_name!r} binding port {port.name!r} must be IN"
         )
     actual = port.value_type
     if field.message_type is not None:
@@ -116,7 +165,7 @@ def _validate_port_type(field: Any, expected: object, port: PortSpec) -> None:
             or actual.DESCRIPTOR is not field.message_type
         ):
             raise ContractBindingError(
-                f"Goal field {field.full_name!r} requires exact message type "
+                f"{message_label} field {field.full_name!r} requires exact message type "
                 f"{field.message_type.full_name}, got {actual!r}"
             )
         return
@@ -124,23 +173,28 @@ def _validate_port_type(field: Any, expected: object, port: PortSpec) -> None:
         actual_enum = getattr(actual, "DESCRIPTOR", None)
         if not isinstance(actual_enum, EnumDescriptor) or actual_enum is not field.enum_type:
             raise ContractBindingError(
-                f"Goal field {field.full_name!r} requires enum "
+                f"{message_label} field {field.full_name!r} requires enum "
                 f"{field.enum_type.full_name}, got {actual!r}"
             )
         return
     if actual is not expected:
         raise ContractBindingError(
-            f"Goal field {field.full_name!r} requires {expected!r}, got {actual!r}"
+            f"{message_label} field {field.full_name!r} requires {expected!r}, got {actual!r}"
         )
 
 
-def _field_attribute(message_value: message.Message, field: Any) -> str:
+def _field_attribute(
+    message_value: message.Message,
+    field: Any,
+    *,
+    message_label: str,
+) -> str:
     for candidate in (field.name, f"{field.name}_"):
         if hasattr(message_value, candidate):
             return candidate
     raise ContractBindingError(
         f"generated message {type(message_value).__name__} has no attribute for "
-        f"field {field.full_name!r}"
+        f"{message_label} field {field.full_name!r}"
     )
 
 
@@ -148,23 +202,29 @@ def _assign_field(
     message_value: message.Message,
     field: Any,
     value: object,
+    *,
+    message_label: str,
 ) -> None:
-    attribute = _field_attribute(message_value, field)
+    attribute = _field_attribute(message_value, field, message_label=message_label)
     if field.message_type is not None:
         expected = _message_class(field.message_type)
         if not isinstance(value, expected):
-            raise PortBindingError(f"Goal field {field.full_name!r} must be {expected.__name__}")
+            raise PortBindingError(
+                f"{message_label} field {field.full_name!r} must be {expected.__name__}"
+            )
         cast_target = getattr(message_value, attribute)
         if not isinstance(cast_target, message.Message):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ContractBindingError(
-                f"generated field {field.full_name!r} is not a Protobuf message"
+                f"generated {message_label} field {field.full_name!r} is not a Protobuf message"
             )
         cast_target.CopyFrom(value)
         return
     try:
         setattr(message_value, attribute, value)
     except (TypeError, ValueError, OverflowError) as exc:
-        raise PortBindingError(f"Goal field {field.full_name!r} rejects {value!r}") from exc
+        raise PortBindingError(
+            f"{message_label} field {field.full_name!r} rejects {value!r}"
+        ) from exc
 
 
 def _collect_declarations(
@@ -174,7 +234,7 @@ def _collect_declarations(
         return []
     if isinstance(inputs, (str, bytes, PortSpec)):
         raise ContractBindingError(
-            "inputs must explicitly name Goal fields; whole-request binding is unsupported"
+            "inputs must explicitly name fields; whole-request binding is unsupported"
         )
     if isinstance(inputs, Mapping):
         declarations: list[tuple[str, str | PortSpec]] = []
@@ -205,10 +265,12 @@ def _collect_declarations(
 
 
 def _bind_inputs(
-    goal_type: type[message.Message],
+    message_type: type[message.Message],
     inputs: object,
+    *,
+    message_label: str,
 ) -> tuple[tuple[_BoundInput, ...], tuple[PortSpec, ...]]:
-    goal_descriptor = goal_type.DESCRIPTOR
+    message_descriptor = message_type.DESCRIPTOR
     declarations = _collect_declarations(inputs)
     seen_fields: set[str] = set()
     seen_ports: set[str] = set()
@@ -216,33 +278,76 @@ def _bind_inputs(
     ports: list[PortSpec] = []
     for field_name, declaration in declarations:
         if field_name in seen_fields:
-            raise ContractBindingError(f"duplicate Goal field binding {field_name!r}")
+            raise ContractBindingError(f"duplicate {message_label} field binding {field_name!r}")
         seen_fields.add(field_name)
-        field = goal_descriptor.fields_by_name.get(field_name)
+        field = message_descriptor.fields_by_name.get(field_name)
         if field is None:
             raise ContractBindingError(
-                f"unknown Goal field {field_name!r} on {goal_descriptor.full_name}"
+                f"unknown {message_label} field {field_name!r} on {message_descriptor.full_name}"
             )
-        expected = _field_port_type(field)
+        expected = _field_port_type(field, message_label=message_label)
         if isinstance(declaration, PortSpec):
             port = declaration
-            _validate_port_type(field, expected, port)
+            _validate_port_type(
+                field,
+                expected,
+                port,
+                message_label=message_label,
+            )
         else:
             try:
                 port = PortSpec(declaration, expected)
             except Exception as exc:
                 raise ContractBindingError(
-                    f"invalid port {declaration!r} for Goal field {field.full_name!r}: {exc}"
+                    f"invalid port {declaration!r} for {message_label} field "
+                    f"{field.full_name!r}: {exc}"
                 ) from exc
         if port.name in seen_ports:
             raise ContractBindingError(f"duplicate input port name {port.name!r}")
         seen_ports.add(port.name)
         if port.has_default:
-            probe = goal_type()
-            _assign_field(probe, field, port.default)
+            probe = message_type()
+            _assign_field(
+                probe,
+                field,
+                port.default,
+                message_label=message_label,
+            )
         bound_inputs.append(_BoundInput(field=field, port_name=port.name))
         ports.append(port)
     return tuple(bound_inputs), tuple(ports)
+
+
+def _build_bound_message[MessageT: message.Message](
+    message_type: type[MessageT],
+    ports: PortBindings,
+    bound_inputs: tuple[_BoundInput, ...],
+    *,
+    message_label: str,
+) -> MessageT:
+    value = message_type()
+    occupied_oneofs: dict[str, str] = {}
+    for binding in bound_inputs:
+        port_value = ports.read_input(binding.port_name)
+        if port_value is NO_PORT_VALUE:
+            continue
+        field = binding.field
+        oneof = field.containing_oneof
+        if oneof is not None:
+            previous = occupied_oneofs.get(oneof.full_name)
+            if previous is not None:
+                raise PortBindingError(
+                    f"input ports for oneof {oneof.full_name!r} conflict: "
+                    f"{previous!r} and {field.name!r}"
+                )
+            occupied_oneofs[oneof.full_name] = field.name
+        _assign_field(
+            value,
+            field,
+            port_value,
+            message_label=message_label,
+        )
+    return value
 
 
 def _bind_outputs[
@@ -288,6 +393,38 @@ def _bind_outputs[
     return resolved.get("feedback"), resolved.get("result"), tuple(ports)
 
 
+def _bind_response_output[ResponseT: message.Message](
+    *,
+    response_type: type[ResponseT],
+    outputs: object,
+    input_port_names: set[str],
+) -> tuple[str | None, tuple[PortSpec, ...]]:
+    if outputs is None:
+        return None, ()
+    if not isinstance(outputs, Mapping):
+        raise ContractBindingError("outputs must map response to a port name")
+    raw_outputs = cast(Mapping[object, object], outputs)
+    unknown = sorted(str(key) for key in raw_outputs if key != "response")
+    if unknown:
+        raise ContractBindingError(f"unknown Service output roles {unknown!r}")
+    if "response" not in raw_outputs:
+        return None, ()
+    raw_port_name = raw_outputs["response"]
+    if not isinstance(raw_port_name, str):
+        raise ContractBindingError("response output port name must be a string")
+    try:
+        port = PortSpec(
+            raw_port_name,
+            response_type,
+            direction=PortDirection.OUT,
+        )
+    except Exception as exc:
+        raise ContractBindingError(f"invalid response output port: {exc}") from exc
+    if port.name in input_port_names:
+        raise ContractBindingError(f"duplicate port name {port.name!r}")
+    return port.name, (port,)
+
+
 class _BoundActionNode[
     GoalT: message.Message,
     FeedbackT: message.Message,
@@ -331,24 +468,12 @@ class _BoundActionNode[
         )
 
     def _build_goal(self, _context: ExecutionContext) -> GoalT:
-        goal = self._bound_spec.goal_type()
-        occupied_oneofs: dict[str, str] = {}
-        for binding in self._bound_inputs:
-            value = self._bound_ports.read_input(binding.port_name)
-            if value is NO_PORT_VALUE:
-                continue
-            field = binding.field
-            oneof = field.containing_oneof
-            if oneof is not None:
-                previous = occupied_oneofs.get(oneof.full_name)
-                if previous is not None:
-                    raise PortBindingError(
-                        f"input ports for oneof {oneof.full_name!r} conflict: "
-                        f"{previous!r} and {field.name!r}"
-                    )
-                occupied_oneofs[oneof.full_name] = field.name
-            _assign_field(goal, field, value)
-        return goal
+        return _build_bound_message(
+            self._bound_spec.goal_type,
+            self._bound_ports,
+            self._bound_inputs,
+            message_label="Goal",
+        )
 
     def _captures_feedback(self) -> bool:
         return self._has_feedback_output
@@ -403,6 +528,213 @@ def _make_factory[
     return factory
 
 
+def _service_error_reason(error: Exception) -> str:
+    if isinstance(error, ServiceTimeoutError):
+        return "SERVICE_TIMEOUT"
+    if isinstance(error, ServiceUnavailableError):
+        return "SERVICE_UNAVAILABLE"
+    if isinstance(error, ServiceMultipleRepliesError):
+        return "SERVICE_MULTIPLE_REPLIES"
+    if isinstance(error, ServiceRejectedError):
+        return f"SERVICE_REJECTED:{error.reason or error.code}"
+    if isinstance(error, ServiceProtocolError):
+        return f"SERVICE_PROTOCOL:{error.reason}"
+    if isinstance(error, ServiceCallError):
+        return f"SERVICE_CALL:{error.reason or error.code}"
+    return f"SERVICE_ERROR:{type(error).__name__}"
+
+
+class _BoundServiceNode[
+    RequestT: message.Message,
+    ResponseT: message.Message,
+](PortNode):
+    """One-shot Service call using an activation-snapshotted Request and bound Response."""
+
+    def __init__(
+        self,
+        build: NodeBuildContext,
+        *,
+        service_spec: ServiceSpec[RequestT, ResponseT],
+        service_uid: str,
+        bound_inputs: tuple[_BoundInput, ...],
+        response_port: str | None,
+        is_success: Callable[[ResponseT], bool],
+        timeout_s: float,
+    ) -> None:
+        runtime = build.dependencies.get(NODE_RUNTIME_DEPENDENCY)
+        if runtime is None or not callable(getattr(runtime, "service_client", None)):
+            raise TypeError(
+                f"{build.spec.node_id} requires a server-scoped node_runtime dependency"
+            )
+        super().__init__(build.spec.node_id, build)
+        self._service_spec = service_spec
+        self._service_uid = service_uid
+        self._bound_inputs = bound_inputs
+        self._response_port = response_port
+        self._is_success = is_success
+        self._timeout_s = timeout_s
+        self._runtime = cast(_ServiceClientProvider, runtime)
+        self._operation: Operation | None = None
+        self._call_task: asyncio.Task[None] | None = None
+        self._completion: Status | None = None
+        self._last_failure_reason: str | None = None
+
+    @property
+    def last_failure_reason(self) -> str | None:
+        """Return the current or most recent local failure diagnostic."""
+        return self._last_failure_reason or self.last_port_error
+
+    def on_start(self) -> None:
+        """Reset local state for one fresh Service activation."""
+        previous_operation = self._operation
+        if previous_operation is not None:
+            previous_operation.stop()
+        previous_task = self._call_task
+        if previous_task is not None and not previous_task.done():
+            previous_task.cancel()
+        self._operation = None
+        self._call_task = None
+        self._completion = None
+        self._last_failure_reason = None
+
+    def on_stop(self, new_status: Status) -> None:
+        """Cancel only this activation's local call; never close the shared Client."""
+        _ = new_status
+        operation = self._operation
+        if operation is not None:
+            operation.stop()
+        task = self._call_task
+        if task is not None and not task.done():
+            task.cancel()
+
+    def execute(self) -> Status:
+        """Start one async call or observe its already-running activation."""
+        if self._completion is not None:
+            return self._completion
+        task = self._call_task
+        if task is None:
+            try:
+                request = _build_bound_message(
+                    self._service_spec.request_type,
+                    self._ports,
+                    self._bound_inputs,
+                    message_label="Request",
+                )
+            except PortBindingError as exc:
+                self._mark_failure(f"INPUT_ERROR:{type(exc).__name__}")
+                raise
+            token = self.activation
+            if token is None or self._dispatch_closed(token):
+                return self._fail("DISPATCH_CLOSED")
+            try:
+                operation = self._scope.open_operation(label=f"service:{self.name}")
+                self._operation = operation
+                self._call_task = operation.spawn(self._run_call(request, token))
+            except (ActivationClosedError, DispatchClosedError, ScopeClosedError):
+                return self._fail("DISPATCH_CLOSED")
+            return Status.RUNNING
+        if not task.done():
+            return Status.RUNNING
+        if task.cancelled():
+            return self._fail(self._last_failure_reason or "CANCELED")
+        error = task.exception()
+        if error is not None:
+            return self._fail(f"SERVICE_ERROR:{type(error).__name__}")
+        return self._completion or self._fail("MISSING_SERVICE_RESULT")
+
+    async def _run_call(self, request: RequestT, activation: Activation) -> None:
+        try:
+            if self._dispatch_closed(activation):
+                self._mark_failure("DISPATCH_CLOSED")
+                return
+            client = self._runtime.service_client(self._service_uid, self._service_spec)
+            if self._dispatch_closed(activation):
+                self._mark_failure("DISPATCH_CLOSED")
+                return
+            response = await client.call(request, timeout=self._timeout_s)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self._mark_failure(_service_error_reason(exc))
+            return
+
+        if self._dispatch_closed(activation):
+            self._mark_failure("DISPATCH_CLOSED")
+            return
+        if not isinstance(response, self._service_spec.response_type):
+            self._mark_failure("INVALID_SERVICE_RESPONSE")
+            return
+        response_port = self._response_port
+        if response_port is not None:
+            try:
+                self._ports.write_output(
+                    response_port,
+                    response,
+                    activation=activation,
+                )
+            except ActivationClosedError:
+                self._mark_failure("DISPATCH_CLOSED")
+                return
+            except Exception as exc:
+                self._mark_failure(f"RESPONSE_OUTPUT_ERROR:{type(exc).__name__}")
+                return
+        try:
+            raw_success: Any = self._is_success(response)
+        except Exception as exc:
+            self._mark_failure(f"SUCCESS_PREDICATE_ERROR:{type(exc).__name__}")
+            return
+        if inspect.isawaitable(raw_success):
+            if inspect.iscoroutine(raw_success):
+                raw_success.close()
+            self._mark_failure("ASYNC_SUCCESS_PREDICATE")
+            return
+        if not isinstance(raw_success, bool):
+            self._mark_failure("INVALID_SUCCESS_PREDICATE")
+            return
+        if raw_success:
+            self._completion = Status.SUCCESS
+            self._last_failure_reason = None
+        else:
+            self._mark_failure("BUSINESS_FAILURE")
+
+    def _dispatch_closed(self, activation: Activation) -> bool:
+        return self._execution.stop_requested or not self._scope.is_open or not activation.is_active
+
+    def _fail(self, reason: str) -> Status:
+        self._mark_failure(reason)
+        return Status.FAILURE
+
+    def _mark_failure(self, reason: str) -> None:
+        self._last_failure_reason = reason
+        self._completion = Status.FAILURE
+
+
+def _make_service_factory[
+    RequestT: message.Message,
+    ResponseT: message.Message,
+](
+    *,
+    service_spec: ServiceSpec[RequestT, ResponseT],
+    service_uid: str,
+    bound_inputs: tuple[_BoundInput, ...],
+    response_port: str | None,
+    is_success: Callable[[ResponseT], bool],
+    timeout_s: float,
+) -> NodeFactory:
+    def factory(build: NodeBuildContext) -> Behaviour:
+        return _BoundServiceNode(
+            build,
+            service_spec=service_spec,
+            service_uid=service_uid,
+            bound_inputs=bound_inputs,
+            response_port=response_port,
+            is_success=is_success,
+            timeout_s=timeout_s,
+        )
+
+    return factory
+
+
 def bind_action[
     GoalT: message.Message,
     FeedbackT: message.Message,
@@ -436,7 +768,11 @@ def bind_action[
     validated_poll = _positive_finite(readiness_poll_s, label="readiness_poll_s")
 
     try:
-        bound_inputs, input_ports = _bind_inputs(spec.goal_type, inputs)
+        bound_inputs, input_ports = _bind_inputs(
+            spec.goal_type,
+            inputs,
+            message_label="Goal",
+        )
         feedback_port, result_port, output_ports = _bind_outputs(
             feedback_type=spec.feedback_type,
             result_type=spec.result_type,
@@ -466,7 +802,70 @@ def bind_action[
         raise ContractBindingError(str(exc)) from exc
 
 
+def bind_service[
+    RequestT: message.Message,
+    ResponseT: message.Message,
+](
+    *,
+    name: str,
+    uid: str,
+    spec: ServiceSpec[RequestT, ResponseT],
+    inputs: Mapping[str, str | PortSpec] | Sequence[str | PortSpec] | None = None,
+    outputs: Mapping[str, str] | None = None,
+    is_success: Callable[[ResponseT], bool],
+    timeout_s: float,
+) -> NodeSpec:
+    """Bind one unary ServiceSpec to explicit Request inputs and full Response output.
+
+    ``is_success`` is required and must be synchronous. It runs only after a
+    unique typed Response has been written to the declared output binding.
+    ``BtActionServer`` automatically supplies the server-scoped ``NodeRuntime``
+    used to reuse fixed-UID Service clients across Goals.
+    """
+    if not isinstance(spec, ServiceSpec):  # pyright: ignore[reportUnnecessaryIsInstance]
+        raise ContractBindingError("spec must be a ServiceSpec")
+    if _is_async_callable(is_success) or not callable(is_success):
+        raise ContractBindingError("is_success must be a synchronous callable")
+    try:
+        validated_uid = validate_uid(uid)
+    except InvalidUidError as exc:
+        raise ContractBindingError(str(exc)) from exc
+    validated_timeout = _positive_finite(timeout_s, label="timeout_s")
+
+    try:
+        bound_inputs, input_ports = _bind_inputs(
+            spec.request_type,
+            inputs,
+            message_label="Request",
+        )
+        response_port, output_ports = _bind_response_output(
+            response_type=spec.response_type,
+            outputs=outputs,
+            input_port_names={port.name for port in input_ports},
+        )
+        factory = _make_service_factory(
+            service_spec=spec,
+            service_uid=validated_uid,
+            bound_inputs=bound_inputs,
+            response_port=response_port,
+            is_success=is_success,
+            timeout_s=validated_timeout,
+        )
+        return NodeSpec(
+            node_id=name,
+            category=NodeCategory.SERVICE,
+            factory=factory,
+            ports=(*input_ports, *output_ports),
+            dependencies=(NODE_RUNTIME_DEPENDENCY,),
+        )
+    except ContractBindingError:
+        raise
+    except Exception as exc:
+        raise ContractBindingError(str(exc)) from exc
+
+
 __all__ = [
     "ContractBindingError",
     "bind_action",
+    "bind_service",
 ]

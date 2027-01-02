@@ -18,6 +18,7 @@ DEVICE_LIST_UID = "devices/list"
 DEVICE_GET_UID = "devices/get"
 DEVICE_STATE_UID = validate_uid("devices/state")
 NAVIGATE_UID = validate_uid("navigation/navigate")
+GET_LIMITS_UID = validate_uid("navigation/get_limits")
 
 _DEVICE_CATALOG_SERVICE = device_pb2.DESCRIPTOR.services_by_name["DeviceCatalog"]
 LIST_DEVICES_SPEC: ServiceSpec[
@@ -46,6 +47,14 @@ NAVIGATE_SPEC: ActionSpec[
     navigation_pb2.NavigateGoal,
     navigation_pb2.NavigateFeedback,
     navigation_pb2.NavigateResult,
+)
+GET_LIMITS_SPEC: ServiceSpec[
+    navigation_pb2.GetLimitsRequest,
+    navigation_pb2.GetLimitsReply,
+] = ServiceSpec(
+    _NAVIGATION_SERVICE.methods_by_name["GetLimits"],
+    navigation_pb2.GetLimitsRequest,
+    navigation_pb2.GetLimitsReply,
 )
 
 
@@ -110,6 +119,8 @@ __all__ = [
     "DEVICE_LIST_UID",
     "DEVICE_STATE_UID",
     "GET_DEVICE_SPEC",
+    "GET_LIMITS_SPEC",
+    "GET_LIMITS_UID",
     "LIST_DEVICES_SPEC",
     "NAVIGATE_SPEC",
     "NAVIGATE_UID",

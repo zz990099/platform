@@ -25,6 +25,7 @@ import command_platform_behavior_tree.xml as xml_module
 from command_platform.examples.v1 import compute_pb2
 from command_platform_behavior_tree import (
     BT_NODE_PLUGIN_GROUP,
+    NODE_RUNTIME_DEPENDENCY,
     BtActionServer,
     CompletionDisposition,
     EngineAlreadyAttemptedError,
@@ -33,6 +34,7 @@ from command_platform_behavior_tree import (
     NodeBuildContext,
     NodeCategory,
     NodeRegistry,
+    NodeRuntime,
     NodeSpec,
     ParallelAll,
     PluginLoadError,
@@ -834,6 +836,51 @@ async def test_success_maps_feedback_and_completion_result() -> None:
             assert len(events) == 1
             assert ComputeFeedback.FromString(events[0].payload) == ComputeFeedback(done=4)
         assert server.is_closed
+
+
+@pytest.mark.asyncio
+async def test_server_injects_one_shared_node_runtime_across_goals() -> None:
+    """Every Goal receives the same Server-scoped runtime and owning SDK Node."""
+    observed: list[tuple[object, object]] = []
+
+    async def on_goal(execution: ExecutionContext, _goal: ComputeGoal) -> None:
+        runtime = execution.dependencies[NODE_RUNTIME_DEPENDENCY]
+        assert isinstance(runtime, NodeRuntime)
+        observed.append((execution.dependencies["node"], runtime))
+        _install_tree(execution, [Status.SUCCESS])
+
+    async def on_completion(
+        _execution: ExecutionContext,
+        _disposition: CompletionDisposition,
+    ) -> ComputeResult:
+        return ComputeResult(done=1)
+
+    async with (
+        _node_harness() as (node, _fake_session),
+        _make_server(
+            node,
+            on_goal=on_goal,
+            on_completion=on_completion,
+            max_goals=4,
+            result_timeout=30.0,
+            tick_period_ms=5,
+            cleanup_timeout_s=1.0,
+        ) as server,
+    ):
+        for _ in range(2):
+            goal_id = uuid4()
+            response = server.submit_goal(goal_id, ComputeGoal(steps=1))
+            assert response.decision == action_pb2.SUBMIT_DECISION_ACCEPTED
+            terminal = await asyncio.wait_for(
+                server.wait_for_result(goal_id),
+                timeout=1.0,
+            )
+            assert terminal is not None
+            assert terminal.status == action_pb2.GOAL_STATUS_SUCCEEDED
+        assert len(observed) == 2
+        assert observed[0][0] is node
+        assert observed[1][0] is node
+        assert observed[0][1] is observed[1][1]
 
 
 @pytest.mark.asyncio

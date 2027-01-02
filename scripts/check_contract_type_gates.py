@@ -20,7 +20,12 @@ from command_platform.common.v1 import geometry_pb2, task_pb2
 from command_platform.examples.v1 import compute_pb2, ping_pb2
 from command_platform.inspection.v1 import inspection_pb2
 from command_platform.devices.v1 import device_pb2, navigation_pb2
-from command_platform.devices.v1.bindings import NAVIGATE_SPEC, NAVIGATE_UID
+from command_platform.devices.v1.bindings import (
+    GET_LIMITS_SPEC,
+    GET_LIMITS_UID,
+    NAVIGATE_SPEC,
+    NAVIGATE_UID,
+)
 from command_platform.resources.v1 import resource_pb2
 from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform.tasks.v1 import task_control_pb2, task_pb2 as task_contract_pb2
@@ -66,6 +71,16 @@ navigate_spec: ActionSpec[
     navigation_pb2.NavigateFeedback,
     navigation_pb2.NavigateResult,
 )
+limits_method = (
+    navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name["GetLimits"]
+)
+limits_spec: ServiceSpec[navigation_pb2.GetLimitsRequest, navigation_pb2.GetLimitsReply] = (
+    ServiceSpec(
+        limits_method,
+        navigation_pb2.GetLimitsRequest,
+        navigation_pb2.GetLimitsReply,
+    )
+)
 
 inspection_method = (
     inspection_pb2.DESCRIPTOR.services_by_name["Inspection"].methods_by_name["Execute"]
@@ -98,6 +113,9 @@ assert ping_spec.contract == ping_method.full_name
 assert navigate_spec.contract == navigate_method.full_name
 assert NAVIGATE_UID == "navigation/navigate"
 assert NAVIGATE_SPEC == navigate_spec
+assert limits_spec.contract == limits_method.full_name
+assert GET_LIMITS_UID == "navigation/get_limits"
+assert GET_LIMITS_SPEC == limits_spec
 assert inspection_spec.contract == inspection_method.full_name
 assert list_spec.contract == list_method.full_name
 assert RESOURCE_SERVICE_BINDINGS.acquire.uid == "resources/acquire"
