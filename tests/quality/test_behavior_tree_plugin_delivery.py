@@ -8,6 +8,8 @@ from typing import Any
 
 import pytest
 from scripts.check_behavior_tree_plugin_delivery import (
+    validate_combined_probe_summary,
+    validate_device_probe_summary,
     validate_probe_summary,
     validate_resource_probe_summary,
 )
@@ -38,8 +40,15 @@ def _good_summary() -> dict[str, Any]:
         },
         "servers": {
             "answers": [42, 100],
-            "registrations": 5,
-            "instantiations": 2,
+            "registrations": 6,
+            "instantiations": 3,
+        },
+        "event_publish": {
+            "publisher_count": 1,
+            "sequence": 7,
+            "source_id": "plugin",
+            "uid": "test/bt-plugin/mock_event",
+            "value": 1.5,
         },
     }
 
@@ -75,7 +84,11 @@ def _break_answers(summary: dict[str, Any]) -> None:
 
 
 def _break_instantiations(summary: dict[str, Any]) -> None:
-    summary["servers"]["instantiations"] = 3
+    summary["servers"]["instantiations"] = 2
+
+
+def _break_event_publish(summary: dict[str, Any]) -> None:
+    summary["event_publish"]["uid"] = "devices/state"
 
 
 def test_plugin_probe_validator_accepts_isolated_evidence() -> None:
@@ -95,6 +108,7 @@ def test_plugin_probe_validator_accepts_isolated_evidence() -> None:
         (_fail_check, "did not pass"),
         (_break_answers, "answers"),
         (_break_instantiations, "instantiation count"),
+        (_break_event_publish, "event publish"),
     ],
 )
 def test_plugin_probe_validator_rejects_untrusted_or_incomplete_evidence(
@@ -219,3 +233,84 @@ def test_resource_plugin_probe_validator_rejects_incomplete_evidence(
     mutate(summary)
     with pytest.raises(RuntimeError, match=match):
         validate_resource_probe_summary(summary, mode=mode)
+
+
+def _matrix_summary(mode: str, *, combined: bool) -> dict[str, Any]:
+    entries = [
+        {
+            "name": "device",
+            "value": "command_platform_device_bt_nodes:register_nodes",
+            "distribution": "command-platform-device-bt-nodes",
+        }
+    ]
+    origins: dict[str, str] = {
+        "command_platform_behavior_tree": (
+            "site-packages/command_platform_behavior_tree/__init__.py"
+        ),
+    }
+    if combined or mode == "installed":
+        origins["command_platform_device_bt_nodes"] = (
+            "site-packages/command_platform_device_bt_nodes/__init__.py"
+        )
+    if combined:
+        entries.append(
+            {
+                "name": "resource",
+                "value": "command_platform_resource_bt_nodes:register_nodes",
+                "distribution": "command-platform-resource-bt-nodes",
+            }
+        )
+        origins["command_platform_resource_bt_nodes"] = (
+            "site-packages/command_platform_resource_bt_nodes/__init__.py"
+        )
+        if mode == "installed":
+            entries.append(
+                {
+                    "name": "example_nodes",
+                    "value": "example_bt_plugin:register_nodes",
+                    "distribution": "command-platform-example-bt-plugin",
+                }
+            )
+            origins["example_bt_plugin"] = "site-packages/example_bt_plugin/__init__.py"
+    elif mode == "uninstalled":
+        entries = []
+    return {
+        "mode": mode,
+        "python_version": "3.12.13",
+        "entry_points": entries,
+        "module_origins": origins,
+        "checks": {"verified": True},
+    }
+
+
+@pytest.mark.parametrize("mode", ["installed", "uninstalled"])
+def test_device_plugin_probe_validator_accepts_isolated_evidence(mode: str) -> None:
+    """Device-only delivery evidence requires exact entries and origins."""
+    validate_device_probe_summary(_matrix_summary(mode, combined=False), mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["installed", "uninstalled"])
+def test_combined_plugin_probe_validator_accepts_isolated_evidence(mode: str) -> None:
+    """Combined official and external evidence keeps exact installed entries."""
+    validate_combined_probe_summary(_matrix_summary(mode, combined=True), mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["installed", "uninstalled"])
+def test_matrix_probe_validators_reject_missing_or_failed_evidence(mode: str) -> None:
+    """Entry mismatch, unsafe origins, or failed checks cannot count as delivery."""
+    device = _matrix_summary(mode, combined=False)
+    device["checks"]["verified"] = False
+    with pytest.raises(RuntimeError, match="checks"):
+        validate_device_probe_summary(device, mode=mode)
+
+    combined = _matrix_summary(mode, combined=True)
+    combined["entry_points"] = []
+    with pytest.raises(RuntimeError, match="entries"):
+        validate_combined_probe_summary(combined, mode=mode)
+
+    unsafe = _matrix_summary(mode, combined=True)
+    unsafe["module_origins"]["command_platform_device_bt_nodes"] = (
+        "/workspace/command_platform_device_bt_nodes/__init__.py"
+    )
+    with pytest.raises(RuntimeError, match="site-packages"):
+        validate_combined_probe_summary(unsafe, mode=mode)

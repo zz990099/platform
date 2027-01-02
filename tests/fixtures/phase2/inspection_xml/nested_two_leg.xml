@@ -6,10 +6,8 @@
       second="{@goal.second}"
       first_feedback="{first_feedback}"
       first_result="{first_result}"
-      first_failure="{@first_failure}"
       second_feedback="{second_feedback}"
       second_result="{second_result}"
-      second_failure="{@second_failure}"
     />
   </BehaviorTree>
   <BehaviorTree id="Patrol">
@@ -17,24 +15,20 @@
     <Input name="second" type="Position" />
     <Output name="first_feedback" type="NavigateFeedback" />
     <Output name="first_result" type="NavigateResult" />
-    <Output name="first_failure" type="str" />
     <Output name="second_feedback" type="NavigateFeedback" />
     <Output name="second_result" type="NavigateResult" />
-    <Output name="second_failure" type="str" />
     <Sequence>
       <SubTree
         ref="FirstLeg"
         point="{first}"
         feedback="{first_feedback}"
         result="{first_result}"
-        failure="{first_failure}"
       />
       <SubTree
         ref="SecondLeg"
         point="{second}"
         feedback="{second_feedback}"
         result="{second_result}"
-        failure="{second_failure}"
       />
     </Sequence>
   </BehaviorTree>
@@ -42,24 +36,26 @@
     <Input name="point" type="Position" />
     <Output name="feedback" type="NavigateFeedback" />
     <Output name="result" type="NavigateResult" />
-    <Output name="failure" type="str" />
     <Navigate
       header="{@goal.header}"
       device_id="{@goal.device_id}"
       target="{point}"
       speed_mps="1.25"
+      feedback="{feedback}"
+      result="{result}"
     />
   </BehaviorTree>
   <BehaviorTree id="SecondLeg">
     <Input name="point" type="Position" />
     <Output name="feedback" type="NavigateFeedback" />
     <Output name="result" type="NavigateResult" />
-    <Output name="failure" type="str" />
     <Navigate
       header="{@goal.header}"
       device_id="{@goal.device_id}"
       target="{point}"
       speed_mps="1.25"
+      feedback="{feedback}"
+      result="{result}"
     />
   </BehaviorTree>
 </BehaviorTrees>

@@ -217,7 +217,7 @@ def test_inspection_two_leg_concurrency_conflict_and_atomic_path(
         completed=False,
         completed_legs=0,
         final_x=None,
-        error_reason="ACTION_ABORTED",
+        error_reason="NAVIGATION_FAILED",
     )
     assert atomic["status"] == "SUCCEEDED"
     assert atomic["reason"] == ""

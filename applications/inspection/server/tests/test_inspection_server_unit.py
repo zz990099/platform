@@ -24,7 +24,7 @@ from command_platform_behavior_tree import (
 )
 from command_platform_sdk import Node
 from inspection_server import InspectionServer
-from inspection_server.server import _LEG_KEYS, _goal_for_leg, _validate_goal
+from inspection_server.server import _LEG_KEYS, _validate_goal
 
 pytestmark = pytest.mark.unit
 
@@ -264,8 +264,6 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
         )
         assert empty_result.completed is False
         assert empty_result.error_reason == "NAVIGATION_FAILED"
-        with pytest.raises(RuntimeError, match="Goal data is missing"):
-            _goal_for_leg(empty, 0, speed_mps=1.0)
 
         two_leg = _context()
         goal = _goal()
@@ -322,15 +320,13 @@ async def test_feedback_and_completion_mapping_cover_all_business_branches() -> 
         failures = _context()
         failures.blackboard.set_shared("goal", _goal(with_second=False))
         failures.blackboard.set(_LEG_KEYS[0][1], navigation_pb2.NavigateResult())
-        failures.blackboard.set_shared(_LEG_KEYS[0][2], "FIRST_FAILED")
-        failures.blackboard.set_shared(_LEG_KEYS[1][2], "SECOND_FAILED")
         failed_result = await server._complete_goal(
             failures,
             CompletionDisposition.FAILED,
         )
         assert failed_result.completed is False
         assert failed_result.final_position.WhichOneof("value") is None
-        assert failed_result.error_reason == "FIRST_FAILED; SECOND_FAILED"
+        assert failed_result.error_reason == "NAVIGATION_FAILED"
 
         incomplete = _context()
         incomplete.blackboard.set_shared("goal", _goal())

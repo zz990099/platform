@@ -6,14 +6,12 @@
         point="{@goal.first}"
         feedback="{first_feedback}"
         result="{first_result}"
-        failure="{@first_failure}"
       />
       <SubTree
         ref="Leg"
         point="{@goal.second}"
         feedback="{second_feedback}"
         result="{second_result}"
-        failure="{@second_failure}"
       />
     </Sequence>
   </BehaviorTree>
@@ -21,12 +19,13 @@
     <Input name="point" type="Position" />
     <Output name="feedback" type="NavigateFeedback" />
     <Output name="result" type="NavigateResult" />
-    <Output name="failure" type="str" />
     <Navigate
       header="{@goal.header}"
       device_id="{@goal.device_id}"
       target="{point}"
       speed_mps="1.0"
+      feedback="{feedback}"
+      result="{result}"
     />
   </BehaviorTree>
 </BehaviorTrees>

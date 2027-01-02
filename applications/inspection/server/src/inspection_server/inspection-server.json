@@ -2,9 +2,7 @@
   "cleanup_timeout_s": 5.0,
   "max_concurrent_goals": 4,
   "max_goals": 16,
-  "navigation_result_timeout_s": 60.0,
   "navigation_speed_mps": 1.0,
-  "navigation_submit_timeout_s": 5.0,
   "result_timeout_s": 60.0,
   "tick_period_ms": 25
 }

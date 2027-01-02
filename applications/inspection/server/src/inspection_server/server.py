@@ -3,16 +3,12 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Callable
 from collections.abc import Sequence as SequenceCollection
 from pathlib import Path
 from types import TracebackType
-from typing import Self, cast
+from typing import Self
 
-from py_trees.behaviour import Behaviour
-from py_trees.common import Status
-
-from command_platform.common.v1 import geometry_pb2, task_pb2
+from command_platform.common.v1 import geometry_pb2
 from command_platform.devices.v1 import navigation_pb2
 from command_platform.inspection.v1 import inspection_pb2
 from command_platform.inspection.v1.bindings import (
@@ -20,103 +16,25 @@ from command_platform.inspection.v1.bindings import (
     INSPECTION_EXECUTE_UID,
 )
 from command_platform_behavior_tree import (
-    ActionNode,
-    Blackboard,
     BtActionServer,
     CompletionDisposition,
+    ConstantBinding,
     ExecutionContext,
-    NodeBuildContext,
-    NodeCategory,
+    NodePlan,
     NodeRegistry,
-    NodeSpec,
-    PortSpec,
-    Sequence,
+    OutputBinding,
+    ReferenceBinding,
 )
-from command_platform_sdk import ActionClient, ActionSpec, Node
+from command_platform_sdk import Node
 from inspection_server.config import InspectionServerSettings
-
-NAVIGATION_UID = "navigation/navigate"
-_NAVIGATION_METHODS = navigation_pb2.DESCRIPTOR.services_by_name["Navigation"].methods_by_name
-NAVIGATE_SPEC: ActionSpec[
-    navigation_pb2.NavigateGoal,
-    navigation_pb2.NavigateFeedback,
-    navigation_pb2.NavigateResult,
-] = ActionSpec(
-    _NAVIGATION_METHODS["Navigate"],
-    navigation_pb2.NavigateGoal,
-    navigation_pb2.NavigateFeedback,
-    navigation_pb2.NavigateResult,
-)
 
 _GOAL_KEY = "goal"
 _VALIDATION_ERROR_KEY = "validation_error"
 _LAST_FEEDBACK_KEY = "last_feedback"
 _LEG_KEYS = (
-    ("first_feedback", "first_result", "first_failure"),
-    ("second_feedback", "second_result", "second_failure"),
+    ("first_feedback", "first_result"),
+    ("second_feedback", "second_result"),
 )
-
-type NavigationGoalFactory = Callable[[ExecutionContext], navigation_pb2.NavigateGoal]
-type NavigationGoalSource = navigation_pb2.NavigateGoal | NavigationGoalFactory
-type NavigationClient = ActionClient[
-    navigation_pb2.NavigateGoal,
-    navigation_pb2.NavigateFeedback,
-    navigation_pb2.NavigateResult,
-]
-
-
-class _InspectionActionNode(
-    ActionNode[
-        navigation_pb2.NavigateGoal,
-        navigation_pb2.NavigateFeedback,
-        navigation_pb2.NavigateResult,
-    ]
-):
-    """ActionNode that publishes its local failure diagnostic to the Goal Blackboard."""
-
-    def __init__(
-        self,
-        name: str,
-        *,
-        context: ExecutionContext,
-        goal: NavigationGoalSource,
-        feedback_key: str,
-        result_key: str,
-        failure_key: str,
-        failure_shared: bool = True,
-        client: NavigationClient | None,
-        blackboard: Blackboard | None = None,
-        submit_timeout_s: float,
-        result_timeout_s: float,
-        cleanup_timeout_s: float,
-    ) -> None:
-        super().__init__(
-            name,
-            context=context,
-            spec=NAVIGATE_SPEC,
-            goal=goal,
-            action_uid=NAVIGATION_UID,
-            client=client,
-            feedback_key=feedback_key,
-            result_key=result_key,
-            blackboard=blackboard,
-            submit_timeout_s=submit_timeout_s,
-            result_timeout_s=result_timeout_s,
-            cleanup_timeout_s=cleanup_timeout_s,
-        )
-        self._failure_blackboard = context.blackboard if blackboard is None else blackboard
-        self._failure_key = failure_key
-        self._failure_shared = failure_shared
-
-    def update(self) -> Status:
-        status = super().update()
-        if status is Status.FAILURE:
-            reason = self.last_failure_reason or "NAVIGATION_FAILED"
-            if self._failure_shared:
-                self._failure_blackboard.set_shared(self._failure_key, reason)
-            else:
-                self._failure_blackboard.set(self._failure_key, reason)
-        return status
 
 
 def _validate_position(position: geometry_pb2.Position, *, label: str) -> None:
@@ -166,24 +84,6 @@ def _navigate_feedback(
     if not isinstance(raw, navigation_pb2.NavigateFeedback):
         return None
     return raw
-
-
-def _goal_for_leg(
-    execution: ExecutionContext,
-    leg_index: int,
-    *,
-    speed_mps: float,
-) -> navigation_pb2.NavigateGoal:
-    goal = _inspection_goal(execution)
-    if goal is None:
-        raise RuntimeError("inspection Goal data is missing from the Blackboard")
-    target = goal.second if leg_index == 1 else goal.first
-    return navigation_pb2.NavigateGoal(
-        header=goal.header,
-        device_id=goal.device_id,
-        target=target,
-        speed_mps=speed_mps,
-    )
 
 
 def _copy_position(source: geometry_pb2.Position) -> geometry_pb2.Position:
@@ -285,105 +185,42 @@ class InspectionServer:
             await execution.load_behavior_tree(tree_path)
             return
 
-        def build_tree(
-            context: ExecutionContext,
-            _blackboard: object,
-        ) -> Behaviour:
-            first = self._new_navigation_node(
-                name="InspectFirst",
-                execution=context,
-                leg_index=0,
+        registry = execution.node_registry
+        if registry is None:
+            raise RuntimeError("InspectionServer requires an assembled node registry")
+        first = self._navigate_plan(leg_index=0)
+        plan = (
+            first
+            if not goal.HasField("second")
+            else NodePlan(
+                "Sequence",
+                children=(first, self._navigate_plan(leg_index=1)),
             )
-            if not goal.HasField("second"):
-                return first
-            second = self._new_navigation_node(
-                name="InspectSecond",
-                execution=context,
-                leg_index=1,
-            )
-            return Sequence(
-                name="Inspection",
-                execution=context,
-                children=[first, second],
-            )
-
-        execution.create_engine(build_tree)
+        )
+        execution.create_engine(registry.make_tree_factory(plan))
 
     def _build_node_registry(self) -> NodeRegistry:
         registry = NodeRegistry()
         registry.register_type("Position", geometry_pb2.Position)
         registry.register_type("NavigateFeedback", navigation_pb2.NavigateFeedback)
         registry.register_type("NavigateResult", navigation_pb2.NavigateResult)
-        registry.register(
-            NodeSpec(
-                "Navigate",
-                NodeCategory.ACTION,
-                self._xml_navigation_factory,
-                ports=(
-                    PortSpec("header", task_pb2.TaskHeader),
-                    PortSpec("device_id", str),
-                    PortSpec("target", geometry_pb2.Position),
-                    PortSpec(
-                        "speed_mps",
-                        float,
-                        default=self._settings.navigation_speed_mps,
-                    ),
-                ),
-            ),
-        )
         return registry
 
-    def _xml_navigation_factory(self, build: NodeBuildContext) -> Behaviour:
-        goal = navigation_pb2.NavigateGoal(
-            header=cast(task_pb2.TaskHeader, build.ports.read_input("header")),
-            device_id=cast(str, build.ports.read_input("device_id")),
-            target=cast(geometry_pb2.Position, build.ports.read_input("target")),
-            speed_mps=cast(float, build.ports.read_input("speed_mps")),
-        )
-        return _InspectionActionNode(
-            build.spec.node_id,
-            context=build.execution,
-            goal=goal,
-            feedback_key="feedback",
-            result_key="result",
-            failure_key="failure",
-            failure_shared=False,
-            client=None,
-            blackboard=build.blackboard,
-            submit_timeout_s=self._settings.navigation_submit_timeout_s,
-            result_timeout_s=self._settings.navigation_result_timeout_s,
-            cleanup_timeout_s=self._settings.cleanup_timeout_s,
-        )
-
-    def _new_navigation_node(
-        self,
-        *,
-        name: str,
-        execution: ExecutionContext,
-        leg_index: int,
-        client: NavigationClient | None = None,
-    ) -> ActionNode[
-        navigation_pb2.NavigateGoal,
-        navigation_pb2.NavigateFeedback,
-        navigation_pb2.NavigateResult,
-    ]:
-        feedback_key, result_key, failure_key = _LEG_KEYS[leg_index]
-        speed_mps = self._settings.navigation_speed_mps
-        return _InspectionActionNode(
-            name,
-            context=execution,
-            goal=lambda context: _goal_for_leg(
-                context,
-                leg_index,
-                speed_mps=speed_mps,
-            ),
-            feedback_key=feedback_key,
-            result_key=result_key,
-            failure_key=failure_key,
-            client=client,
-            submit_timeout_s=self._settings.navigation_submit_timeout_s,
-            result_timeout_s=self._settings.navigation_result_timeout_s,
-            cleanup_timeout_s=self._settings.cleanup_timeout_s,
+    def _navigate_plan(self, *, leg_index: int) -> NodePlan:
+        feedback_key, result_key = _LEG_KEYS[leg_index]
+        target_field = "second" if leg_index == 1 else "first"
+        return NodePlan(
+            "Navigate",
+            inputs={
+                "header": ReferenceBinding("goal", ("header",), shared=True),
+                "device_id": ReferenceBinding("goal", ("device_id",), shared=True),
+                "target": ReferenceBinding("goal", (target_field,), shared=True),
+                "speed_mps": ConstantBinding(self._settings.navigation_speed_mps),
+            },
+            outputs={
+                "feedback": OutputBinding(feedback_key),
+                "result": OutputBinding(result_key),
+            },
         )
 
     async def _map_feedback(
@@ -444,18 +281,8 @@ class InspectionServer:
                     _VALIDATION_ERROR_KEY,
                     None,
                 )
-                failures = [
-                    raw
-                    for key in (_LEG_KEYS[0][2], _LEG_KEYS[1][2])
-                    if isinstance(
-                        (raw := execution.blackboard.get_shared(key, None)),
-                        str,
-                    )
-                ]
                 if isinstance(raw_validation_error, str):
                     error_reason = raw_validation_error
-                elif failures:
-                    error_reason = "; ".join(failures)
                 else:
                     error_reason = "NAVIGATION_FAILED"
         return inspection_pb2.InspectionResult(
@@ -467,7 +294,5 @@ class InspectionServer:
 
 
 __all__ = [
-    "NAVIGATE_SPEC",
-    "NAVIGATION_UID",
     "InspectionServer",
 ]

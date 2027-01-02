@@ -52,6 +52,13 @@
       "required": true
     },
     {
+      "name": "device_bt_nodes",
+      "include": ["modules/device_manager/bt_nodes/src/command_platform_device_bt_nodes/*"],
+      "line_min": 90.0,
+      "branch_min": 85.0,
+      "required": true
+    },
+    {
       "name": "resource_bt_nodes",
       "include": ["modules/resource_manager/bt_nodes/src/command_platform_resource_bt_nodes/*"],
       "line_min": 90.0,

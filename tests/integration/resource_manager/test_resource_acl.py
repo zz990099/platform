@@ -7,6 +7,7 @@ import tempfile
 from collections.abc import Callable
 from contextlib import AsyncExitStack, suppress
 from pathlib import Path
+from typing import cast
 from uuid import UUID
 
 import pytest
@@ -38,11 +39,11 @@ from tests.support.tls_router import (
 pytestmark = pytest.mark.integration
 
 SITE_ID = "site-a"
-ROLES = ("gateway", "device-manager", "resource-manager", "other")
+ROLES = ("gateway", "device-manager", "orchestrator", "resource-manager", "other")
 
 
 def _resource_access_control() -> dict[str, object]:
-    """Allow dm all five UIDs, gateway only summary queries, and deny other by default."""
+    """Allow exact client write UIDs, gateway summary, and deny others by default."""
     bindings = RESOURCE_SERVICE_BINDINGS
     summary_uid = bindings.get.uid
     all_uids = (
@@ -50,6 +51,12 @@ def _resource_access_control() -> dict[str, object]:
         bindings.release.uid,
         bindings.withdraw.uid,
         bindings.get.uid,
+        bindings.get_claim.uid,
+    )
+    orchestrator_uids = (
+        bindings.acquire.uid,
+        bindings.release.uid,
+        bindings.withdraw.uid,
         bindings.get_claim.uid,
     )
     rules: list[dict[str, object]] = []
@@ -115,6 +122,27 @@ def _resource_access_control() -> dict[str, object]:
         ("egress",),
         ("reply",),
         all_uids,
+    )
+    allow(
+        "orchestrator_query_in",
+        ("orchestrator",),
+        ("ingress",),
+        ("query",),
+        orchestrator_uids,
+    )
+    allow(
+        "orchestrator_declare_queryable_out",
+        ("orchestrator",),
+        ("egress",),
+        ("declare_queryable",),
+        orchestrator_uids,
+    )
+    allow(
+        "orchestrator_reply_out",
+        ("orchestrator",),
+        ("egress",),
+        ("reply",),
+        orchestrator_uids,
     )
     allow(
         "gateway_summary_query_in",
@@ -311,6 +339,12 @@ async def _run_acl_rounds(router: RouterEndpoint, material: TlsMaterial) -> None
         stack.push_async_callback(runtime.close)
         gateway_node = await _open_role_node(stack, material, router.endpoint, "gateway")
         dm_node = await _open_role_node(stack, material, router.endpoint, "device-manager")
+        orchestrator_node = await _open_role_node(
+            stack,
+            material,
+            router.endpoint,
+            "orchestrator",
+        )
         other_node = await _open_role_node(stack, material, router.endpoint, "other")
 
         gateway_summary: ServiceClient[resource_pb2.GetRequest, resource_pb2.GetResponse] = (
@@ -331,6 +365,22 @@ async def _run_acl_rounds(router: RouterEndpoint, material: TlsMaterial) -> None
         dm_claim: ServiceClient[resource_pb2.GetRequest, resource_pb2.GetResponse] = (
             dm_node.create_client(bindings.get_claim.uid, bindings.get_claim.spec)
         )
+        orchestrator_acquire: ServiceClient[
+            resource_pb2.AcquireRequest,
+            resource_pb2.AcquireResponse,
+        ] = orchestrator_node.create_client(bindings.acquire.uid, bindings.acquire.spec)
+        orchestrator_release: ServiceClient[
+            resource_pb2.ReleaseRequest,
+            resource_pb2.ReleaseResponse,
+        ] = orchestrator_node.create_client(bindings.release.uid, bindings.release.spec)
+        orchestrator_withdraw: ServiceClient[
+            resource_pb2.WithdrawRequest,
+            resource_pb2.WithdrawResponse,
+        ] = orchestrator_node.create_client(bindings.withdraw.uid, bindings.withdraw.spec)
+        orchestrator_claim: ServiceClient[
+            resource_pb2.GetRequest,
+            resource_pb2.GetResponse,
+        ] = orchestrator_node.create_client(bindings.get_claim.uid, bindings.get_claim.spec)
         await _wait_until(
             lambda: (
                 gateway_summary.is_matching
@@ -339,6 +389,10 @@ async def _run_acl_rounds(router: RouterEndpoint, material: TlsMaterial) -> None
                 and dm_withdraw.is_matching
                 and dm_summary.is_matching
                 and dm_claim.is_matching
+                and orchestrator_acquire.is_matching
+                and orchestrator_release.is_matching
+                and orchestrator_withdraw.is_matching
+                and orchestrator_claim.is_matching
             )
         )
 
@@ -548,6 +602,127 @@ async def _run_acl_rounds(router: RouterEndpoint, material: TlsMaterial) -> None
             assert entries_after[bindings.get_claim.uid] == (
                 entries_before_round[bindings.get_claim.uid] + 6
             )
+
+        # Orchestrator role has exact write/claim UIDs but no summary permission.
+        orchestrator_entries_before = runtime.handler_entries
+        released = _claim(
+            resource_id="UAV-ORCH-RELEASED",
+            task_id="task-orchestrator",
+            claim_id=_claim_id(9, 1),
+        )
+        withdrawn = _claim(
+            resource_id="UAV-ORCH-WITHDRAWN",
+            task_id="task-orchestrator",
+            claim_id=_claim_id(9, 2),
+        )
+        assert (
+            await orchestrator_acquire.call(
+                resource_pb2.AcquireRequest(claim=released),
+                timeout=2.0,
+            )
+        ).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+        assert (
+            await orchestrator_claim.call(
+                resource_pb2.GetRequest(claim=released),
+                timeout=2.0,
+            )
+        ).status == resource_pb2.GetResponse.STATUS_GRANTED
+        assert (
+            await orchestrator_release.call(
+                resource_pb2.ReleaseRequest(claim=released),
+                timeout=2.0,
+            )
+        ).status == resource_pb2.ReleaseResponse.STATUS_RELEASED
+        assert (
+            await orchestrator_claim.call(
+                resource_pb2.GetRequest(claim=released),
+                timeout=2.0,
+            )
+        ).status == resource_pb2.GetResponse.STATUS_CLOSED
+        assert (
+            await orchestrator_acquire.call(
+                resource_pb2.AcquireRequest(claim=withdrawn),
+                timeout=2.0,
+            )
+        ).status == resource_pb2.AcquireResponse.STATUS_GRANTED
+        assert (
+            await orchestrator_withdraw.call(
+                resource_pb2.WithdrawRequest(claim=withdrawn),
+                timeout=2.0,
+            )
+        ).status == resource_pb2.WithdrawResponse.STATUS_CLOSED
+        assert (
+            await orchestrator_claim.call(
+                resource_pb2.GetRequest(claim=withdrawn),
+                timeout=2.0,
+            )
+        ).status == resource_pb2.GetResponse.STATUS_CLOSED
+        orchestrator_entries_after = runtime.handler_entries
+        assert orchestrator_entries_after[bindings.acquire.uid] == (
+            orchestrator_entries_before[bindings.acquire.uid] + 2
+        )
+        assert orchestrator_entries_after[bindings.release.uid] == (
+            orchestrator_entries_before[bindings.release.uid] + 1
+        )
+        assert orchestrator_entries_after[bindings.withdraw.uid] == (
+            orchestrator_entries_before[bindings.withdraw.uid] + 1
+        )
+        assert orchestrator_entries_after[bindings.get_claim.uid] == (
+            orchestrator_entries_before[bindings.get_claim.uid] + 3
+        )
+        assert store.active_snapshot() == frozenset()
+
+        # Orchestrator is not allowed to query the summary UID.
+        entries_before_orchestrator_summary = runtime.handler_entries
+        assert (
+            await _raw_service_query(
+                orchestrator_node.session,
+                uid=bindings.get.uid,
+                contract=bindings.get.spec.contract,
+                payload=resource_pb2.GetRequest(
+                    resource=resource_pb2.ResourceKey(
+                        site_id=SITE_ID,
+                        resource_id="UAV-ORCH-RELEASED",
+                    )
+                ).SerializeToString(),
+            )
+            == []
+        )
+        assert runtime.handler_entries == entries_before_orchestrator_summary
+
+        # Receiving RM declarations does not let the orchestrator serve the same UID.
+        def impersonating_reply(query: zenoh.Query) -> None:
+            with suppress(zenoh.ZError):
+                query.reply(query.key_expr, b"orchestrator:fake")  # pyright: ignore[reportUnknownMemberType]
+                query.drop()  # pyright: ignore[reportUnknownMemberType]
+
+        fake_queryable: zenoh.Queryable[object] | None = None
+        try:
+            try:
+                fake_queryable = cast(
+                    zenoh.Queryable[object],
+                    orchestrator_node.session.declare_queryable(
+                        bindings.acquire.uid,
+                        zenoh.handlers.Callback(impersonating_reply, indirect=False),
+                        complete=True,
+                    ),
+                )
+            except zenoh.ZError:
+                fake_queryable = None
+            if fake_queryable is not None:
+                replies = await _raw_service_query(
+                    dm_node.session,
+                    uid=bindings.acquire.uid,
+                    contract=bindings.acquire.spec.contract,
+                    payload=b"\xff",
+                    timeout=0.5,
+                )
+                assert b"orchestrator:fake" not in replies
+        finally:
+            if fake_queryable is not None:
+                with suppress(zenoh.ZError):
+                    fake_queryable.undeclare()  # pyright: ignore[reportUnknownMemberType]
+        assert store.active_snapshot() == frozenset()
 
         # Other role remains blocked from the summary UID.
         entries_before_other = runtime.handler_entries

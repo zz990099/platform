@@ -9,6 +9,7 @@ members = [
     "command-platform-builtin-task-contracts",
     "command-platform-builtin-tasks",
     "command-platform-common-contracts",
+    "command-platform-device-bt-nodes",
     "command-platform-device-contracts",
     "command-platform-device-devkit",
     "command-platform-device-manager",
@@ -170,6 +171,25 @@ dependencies = [
 requires-dist = [{ name = "protobuf", specifier = "==7.37.1" }]
 
 [[package]]
+name = "command-platform-device-bt-nodes"
+version = "0.1.0"
+source = { editable = "modules/device_manager/bt_nodes" }
+dependencies = [
+    { name = "command-platform-behavior-tree" },
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-device-contracts" },
+    { name = "command-platform-sdk" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-behavior-tree", editable = "modules/common/behavior_tree" },
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
+    { name = "command-platform-sdk", editable = "middleware/sdk" },
+]
+
+[[package]]
 name = "command-platform-device-contracts"
 version = "0.1.0"
 source = { editable = "modules/device_manager/contracts" }
@@ -271,6 +291,7 @@ source = { editable = "applications/inspection/server" }
 dependencies = [
     { name = "command-platform-behavior-tree" },
     { name = "command-platform-common-contracts" },
+    { name = "command-platform-device-bt-nodes" },
     { name = "command-platform-device-contracts" },
     { name = "command-platform-inspection-contracts" },
     { name = "command-platform-sdk" },
@@ -281,6 +302,7 @@ dependencies = [
 requires-dist = [
     { name = "command-platform-behavior-tree", editable = "modules/common/behavior_tree" },
     { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-device-bt-nodes", editable = "modules/device_manager/bt_nodes" },
     { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
     { name = "command-platform-inspection-contracts", editable = "applications/inspection/contracts" },
     { name = "command-platform-sdk", editable = "middleware/sdk" },

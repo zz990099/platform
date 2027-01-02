@@ -49,6 +49,9 @@ FIXTURE_ROOT = ROOT / "tests" / "fixtures" / "bt_plugins"
 BEHAVIOR_TREE_DISTRIBUTION = "command-platform-behavior-tree"
 SDK_DISTRIBUTION = "command-platform-sdk"
 COMMON_CONTRACTS_DISTRIBUTION = "command-platform-common-contracts"
+DEVICE_CONTRACTS_DISTRIBUTION = "command-platform-device-contracts"
+DEVICE_PLUGIN_DISTRIBUTION = "command-platform-device-bt-nodes"
+DEVICE_PLUGIN_MODULE = "command_platform_device_bt_nodes"
 RESOURCE_CONTRACTS_DISTRIBUTION = "command-platform-resource-contracts"
 RESOURCE_PLUGIN_DISTRIBUTION = "command-platform-resource-bt-nodes"
 RESOURCE_PLUGIN_MODULE = "command_platform_resource_bt_nodes"
@@ -99,6 +102,13 @@ DUPLICATE_ENTRY = FixtureSpec(
     "example_duplicate_entry_bt_plugin:register_nodes",
 )
 FIXTURES = (GOOD, BROKEN_IMPORT, BROKEN_REGISTRATION, NODE_CONFLICT, DUPLICATE_ENTRY)
+DEVICE_PLUGIN = FixtureSpec(
+    "device_plugin",
+    DEVICE_PLUGIN_DISTRIBUTION,
+    DEVICE_PLUGIN_MODULE,
+    "device",
+    f"{DEVICE_PLUGIN_MODULE}:register_nodes",
+)
 RESOURCE_PLUGIN = FixtureSpec(
     "resource_plugin",
     RESOURCE_PLUGIN_DISTRIBUTION,
@@ -222,8 +232,12 @@ def action_types():
 
 
 class FakePublisher:
-    def put(self, _payload):
-        return None
+    def __init__(self, uid):
+        self.uid = uid
+        self.payloads = []
+
+    def put(self, payload):
+        self.payloads.append(bytes(payload))
 
     def undeclare(self):
         return None
@@ -242,8 +256,8 @@ class FakeSession:
     def is_closed(self):
         return False
 
-    def declare_publisher(self, _uid):
-        publisher = FakePublisher()
+    def declare_publisher(self, uid):
+        publisher = FakePublisher(uid)
         self.publishers.append(publisher)
         return publisher
 
@@ -320,6 +334,68 @@ async def run_primary_servers():
             )
         )
     return answers
+
+
+async def run_event_xml():
+    import example_bt_plugin
+
+    spec, goal_type, result_type = action_types()
+    with tempfile.TemporaryDirectory() as directory:
+        xml_path = Path(directory) / "event.xml"
+        xml_path.write_text(
+            '<BehaviorTrees version="1" main="Main">'
+            '<BehaviorTree id="Main">'
+            "<Sequence>"
+            '<ExampleEcho value="41" result="{answer}"/>'
+            '<ExamplePublishMockEvent source_id="plugin" '
+            'value="1.5" sequence="7"/>'
+            "</Sequence>"
+            "</BehaviorTree>"
+            "</BehaviorTrees>",
+            encoding="utf-8",
+        )
+        session = FakeSession()
+        async with Node("event-server", session) as node:
+            on_goal, on_completion = async_callbacks(xml_path, result_type=result_type)
+            server = BtActionServer(
+                node,
+                spec,
+                "plugin/event-server",
+                on_goal,
+                on_completion,
+                tick_period_ms=1,
+            )
+            goal_id = uuid.uuid4()
+            async with server:
+                reply = server.submit_goal(goal_id, goal_type(token=23))
+                assert reply.decision == action_pb2.SUBMIT_DECISION_ACCEPTED
+                result = await asyncio.wait_for(
+                    server.wait_for_result(goal_id),
+                    timeout=5.0,
+                )
+            assert result is not None
+            assert result.status == action_pb2.GOAL_STATUS_SUCCEEDED
+            assert result.HasField("result")
+            assert result_type.FromString(result.result).answer == 42
+        event_publishers = [
+            item
+            for item in session.publishers
+            if item.uid == example_bt_plugin.MOCK_EVENT_UID
+        ]
+        assert len(event_publishers) == 1
+        publisher = event_publishers[0]
+        assert len(publisher.payloads) == 1
+        event = example_bt_plugin.MockEvent.FromString(publisher.payloads[0])
+        assert event.source_id == "plugin"
+        assert event.value == 1.5
+        assert event.sequence == 7
+        return {
+            "publisher_count": len(event_publishers),
+            "sequence": event.sequence,
+            "source_id": event.source_id,
+            "uid": example_bt_plugin.MOCK_EVENT_UID,
+            "value": event.value,
+        }
 
 
 async def inspect_server_node_ids(*, bt_plugins=None, local_registry=None, token="inspect"):
@@ -430,7 +506,11 @@ async def run_good():
     assert example_bt_plugin.registration_count == 0
     assert example_bt_plugin.instantiation_count == 0
     default_registry = behavior_tree.assemble_node_registry()
-    assert {"ExampleEcho", "ExampleSucceed"} <= default_registry.node_ids
+    assert {
+        "ExampleEcho",
+        "ExampleSucceed",
+        "ExamplePublishMockEvent",
+    } <= default_registry.node_ids
     assert example_bt_plugin.registration_count == 1
     assert example_bt_plugin.instantiation_count == 0
     filtered_registry = behavior_tree.assemble_node_registry(
@@ -461,13 +541,20 @@ async def run_good():
     assert answers == [42, 100], answers
     assert example_bt_plugin.instantiation_count == 2
     assert example_bt_plugin.registration_count == 4
+    event_publish = await run_event_xml()
+    assert example_bt_plugin.instantiation_count == 3
+    assert example_bt_plugin.registration_count == 5
 
     filtered_ids = await inspect_server_node_ids(
         bt_plugins=["example_nodes"],
         token="filtered-server",
     )
-    assert {"ExampleEcho", "ExampleSucceed"} <= filtered_ids
-    assert example_bt_plugin.registration_count == 5
+    assert {
+        "ExampleEcho",
+        "ExampleSucceed",
+        "ExamplePublishMockEvent",
+    } <= filtered_ids
+    assert example_bt_plugin.registration_count == 6
     empty_ids = await inspect_server_node_ids(
         bt_plugins=[],
         token="empty-server",
@@ -479,8 +566,8 @@ async def run_good():
         token="local-server",
     )
     assert local_server_ids == CONTROL_NODES | {"HostOnly"}
-    assert example_bt_plugin.instantiation_count == 2
-    assert example_bt_plugin.registration_count == 5
+    assert example_bt_plugin.instantiation_count == 3
+    assert example_bt_plugin.registration_count == 6
 
     origins = {
         "command_platform_behavior_tree": site_relative(behavior_tree.__file__),
@@ -507,6 +594,7 @@ async def run_good():
         "registrations": example_bt_plugin.registration_count,
         "instantiations": example_bt_plugin.instantiation_count,
     }
+    summary["event_publish"] = event_publish
     return summary
 
 
@@ -907,6 +995,505 @@ print(
 )
 """
 
+DEVICE_PLUGIN_PROBE = r"""
+import asyncio
+import json
+import platform
+import sys
+import tempfile
+import uuid
+from importlib import metadata
+from importlib.util import find_spec
+from pathlib import Path
+
+import command_platform_behavior_tree as behavior_tree
+import command_platform_sdk
+from command_platform.common.v1 import geometry_pb2, task_pb2
+from command_platform.devices.v1 import device_pb2, navigation_pb2
+from command_platform.devices.v1.bindings import (
+    DEVICE_STATE_UID,
+    GET_LIMITS_SPEC,
+    GET_LIMITS_UID,
+    NAVIGATE_SPEC,
+    NAVIGATE_UID,
+)
+
+MODE = sys.argv[1]
+if MODE == "installed":
+    import command_platform_device_bt_nodes as device_bt_nodes
+else:
+    device_bt_nodes = None
+
+
+def site_relative(path):
+    parts = Path(path).resolve().parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+def module_absent(name):
+    try:
+        return find_spec(name) is None
+    except ModuleNotFoundError:
+        return True
+
+
+class FakePublisher:
+    def __init__(self):
+        self.payloads = []
+
+    def put(self, payload):
+        self.payloads.append(bytes(payload))
+
+    def undeclare(self):
+        return None
+
+
+class FakeQueryable:
+    def undeclare(self):
+        return None
+
+
+class FakeSession:
+    def __init__(self):
+        self.publishers = []
+        self.queryables = []
+
+    def is_closed(self):
+        return False
+
+    def declare_publisher(self, _uid):
+        publisher = FakePublisher()
+        self.publishers.append(publisher)
+        return publisher
+
+    def declare_queryable(self, _uid, _handler, *, complete=False):
+        assert complete
+        queryable = FakeQueryable()
+        self.queryables.append(queryable)
+        return queryable
+
+
+async def inspect_servers():
+    async def one(name):
+        session = FakeSession()
+
+        async def on_goal(_execution, _goal):
+            return None
+
+        async def on_completion(_execution, _disposition):
+            return None
+
+        async with command_platform_sdk.Node(name, session) as node:
+            server = behavior_tree.BtActionServer(
+                node,
+                NAVIGATE_SPEC,
+                f"device-plugin/{name}",
+                on_goal,
+                on_completion,
+            )
+            node_ids = sorted(server.node_registry.node_ids)
+            async with server:
+                pass
+        return node_ids
+
+    return [await one("device-first"), await one("device-second")]
+
+
+assert metadata.version("command-platform-behavior-tree") == "0.1.0"
+assert metadata.version("command-platform-sdk") == "0.1.0"
+assert metadata.version("command-platform-common-contracts") == "0.1.0"
+assert metadata.version("command-platform-device-contracts") == "0.1.0"
+for forbidden in (
+    "builtin_tasks",
+    "command_platform.examples",
+    "command_platform.inspection",
+    "command_platform.resources",
+    "command_platform.tasks",
+    "command_platform_action_utils",
+    "command_platform_resource_bt_nodes",
+    "command_platform_runtime",
+    "command_platform_spatial",
+    "device_devkit",
+    "device_manager",
+    "inspection_server",
+    "mock_adapter",
+    "resource_manager",
+    "task_control",
+    "task_devkit",
+    "web_gateway",
+):
+    assert module_absent(forbidden), forbidden
+
+entries = [
+    {
+        "name": entry.name,
+        "value": entry.value,
+        "distribution": entry.dist.name if entry.dist is not None else "",
+    }
+    for entry in sorted(
+        metadata.entry_points(group=behavior_tree.BT_NODE_PLUGIN_GROUP),
+        key=lambda item: (item.name, item.value),
+    )
+]
+
+if MODE == "installed":
+    assert metadata.version("command-platform-device-bt-nodes") == "0.1.0"
+    assert entries == [
+        {
+            "name": "device",
+            "value": "command_platform_device_bt_nodes:register_nodes",
+            "distribution": "command-platform-device-bt-nodes",
+        }
+    ], entries
+    assert device_bt_nodes.__version__ == "0.1.0"
+    registry = behavior_tree.assemble_node_registry()
+    assert {"Navigate", "GetLimits", "WaitDeviceState"} <= registry.node_ids
+    navigate = registry.get_node_spec("Navigate")
+    assert navigate.category is behavior_tree.NodeCategory.ACTION
+    assert [(port.name, port.value_type) for port in navigate.ports] == [
+        ("header", task_pb2.TaskHeader),
+        ("device_id", str),
+        ("target", geometry_pb2.Position),
+        ("speed_mps", float),
+        ("feedback", navigation_pb2.NavigateFeedback),
+        ("result", navigation_pb2.NavigateResult),
+    ]
+    limits = registry.get_node_spec("GetLimits")
+    assert limits.category is behavior_tree.NodeCategory.SERVICE
+    assert [(port.name, port.value_type) for port in limits.ports] == [
+        ("device_id", str),
+        ("response", navigation_pb2.GetLimitsReply),
+    ]
+    wait = registry.get_node_spec("WaitDeviceState")
+    assert wait.category is behavior_tree.NodeCategory.EVENT
+    assert [(port.name, port.value_type) for port in wait.ports] == [
+        ("device_id", str),
+        ("wait_timeout_ms", int),
+        ("message", device_pb2.DeviceState),
+    ]
+    assert {navigate.ports[0].value_type} == {task_pb2.TaskHeader}
+    assert {limits.ports[1].value_type} == {navigation_pb2.GetLimitsReply}
+    assert {wait.ports[2].value_type} == {device_pb2.DeviceState}
+    assert "WithResource" not in registry.node_ids
+    empty_registry = behavior_tree.assemble_node_registry(bt_plugins=[])
+    assert not {"Navigate", "GetLimits", "WaitDeviceState"} & empty_registry.node_ids
+    servers = asyncio.run(inspect_servers())
+    for node_ids in servers:
+        assert {"Navigate", "GetLimits", "WaitDeviceState"} <= set(node_ids)
+        assert "WithResource" not in node_ids
+    origins = {
+        "command_platform_behavior_tree": site_relative(behavior_tree.__file__),
+        "command_platform_sdk": site_relative(command_platform_sdk.__file__),
+        "command_platform_device_bt_nodes": site_relative(device_bt_nodes.__file__),
+        "task_pb2": site_relative(task_pb2.__file__),
+        "device_pb2": site_relative(device_pb2.__file__),
+        "navigation_pb2": site_relative(navigation_pb2.__file__),
+    }
+    checks = {
+        "default_discovery": True,
+        "explicit_empty_selection": True,
+        "descriptor_shapes": True,
+        "two_servers_default_discovery": True,
+        "no_domain_core": True,
+    }
+else:
+    assert MODE == "uninstalled"
+    assert entries == [], entries
+    empty_registry = behavior_tree.assemble_node_registry(bt_plugins=[])
+    assert not {"Navigate", "GetLimits", "WaitDeviceState"} & empty_registry.node_ids
+
+    async def rejects_removed_navigate_xml():
+        registry = behavior_tree.assemble_node_registry(bt_plugins=[])
+        with tempfile.TemporaryDirectory() as directory:
+            xml_path = Path(directory) / "removed-navigate.xml"
+            xml_path.write_text(
+                '<BehaviorTrees version="1" main="Main">'
+                '<BehaviorTree id="Main"><Navigate '
+                'header="{@header}" device_id="{@device_id}" '
+                'target="{@target}" speed_mps="1.0"/></BehaviorTree>'
+                "</BehaviorTrees>",
+                encoding="utf-8",
+            )
+            execution = behavior_tree.ExecutionContext(
+                goal_id=uuid.uuid4(),
+                loop=asyncio.get_running_loop(),
+                node_registry=registry,
+            )
+            try:
+                await execution.load_behavior_tree(xml_path)
+            except behavior_tree.BehaviorTreeXmlStructureError as exc:
+                assert "Navigate" in str(exc)
+            else:
+                raise AssertionError("removed Navigate tag was recognized")
+
+    asyncio.run(rejects_removed_navigate_xml())
+    origins = {
+        "command_platform_behavior_tree": site_relative(behavior_tree.__file__),
+        "command_platform_sdk": site_relative(command_platform_sdk.__file__),
+    }
+    checks = {
+        "entry_point_removed": True,
+        "new_registry_rejects_removed_nodes": True,
+    }
+
+print(
+    json.dumps(
+        {
+            "mode": MODE,
+            "python_version": platform.python_version(),
+            "entry_points": entries,
+            "module_origins": origins,
+            "checks": checks,
+        },
+        sort_keys=True,
+    )
+)
+"""
+
+COMBINED_PLUGIN_PROBE = r"""
+import asyncio
+import json
+import platform
+import sys
+from importlib import metadata
+from importlib.util import find_spec
+from pathlib import Path
+
+import command_platform_behavior_tree as behavior_tree
+import command_platform_sdk
+import command_platform_device_bt_nodes as device_bt_nodes
+import command_platform_resource_bt_nodes as resource_bt_nodes
+from command_platform.devices.v1.bindings import NAVIGATE_SPEC
+
+MODE = sys.argv[1]
+if MODE == "installed":
+    import example_bt_plugin
+else:
+    example_bt_plugin = None
+
+
+def site_relative(path):
+    parts = Path(path).resolve().parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+def module_absent(name):
+    try:
+        return find_spec(name) is None
+    except ModuleNotFoundError:
+        return True
+
+
+class FakePublisher:
+    def __init__(self):
+        self.payloads = []
+
+    def put(self, payload):
+        self.payloads.append(bytes(payload))
+
+    def undeclare(self):
+        return None
+
+
+class FakeQueryable:
+    def undeclare(self):
+        return None
+
+
+class FakeSession:
+    def __init__(self):
+        self.publishers = []
+        self.queryables = []
+
+    def is_closed(self):
+        return False
+
+    def declare_publisher(self, _uid):
+        publisher = FakePublisher()
+        self.publishers.append(publisher)
+        return publisher
+
+    def declare_queryable(self, _uid, _handler, *, complete=False):
+        assert complete
+        queryable = FakeQueryable()
+        self.queryables.append(queryable)
+        return queryable
+
+
+async def server_node_ids(name, *, bt_plugins=None):
+    session = FakeSession()
+
+    async def on_goal(_execution, _goal):
+        return None
+
+    async def on_completion(_execution, _disposition):
+        return None
+
+    async with command_platform_sdk.Node(name, session) as node:
+        server = behavior_tree.BtActionServer(
+            node,
+            NAVIGATE_SPEC,
+            f"combined/{name}",
+            on_goal,
+            on_completion,
+            bt_plugins=bt_plugins,
+        )
+        node_ids = sorted(server.node_registry.node_ids)
+        async with server:
+            pass
+    return node_ids
+
+
+for forbidden in (
+    "builtin_tasks",
+    "command_platform_action_utils",
+    "command_platform_runtime",
+    "command_platform_spatial",
+    "device_devkit",
+    "device_manager",
+    "inspection_server",
+    "mock_adapter",
+    "resource_manager",
+    "task_control",
+    "task_devkit",
+    "web_gateway",
+):
+    assert module_absent(forbidden), forbidden
+
+entries = [
+    {
+        "name": entry.name,
+        "value": entry.value,
+        "distribution": entry.dist.name if entry.dist is not None else "",
+    }
+    for entry in sorted(
+        metadata.entry_points(group=behavior_tree.BT_NODE_PLUGIN_GROUP),
+        key=lambda item: (item.name, item.value),
+    )
+]
+official_entries = [
+    {
+        "name": "device",
+        "value": "command_platform_device_bt_nodes:register_nodes",
+        "distribution": "command-platform-device-bt-nodes",
+    },
+    {
+        "name": "resource",
+        "value": "command_platform_resource_bt_nodes:register_nodes",
+        "distribution": "command-platform-resource-bt-nodes",
+    },
+]
+external_entry = {
+    "name": "example_nodes",
+    "value": "example_bt_plugin:register_nodes",
+    "distribution": "command-platform-example-bt-plugin",
+}
+assert metadata.version("command-platform-device-bt-nodes") == "0.1.0"
+assert metadata.version("command-platform-resource-bt-nodes") == "0.1.0"
+assert device_bt_nodes.__version__ == "0.1.0"
+assert resource_bt_nodes.__version__ == "0.1.0"
+
+if MODE == "installed":
+    assert metadata.version("command-platform-example-bt-plugin") == "0.1.0"
+    assert example_bt_plugin.__version__ == "0.1.0"
+    assert entries == sorted(
+        [*official_entries, external_entry],
+        key=lambda item: (item["name"], item["value"]),
+    ), entries
+    first = asyncio.run(server_node_ids("combined-first"))
+    second = asyncio.run(server_node_ids("combined-second"))
+    assert first == second
+    assert {
+        "Navigate",
+        "GetLimits",
+        "WaitDeviceState",
+        "WithResource",
+        "ExampleEcho",
+        "ExampleSucceed",
+        "ExamplePublishMockEvent",
+    } <= set(first)
+    assert example_bt_plugin.instantiation_count == 0
+    device_only = asyncio.run(server_node_ids("combined-device", bt_plugins=["device"]))
+    assert {"Navigate", "GetLimits", "WaitDeviceState"} <= set(device_only)
+    assert "WithResource" not in device_only
+    assert "ExampleEcho" not in device_only
+    resource_only = asyncio.run(
+        server_node_ids("combined-resource", bt_plugins=["resource"])
+    )
+    assert "WithResource" in resource_only
+    assert "Navigate" not in resource_only
+    assert "ExampleEcho" not in resource_only
+    external_only = asyncio.run(
+        server_node_ids("combined-example", bt_plugins=["example_nodes"])
+    )
+    assert {"ExampleEcho", "ExampleSucceed", "ExamplePublishMockEvent"} <= set(
+        external_only
+    )
+    assert "Navigate" not in external_only
+    assert "WithResource" not in external_only
+    empty = asyncio.run(server_node_ids("combined-empty", bt_plugins=[]))
+    assert empty == sorted(
+        {
+            "Sequence",
+            "Fallback",
+            "IfThenElse",
+            "ParallelAll",
+            "ParallelAny",
+            "RecoveryNode",
+            "Inverter",
+        }
+    )
+    assert example_bt_plugin.instantiation_count == 0
+    origins = {
+        "command_platform_behavior_tree": site_relative(behavior_tree.__file__),
+        "command_platform_sdk": site_relative(command_platform_sdk.__file__),
+        "command_platform_device_bt_nodes": site_relative(device_bt_nodes.__file__),
+        "command_platform_resource_bt_nodes": site_relative(resource_bt_nodes.__file__),
+        "example_bt_plugin": site_relative(example_bt_plugin.__file__),
+    }
+    checks = {
+        "two_servers_default_discovery": True,
+        "official_plugin_selection": True,
+        "external_plugin_selection": True,
+        "empty_selection": True,
+        "no_eager_factory_instantiation": True,
+        "no_domain_core": True,
+    }
+else:
+    assert MODE == "uninstalled"
+    assert entries == official_entries, entries
+    assert module_absent("example_bt_plugin")
+    registry = behavior_tree.assemble_node_registry()
+    assert {"Navigate", "GetLimits", "WaitDeviceState", "WithResource"} <= registry.node_ids
+    assert not {"ExampleEcho", "ExampleSucceed", "ExamplePublishMockEvent"} & registry.node_ids
+    origins = {
+        "command_platform_behavior_tree": site_relative(behavior_tree.__file__),
+        "command_platform_sdk": site_relative(command_platform_sdk.__file__),
+        "command_platform_device_bt_nodes": site_relative(device_bt_nodes.__file__),
+        "command_platform_resource_bt_nodes": site_relative(resource_bt_nodes.__file__),
+    }
+    checks = {
+        "external_entry_removed": True,
+        "official_plugins_remain_discoverable": True,
+        "new_registry_rejects_removed_external_nodes": True,
+    }
+
+print(
+    json.dumps(
+        {
+            "mode": MODE,
+            "python_version": platform.python_version(),
+            "entry_points": entries,
+            "module_origins": origins,
+            "checks": checks,
+        },
+        sort_keys=True,
+    )
+)
+"""
+
 
 def parse_args() -> argparse.Namespace:
     """Parse artifact, report, and clean-source options."""
@@ -1060,10 +1647,22 @@ def validate_probe_summary(
         answers = require_list(servers.get("answers"), "good server answers")
         if answers != [42, 100]:
             raise RuntimeError(f"good server answers are {answers!r}")
-        if require_int(servers.get("registrations"), "good registrations") != 5:
-            raise RuntimeError("good plugin registration count is not five")
-        if require_int(servers.get("instantiations"), "good instantiations") != 2:
-            raise RuntimeError("good plugin instantiation count is not two")
+        if require_int(servers.get("registrations"), "good registrations") != 6:
+            raise RuntimeError("good plugin registration count is not six")
+        if require_int(servers.get("instantiations"), "good instantiations") != 3:
+            raise RuntimeError("good plugin instantiation count is not three")
+        event_publish = require_mapping(
+            summary.get("event_publish"),
+            "good event_publish",
+        )
+        if (
+            event_publish.get("uid") != "test/bt-plugin/mock_event"
+            or event_publish.get("source_id") != "plugin"
+            or event_publish.get("value") != 1.5
+            or event_publish.get("sequence") != 7
+            or event_publish.get("publisher_count") != 1
+        ):
+            raise RuntimeError(f"good event publish evidence is {event_publish!r}")
     if mode == "registration_broken" and (
         require_int(
             summary.get("registrations_before_server"),
@@ -1171,6 +1770,143 @@ def run_resource_probe(
         arguments=(mode,),
     )
     validate_resource_probe_summary(summary, mode=mode)
+    return summary
+
+
+def _validate_plugin_matrix_summary(
+    summary: dict[str, object],
+    *,
+    mode: str,
+    expected_entries: list[tuple[str, str, str]],
+    label: str,
+) -> None:
+    if mode not in {"installed", "uninstalled"}:
+        raise RuntimeError(f"unexpected {label} probe mode {mode!r}")
+    if require_str(summary.get("mode"), f"{label} mode") != mode:
+        raise RuntimeError(f"{label} probe reported an unexpected mode")
+    require_str(summary.get("python_version"), f"{label} python_version")
+    raw_entries = require_list(summary.get("entry_points"), f"{label} entry_points")
+    actual_entries: list[tuple[str, str, str]] = []
+    for index, raw_entry in enumerate(raw_entries):
+        entry = require_mapping(raw_entry, f"{label} entry {index}")
+        actual_entries.append(
+            (
+                require_str(entry.get("name"), f"{label} entry {index} name"),
+                require_str(entry.get("value"), f"{label} entry {index} value"),
+                require_str(
+                    entry.get("distribution"),
+                    f"{label} entry {index} distribution",
+                ),
+            )
+        )
+    if sorted(actual_entries) != sorted(expected_entries):
+        raise RuntimeError(f"{label} entries are {actual_entries!r}, expected {expected_entries!r}")
+    origins = require_mapping(summary.get("module_origins"), f"{label} origins")
+    if not origins:
+        raise RuntimeError(f"{label} module origins must not be empty")
+    for name, raw_origin in origins.items():
+        origin = require_str(raw_origin, f"{label} module origin {name}")
+        if not origin.startswith("site-packages/"):
+            raise RuntimeError(f"{label} module {name} did not import from site-packages")
+    checks = require_mapping(summary.get("checks"), f"{label} checks")
+    if not checks or any(value is not True for value in checks.values()):
+        raise RuntimeError(f"{label} probe checks were incomplete")
+
+
+def validate_device_probe_summary(
+    summary: dict[str, object],
+    *,
+    mode: str,
+) -> None:
+    """Validate official device-plugin discovery, shapes, and two-server isolation."""
+    expected = (
+        [
+            (
+                "device",
+                "command_platform_device_bt_nodes:register_nodes",
+                DEVICE_PLUGIN_DISTRIBUTION,
+            )
+        ]
+        if mode == "installed"
+        else []
+    )
+    _validate_plugin_matrix_summary(
+        summary,
+        mode=mode,
+        expected_entries=expected,
+        label="device plugin",
+    )
+    origins = require_mapping(summary.get("module_origins"), "device plugin origins")
+    if mode == "uninstalled" and DEVICE_PLUGIN_MODULE in origins:
+        raise RuntimeError("uninstalled device plugin still reported a module origin")
+    if mode == "installed" and DEVICE_PLUGIN_MODULE not in origins:
+        raise RuntimeError("installed device plugin omitted its module origin")
+
+
+def validate_combined_probe_summary(
+    summary: dict[str, object],
+    *,
+    mode: str,
+) -> None:
+    """Validate both official plugins plus the third-party Event/custom plugin."""
+    official = [
+        (
+            "device",
+            "command_platform_device_bt_nodes:register_nodes",
+            DEVICE_PLUGIN_DISTRIBUTION,
+        ),
+        (
+            "resource",
+            "command_platform_resource_bt_nodes:register_nodes",
+            RESOURCE_PLUGIN_DISTRIBUTION,
+        ),
+    ]
+    expected = (
+        [
+            *official,
+            (
+                GOOD.entry_name,
+                GOOD.entry_value,
+                GOOD.distribution,
+            ),
+        ]
+        if mode == "installed"
+        else official
+    )
+    _validate_plugin_matrix_summary(
+        summary,
+        mode=mode,
+        expected_entries=expected,
+        label="combined plugin",
+    )
+    origins = require_mapping(summary.get("module_origins"), "combined plugin origins")
+    if mode == "uninstalled" and "example_bt_plugin" in origins:
+        raise RuntimeError("uninstalled external plugin still reported a module origin")
+
+
+def run_official_probe(
+    python: Path,
+    *,
+    program: str,
+    mode: str,
+    temporary_root: Path,
+    label: str,
+    validator: str,
+) -> dict[str, object]:
+    """Run and validate one official plugin-matrix probe."""
+    summary = run_json_program(
+        python,
+        program,
+        cwd=temporary_root,
+        label=f"{mode} {label} probe",
+        arguments=(mode,),
+    )
+    if validator == "device":
+        validate_device_probe_summary(summary, mode=mode)
+    elif validator == "combined":
+        validate_combined_probe_summary(summary, mode=mode)
+    else:
+        raise RuntimeError(f"unknown official probe validator {validator!r}")
     return summary
 
 
@@ -1334,6 +2070,12 @@ def main() -> int:
                 ),
                 f"{COMMON_CONTRACTS_DISTRIBUTION} wheel in {dist_dir}",
             )
+            device_contracts_wheel = find_one(
+                sorted(
+                    dist_dir.glob(f"command_platform_device_contracts-{EXPECTED_VERSION}-*.whl")
+                ),
+                f"{DEVICE_CONTRACTS_DISTRIBUTION} wheel in {dist_dir}",
+            )
             resource_contracts_wheel = find_one(
                 sorted(
                     dist_dir.glob(f"command_platform_resource_contracts-{EXPECTED_VERSION}-*.whl")
@@ -1362,6 +2104,28 @@ def main() -> int:
             validate_plugin_archive(
                 rebuilt_resource_plugin,
                 spec=RESOURCE_PLUGIN,
+                kind="wheel",
+            )
+            device_plugin_wheel = find_one(
+                sorted(dist_dir.glob(f"command_platform_device_bt_nodes-{EXPECTED_VERSION}-*.whl")),
+                f"{DEVICE_PLUGIN_DISTRIBUTION} wheel in {dist_dir}",
+            )
+            device_plugin_sdist = find_one(
+                sorted(
+                    dist_dir.glob(f"command_platform_device_bt_nodes-{EXPECTED_VERSION}.tar.gz")
+                ),
+                f"{DEVICE_PLUGIN_DISTRIBUTION} sdist in {dist_dir}",
+            )
+            validate_plugin_archive(device_plugin_wheel, spec=DEVICE_PLUGIN, kind="wheel")
+            validate_plugin_archive(device_plugin_sdist, spec=DEVICE_PLUGIN, kind="sdist")
+            rebuilt_device_plugin = build_wheel_from_sdist(
+                device_plugin_sdist,
+                out_dir=temporary_root / "rebuilt" / DEVICE_PLUGIN.name,
+                cwd=temporary_root,
+            )
+            validate_plugin_archive(
+                rebuilt_device_plugin,
+                spec=DEVICE_PLUGIN,
                 kind="wheel",
             )
 
@@ -1449,6 +2213,165 @@ def main() -> int:
                 temporary_root=temporary_root,
             )
 
+            device_wheel_python = create_venv(temporary_root / "venv-device-wheel")
+            device_base_artifacts = [
+                behavior_tree_wheel.path,
+                sdk_wheel,
+                common_contracts_wheel,
+                device_contracts_wheel,
+            ]
+            install_files(
+                device_wheel_python,
+                [*device_base_artifacts, device_plugin_wheel],
+                cwd=temporary_root,
+                label="install official device plugin wheel environment",
+                find_links=dist_dir,
+            )
+            require_installed_workspace(
+                device_wheel_python,
+                (
+                    BEHAVIOR_TREE_DISTRIBUTION,
+                    SDK_DISTRIBUTION,
+                    COMMON_CONTRACTS_DISTRIBUTION,
+                    DEVICE_CONTRACTS_DISTRIBUTION,
+                    DEVICE_PLUGIN_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="official device plugin wheel environment",
+            )
+            require_pip_check(
+                device_wheel_python,
+                cwd=temporary_root,
+                label="official device plugin wheel environment pip check",
+            )
+            device_wheel_probe = run_official_probe(
+                device_wheel_python,
+                program=DEVICE_PLUGIN_PROBE,
+                mode="installed",
+                temporary_root=temporary_root,
+                label="official device",
+                validator="device",
+            )
+            uninstall_distributions(
+                device_wheel_python,
+                [DEVICE_PLUGIN_DISTRIBUTION],
+                cwd=temporary_root,
+                label="uninstall official device plugin wheel",
+            )
+            require_pip_check(
+                device_wheel_python,
+                cwd=temporary_root,
+                label="uninstalled official device plugin environment pip check",
+            )
+            device_uninstalled_probe = run_official_probe(
+                device_wheel_python,
+                program=DEVICE_PLUGIN_PROBE,
+                mode="uninstalled",
+                temporary_root=temporary_root,
+                label="uninstalled official device",
+                validator="device",
+            )
+
+            device_sdist_python = create_venv(temporary_root / "venv-device-sdist")
+            install_files(
+                device_sdist_python,
+                [*device_base_artifacts, rebuilt_device_plugin],
+                cwd=temporary_root,
+                label="install official device plugin sdist-rebuilt environment",
+                find_links=dist_dir,
+            )
+            require_installed_workspace(
+                device_sdist_python,
+                (
+                    BEHAVIOR_TREE_DISTRIBUTION,
+                    SDK_DISTRIBUTION,
+                    COMMON_CONTRACTS_DISTRIBUTION,
+                    DEVICE_CONTRACTS_DISTRIBUTION,
+                    DEVICE_PLUGIN_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="official device plugin sdist-rebuilt environment",
+            )
+            require_pip_check(
+                device_sdist_python,
+                cwd=temporary_root,
+                label="official device plugin sdist-rebuilt environment pip check",
+            )
+            device_sdist_probe = run_official_probe(
+                device_sdist_python,
+                program=DEVICE_PLUGIN_PROBE,
+                mode="installed",
+                temporary_root=temporary_root,
+                label="official device sdist-rebuilt",
+                validator="device",
+            )
+
+            combined_python = create_venv(temporary_root / "venv-combined")
+            combined_artifacts = [
+                behavior_tree_wheel.path,
+                sdk_wheel,
+                common_contracts_wheel,
+                device_contracts_wheel,
+                resource_contracts_wheel,
+                device_plugin_wheel,
+                resource_plugin_wheel,
+                fixture_wheels[GOOD.name],
+            ]
+            install_files(
+                combined_python,
+                combined_artifacts,
+                cwd=temporary_root,
+                label="install combined official and external plugin environment",
+                find_links=dist_dir,
+            )
+            require_installed_workspace(
+                combined_python,
+                (
+                    BEHAVIOR_TREE_DISTRIBUTION,
+                    SDK_DISTRIBUTION,
+                    COMMON_CONTRACTS_DISTRIBUTION,
+                    DEVICE_CONTRACTS_DISTRIBUTION,
+                    RESOURCE_CONTRACTS_DISTRIBUTION,
+                    DEVICE_PLUGIN_DISTRIBUTION,
+                    RESOURCE_PLUGIN_DISTRIBUTION,
+                    GOOD.distribution,
+                ),
+                cwd=temporary_root,
+                label="combined plugin environment",
+            )
+            require_pip_check(
+                combined_python,
+                cwd=temporary_root,
+                label="combined plugin environment pip check",
+            )
+            combined_probe = run_official_probe(
+                combined_python,
+                program=COMBINED_PLUGIN_PROBE,
+                mode="installed",
+                temporary_root=temporary_root,
+                label="combined installed",
+                validator="combined",
+            )
+            uninstall_distributions(
+                combined_python,
+                [GOOD.distribution],
+                cwd=temporary_root,
+                label="uninstall external plugin from combined environment",
+            )
+            require_pip_check(
+                combined_python,
+                cwd=temporary_root,
+                label="combined environment after external uninstall pip check",
+            )
+            combined_uninstalled_probe = run_official_probe(
+                combined_python,
+                program=COMBINED_PLUGIN_PROBE,
+                mode="uninstalled",
+                temporary_root=temporary_root,
+                label="combined external-uninstalled",
+                validator="combined",
+            )
+
             negative_python = create_venv(temporary_root / "venv-negative")
             install_base(
                 negative_python,
@@ -1469,6 +2392,12 @@ def main() -> int:
                 negative_python,
                 cwd=temporary_root,
                 label="negative plugin base environment pip check",
+            )
+            bt_only_probe = run_probe(
+                negative_python,
+                mode="uninstalled",
+                temporary_root=temporary_root,
+                expected_entries=[],
             )
 
             negative_probes: dict[str, dict[str, object]] = {}
@@ -1552,7 +2481,11 @@ def main() -> int:
                 artifact_record(path_artifact(fixture_sdists[GOOD.name], "sdist")),
                 artifact_record(path_artifact(rebuilt_good, "wheel")),
                 artifact_record(path_artifact(common_contracts_wheel, "wheel")),
+                artifact_record(path_artifact(device_contracts_wheel, "wheel")),
                 artifact_record(path_artifact(resource_contracts_wheel, "wheel")),
+                artifact_record(path_artifact(device_plugin_wheel, "wheel")),
+                artifact_record(path_artifact(device_plugin_sdist, "sdist")),
+                artifact_record(path_artifact(rebuilt_device_plugin, "wheel")),
                 artifact_record(path_artifact(resource_plugin_wheel, "wheel")),
                 artifact_record(path_artifact(resource_plugin_sdist, "sdist")),
                 artifact_record(path_artifact(rebuilt_resource_plugin, "wheel")),
@@ -1570,13 +2503,32 @@ def main() -> int:
                     for spec in FIXTURES
                 },
                 "probes": {
+                    "bt_only": bt_only_probe,
                     "wheel": wheel_probe,
                     "uninstalled": uninstalled_probe,
                     "sdist_rebuilt_wheel": sdist_probe,
                     "resource_wheel": resource_wheel_probe,
                     "resource_uninstalled": resource_uninstalled_probe,
                     "resource_sdist_rebuilt_wheel": resource_sdist_probe,
+                    "device_wheel": device_wheel_probe,
+                    "device_uninstalled": device_uninstalled_probe,
+                    "device_sdist_rebuilt_wheel": device_sdist_probe,
+                    "combined_installed": combined_probe,
+                    "combined_external_uninstalled": combined_uninstalled_probe,
                     **negative_probes,
+                },
+                "official_device_plugin": {
+                    "wheel": artifact_record(path_artifact(device_plugin_wheel, "wheel")),
+                    "sdist": artifact_record(path_artifact(device_plugin_sdist, "sdist")),
+                    "rebuilt_wheel": artifact_record(path_artifact(rebuilt_device_plugin, "wheel")),
+                    "contract_wheels": {
+                        COMMON_CONTRACTS_DISTRIBUTION: artifact_record(
+                            path_artifact(common_contracts_wheel, "wheel")
+                        ),
+                        DEVICE_CONTRACTS_DISTRIBUTION: artifact_record(
+                            path_artifact(device_contracts_wheel, "wheel")
+                        ),
+                    },
                 },
                 "official_resource_plugin": {
                     "wheel": artifact_record(path_artifact(resource_plugin_wheel, "wheel")),
@@ -1605,6 +2557,11 @@ def main() -> int:
                     "official_resource_wheel_and_sdist_isolated": True,
                     "official_resource_entry_point_discovered": True,
                     "official_resource_no_domain_core_install": True,
+                    "bt_only_group_verified": True,
+                    "official_device_wheel_and_sdist_isolated": True,
+                    "official_device_two_servers_default_discovery": True,
+                    "combined_official_and_external_matrix": True,
+                    "combined_external_uninstall_preserves_official": True,
                 },
             }
             if args.report is not None:
@@ -1617,7 +2574,8 @@ def main() -> int:
             print(
                 "Behavior-tree plugin delivery check passed: isolated wheel and "
                 "sdist-rebuilt installation, discovery, selection, lazy factories, "
-                "official resource decorator, uninstall, and atomic failure cases verified."
+                "official device/resource plugins, third-party Event/custom nodes, "
+                "uninstall, and atomic failure cases verified."
             )
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
         print(str(exc), file=sys.stderr)
