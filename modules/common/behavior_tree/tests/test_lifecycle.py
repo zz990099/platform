@@ -212,6 +212,24 @@ async def test_scope_cleanup_deadline_and_incomplete_marker_fail_wait() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cleanup_diagnostic_is_retained_without_overwriting_first_failure() -> None:
+    """Detailed diagnostics remain separate from the existing first cleanup reason."""
+    scope = Scope(asyncio.get_running_loop())
+    child = scope.create_child()
+    child.mark_cleanup_incomplete("CLEANUP_FAILED")
+    assert scope.cleanup_diagnostic is None
+    child.record_cleanup_diagnostic("resource claim detail one")
+    scope.record_cleanup_diagnostic("resource claim detail two")
+    assert scope.cleanup_failure_reason == "CLEANUP_FAILED"
+    assert scope.cleanup_diagnostic == "resource claim detail one"
+    assert child.cleanup_diagnostic == "resource claim detail one"
+    with pytest.raises(ValueError, match="non-empty string"):
+        scope.record_cleanup_diagnostic("   ")
+    with pytest.raises(ValueError, match="non-empty string"):
+        scope.record_cleanup_diagnostic(cast(Any, 3))
+
+
+@pytest.mark.asyncio
 async def test_spawn_and_wait_reject_a_different_running_loop() -> None:
     """The owning event loop is enforced for task creation and cleanup waiting."""
     other_loop = asyncio.new_event_loop()

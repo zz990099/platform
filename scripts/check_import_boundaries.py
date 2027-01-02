@@ -245,6 +245,24 @@ POLICIES: dict[str, frozenset[str]] = {
             "web_gateway",
         }
     ),
+    "command-platform-resource-bt-nodes": frozenset(
+        {
+            "builtin_tasks",
+            "command_platform_action_utils",
+            "command_platform_contracts",
+            "command_platform_runtime",
+            "command_platform_spatial",
+            "command_platform_utils",
+            "device_devkit",
+            "device_manager",
+            "inspection_server",
+            "mock_adapter",
+            "resource_manager",
+            "task_control",
+            "task_devkit",
+            "web_gateway",
+        }
+    ),
     "command-platform-mock-adapter": frozenset(
         {
             "builtin_tasks",
@@ -358,6 +376,7 @@ for _distribution in tuple(POLICIES):
     if _distribution not in {
         "command-platform-behavior-tree",
         "command-platform-inspection-server",
+        "command-platform-resource-bt-nodes",
     }:
         POLICIES[_distribution] = POLICIES[_distribution] | {"command_platform_behavior_tree"}
     if _distribution != "command-platform-inspection-server":
@@ -472,6 +491,15 @@ FORBIDDEN_MODULE_PREFIXES: dict[str, frozenset[str]] = {
         {
             "command_platform.builtin_tasks",
             "command_platform.common",
+            "command_platform.contracts",
+            "command_platform.devices",
+            "command_platform.examples",
+            "command_platform.tasks",
+        }
+    ),
+    "command-platform-resource-bt-nodes": frozenset(
+        {
+            "command_platform.builtin_tasks",
             "command_platform.contracts",
             "command_platform.devices",
             "command_platform.examples",

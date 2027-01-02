@@ -48,6 +48,10 @@ from scripts.check_contract_install import (  # noqa: E402
 FIXTURE_ROOT = ROOT / "tests" / "fixtures" / "bt_plugins"
 BEHAVIOR_TREE_DISTRIBUTION = "command-platform-behavior-tree"
 SDK_DISTRIBUTION = "command-platform-sdk"
+COMMON_CONTRACTS_DISTRIBUTION = "command-platform-common-contracts"
+RESOURCE_CONTRACTS_DISTRIBUTION = "command-platform-resource-contracts"
+RESOURCE_PLUGIN_DISTRIBUTION = "command-platform-resource-bt-nodes"
+RESOURCE_PLUGIN_MODULE = "command_platform_resource_bt_nodes"
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +99,13 @@ DUPLICATE_ENTRY = FixtureSpec(
     "example_duplicate_entry_bt_plugin:register_nodes",
 )
 FIXTURES = (GOOD, BROKEN_IMPORT, BROKEN_REGISTRATION, NODE_CONFLICT, DUPLICATE_ENTRY)
+RESOURCE_PLUGIN = FixtureSpec(
+    "resource_plugin",
+    RESOURCE_PLUGIN_DISTRIBUTION,
+    RESOURCE_PLUGIN_MODULE,
+    "resource",
+    f"{RESOURCE_PLUGIN_MODULE}:register_nodes",
+)
 
 PLUGIN_PROBE = r"""
 import asyncio
@@ -758,6 +769,144 @@ RUNNERS = {
 print(json.dumps(asyncio.run(RUNNERS[MODE]()), sort_keys=True))
 """
 
+RESOURCE_PLUGIN_PROBE = r"""
+import json
+import platform
+import sys
+from importlib import metadata
+from importlib.util import find_spec
+from pathlib import Path
+
+import command_platform_behavior_tree as behavior_tree
+import command_platform_sdk
+from command_platform.common.v1 import task_pb2
+from command_platform.resources.v1 import resource_pb2
+from command_platform.resources.v1 import bindings as resource_bindings
+
+MODE = sys.argv[1]
+if MODE == "installed":
+    import command_platform_resource_bt_nodes as resource_bt_nodes
+else:
+    resource_bt_nodes = None
+
+
+def site_relative(path):
+    parts = Path(path).resolve().parts
+    index = parts.index("site-packages")
+    return "/".join(parts[index:])
+
+
+def module_absent(name):
+    try:
+        return find_spec(name) is None
+    except ModuleNotFoundError:
+        return True
+
+
+assert metadata.version("command-platform-behavior-tree") == "0.1.0"
+assert metadata.version("command-platform-sdk") == "0.1.0"
+assert metadata.version("command-platform-common-contracts") == "0.1.0"
+assert metadata.version("command-platform-resource-contracts") == "0.1.0"
+for forbidden in (
+    "builtin_tasks",
+    "command_platform.devices",
+    "command_platform.examples",
+    "command_platform.tasks",
+    "command_platform_action_utils",
+    "command_platform_runtime",
+    "command_platform_spatial",
+    "device_devkit",
+    "device_manager",
+    "inspection_server",
+    "mock_adapter",
+    "resource_manager",
+    "task_control",
+    "task_devkit",
+    "web_gateway",
+):
+    assert module_absent(forbidden), forbidden
+
+entries = [
+    {
+        "name": entry.name,
+        "value": entry.value,
+        "distribution": entry.dist.name if entry.dist is not None else "",
+    }
+    for entry in sorted(
+        metadata.entry_points(group=behavior_tree.BT_NODE_PLUGIN_GROUP),
+        key=lambda item: (item.name, item.value),
+    )
+]
+
+if MODE == "installed":
+    assert metadata.version("command-platform-resource-bt-nodes") == "0.1.0"
+    assert entries == [
+        {
+            "name": "resource",
+            "value": "command_platform_resource_bt_nodes:register_nodes",
+            "distribution": "command-platform-resource-bt-nodes",
+        }
+    ], entries
+    assert resource_bt_nodes.__version__ == "0.1.0"
+    registry = behavior_tree.assemble_node_registry()
+    assert registry.frozen
+    assert "WithResource" in registry.node_ids
+    spec = registry.get_node_spec("WithResource")
+    assert spec.category is behavior_tree.NodeCategory.DECORATOR
+    assert (spec.min_children, spec.max_children) == (1, 1)
+    assert [(port.name, port.value_type, port.direction) for port in spec.ports] == [
+        ("header", task_pb2.TaskHeader, behavior_tree.PortDirection.IN),
+        ("resource_id", str, behavior_tree.PortDirection.IN),
+    ]
+    assert spec.dependencies == (
+        behavior_tree.NODE_RUNTIME_DEPENDENCY,
+        resource_bt_nodes.RESOURCE_SITE_ID_DEPENDENCY,
+    )
+    empty_registry = behavior_tree.assemble_node_registry(bt_plugins=[])
+    assert "WithResource" not in empty_registry.node_ids
+    origins = {
+        "command_platform_behavior_tree": site_relative(behavior_tree.__file__),
+        "command_platform_sdk": site_relative(command_platform_sdk.__file__),
+        "command_platform_resource_bt_nodes": site_relative(resource_bt_nodes.__file__),
+        "task_pb2": site_relative(task_pb2.__file__),
+        "resource_pb2": site_relative(resource_pb2.__file__),
+        "resource_bindings": site_relative(resource_bindings.__file__),
+    }
+    checks = {
+        "default_discovery": True,
+        "explicit_empty_selection": True,
+        "decorator_shape": True,
+        "fixed_dependencies": True,
+        "no_domain_core": True,
+        "unreferenced_registration_only": True,
+    }
+else:
+    assert MODE == "uninstalled"
+    assert entries == [], entries
+    assert "WithResource" not in behavior_tree.assemble_node_registry().node_ids
+    origins = {
+        "command_platform_behavior_tree": site_relative(behavior_tree.__file__),
+        "command_platform_sdk": site_relative(command_platform_sdk.__file__),
+    }
+    checks = {
+        "entry_point_removed": True,
+        "new_registry_rejects_removed_node": True,
+    }
+
+print(
+    json.dumps(
+        {
+            "mode": MODE,
+            "python_version": platform.python_version(),
+            "entry_points": entries,
+            "module_origins": origins,
+            "checks": checks,
+        },
+        sort_keys=True,
+    )
+)
+"""
+
 
 def parse_args() -> argparse.Namespace:
     """Parse artifact, report, and clean-source options."""
@@ -953,6 +1102,78 @@ def run_probe(
     return summary
 
 
+def validate_resource_probe_summary(
+    summary: dict[str, object],
+    *,
+    mode: str,
+) -> None:
+    """Validate isolated official resource-plugin discovery and core isolation."""
+    if mode not in {"installed", "uninstalled"}:
+        raise RuntimeError(f"unexpected resource plugin probe mode {mode!r}")
+    if require_str(summary.get("mode"), "resource plugin mode") != mode:
+        raise RuntimeError("resource plugin probe reported an unexpected mode")
+    require_str(summary.get("python_version"), "resource plugin python_version")
+    entries = require_list(summary.get("entry_points"), "resource plugin entry_points")
+    actual_entries: list[tuple[str, str, str]] = []
+    for index, raw_entry in enumerate(entries):
+        entry = require_mapping(raw_entry, f"resource entry {index}")
+        actual_entries.append(
+            (
+                require_str(entry.get("name"), f"resource entry {index} name"),
+                require_str(entry.get("value"), f"resource entry {index} value"),
+                require_str(
+                    entry.get("distribution"),
+                    f"resource entry {index} distribution",
+                ),
+            )
+        )
+    expected_entries = (
+        [
+            (
+                "resource",
+                "command_platform_resource_bt_nodes:register_nodes",
+                RESOURCE_PLUGIN_DISTRIBUTION,
+            )
+        ]
+        if mode == "installed"
+        else []
+    )
+    if sorted(actual_entries) != sorted(expected_entries):
+        raise RuntimeError(
+            f"resource plugin entries are {actual_entries!r}, expected {expected_entries!r}"
+        )
+    origins = require_mapping(summary.get("module_origins"), "resource plugin origins")
+    if "command_platform_resource_bt_nodes" in origins and mode != "installed":
+        raise RuntimeError("uninstalled resource plugin still reported a module origin")
+    for name, raw_origin in origins.items():
+        origin = require_str(raw_origin, f"resource module origin {name}")
+        if not origin.startswith("site-packages/"):
+            raise RuntimeError(f"resource module {name} did not import from site-packages")
+    if mode == "installed" and "command_platform_resource_bt_nodes" not in origins:
+        raise RuntimeError("installed resource plugin omitted its module origin")
+    checks = require_mapping(summary.get("checks"), "resource plugin checks")
+    if not checks or any(value is not True for value in checks.values()):
+        raise RuntimeError("resource plugin probe checks were incomplete")
+
+
+def run_resource_probe(
+    python: Path,
+    *,
+    mode: str,
+    temporary_root: Path,
+) -> dict[str, object]:
+    """Run one isolated official resource-plugin probe."""
+    summary = run_json_program(
+        python,
+        RESOURCE_PLUGIN_PROBE,
+        cwd=temporary_root,
+        label=f"{mode} resource plugin probe",
+        arguments=(mode,),
+    )
+    validate_resource_probe_summary(summary, mode=mode)
+    return summary
+
+
 def install_base(
     python: Path,
     *,
@@ -1107,6 +1328,127 @@ def main() -> int:
                 expected_entries=good_entries,
             )
 
+            common_contracts_wheel = find_one(
+                sorted(
+                    dist_dir.glob(f"command_platform_common_contracts-{EXPECTED_VERSION}-*.whl")
+                ),
+                f"{COMMON_CONTRACTS_DISTRIBUTION} wheel in {dist_dir}",
+            )
+            resource_contracts_wheel = find_one(
+                sorted(
+                    dist_dir.glob(f"command_platform_resource_contracts-{EXPECTED_VERSION}-*.whl")
+                ),
+                f"{RESOURCE_CONTRACTS_DISTRIBUTION} wheel in {dist_dir}",
+            )
+            resource_plugin_wheel = find_one(
+                sorted(
+                    dist_dir.glob(f"command_platform_resource_bt_nodes-{EXPECTED_VERSION}-*.whl")
+                ),
+                f"{RESOURCE_PLUGIN_DISTRIBUTION} wheel in {dist_dir}",
+            )
+            resource_plugin_sdist = find_one(
+                sorted(
+                    dist_dir.glob(f"command_platform_resource_bt_nodes-{EXPECTED_VERSION}.tar.gz")
+                ),
+                f"{RESOURCE_PLUGIN_DISTRIBUTION} sdist in {dist_dir}",
+            )
+            validate_plugin_archive(resource_plugin_wheel, spec=RESOURCE_PLUGIN, kind="wheel")
+            validate_plugin_archive(resource_plugin_sdist, spec=RESOURCE_PLUGIN, kind="sdist")
+            rebuilt_resource_plugin = build_wheel_from_sdist(
+                resource_plugin_sdist,
+                out_dir=temporary_root / "rebuilt" / RESOURCE_PLUGIN.name,
+                cwd=temporary_root,
+            )
+            validate_plugin_archive(
+                rebuilt_resource_plugin,
+                spec=RESOURCE_PLUGIN,
+                kind="wheel",
+            )
+
+            resource_wheel_python = create_venv(temporary_root / "venv-resource-wheel")
+            resource_base_artifacts = [
+                behavior_tree_wheel.path,
+                sdk_wheel,
+                common_contracts_wheel,
+                resource_contracts_wheel,
+            ]
+            install_files(
+                resource_wheel_python,
+                [*resource_base_artifacts, resource_plugin_wheel],
+                cwd=temporary_root,
+                label="install official resource plugin wheel environment",
+                find_links=dist_dir,
+            )
+            require_installed_workspace(
+                resource_wheel_python,
+                (
+                    BEHAVIOR_TREE_DISTRIBUTION,
+                    SDK_DISTRIBUTION,
+                    COMMON_CONTRACTS_DISTRIBUTION,
+                    RESOURCE_CONTRACTS_DISTRIBUTION,
+                    RESOURCE_PLUGIN_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="official resource plugin wheel environment",
+            )
+            require_pip_check(
+                resource_wheel_python,
+                cwd=temporary_root,
+                label="official resource plugin wheel environment pip check",
+            )
+            resource_wheel_probe = run_resource_probe(
+                resource_wheel_python,
+                mode="installed",
+                temporary_root=temporary_root,
+            )
+            uninstall_distributions(
+                resource_wheel_python,
+                [RESOURCE_PLUGIN_DISTRIBUTION],
+                cwd=temporary_root,
+                label="uninstall official resource plugin wheel",
+            )
+            require_pip_check(
+                resource_wheel_python,
+                cwd=temporary_root,
+                label="uninstalled official resource plugin environment pip check",
+            )
+            resource_uninstalled_probe = run_resource_probe(
+                resource_wheel_python,
+                mode="uninstalled",
+                temporary_root=temporary_root,
+            )
+
+            resource_sdist_python = create_venv(temporary_root / "venv-resource-sdist")
+            install_files(
+                resource_sdist_python,
+                [*resource_base_artifacts, rebuilt_resource_plugin],
+                cwd=temporary_root,
+                label="install official resource plugin sdist-rebuilt environment",
+                find_links=dist_dir,
+            )
+            require_installed_workspace(
+                resource_sdist_python,
+                (
+                    BEHAVIOR_TREE_DISTRIBUTION,
+                    SDK_DISTRIBUTION,
+                    COMMON_CONTRACTS_DISTRIBUTION,
+                    RESOURCE_CONTRACTS_DISTRIBUTION,
+                    RESOURCE_PLUGIN_DISTRIBUTION,
+                ),
+                cwd=temporary_root,
+                label="official resource plugin sdist-rebuilt environment",
+            )
+            require_pip_check(
+                resource_sdist_python,
+                cwd=temporary_root,
+                label="official resource plugin sdist-rebuilt environment pip check",
+            )
+            resource_sdist_probe = run_resource_probe(
+                resource_sdist_python,
+                mode="installed",
+                temporary_root=temporary_root,
+            )
+
             negative_python = create_venv(temporary_root / "venv-negative")
             install_base(
                 negative_python,
@@ -1209,6 +1551,11 @@ def main() -> int:
                 artifact_record(path_artifact(fixture_wheels[GOOD.name], "wheel")),
                 artifact_record(path_artifact(fixture_sdists[GOOD.name], "sdist")),
                 artifact_record(path_artifact(rebuilt_good, "wheel")),
+                artifact_record(path_artifact(common_contracts_wheel, "wheel")),
+                artifact_record(path_artifact(resource_contracts_wheel, "wheel")),
+                artifact_record(path_artifact(resource_plugin_wheel, "wheel")),
+                artifact_record(path_artifact(resource_plugin_sdist, "sdist")),
+                artifact_record(path_artifact(rebuilt_resource_plugin, "wheel")),
             ]
             report: dict[str, object] = {
                 "schema_version": 1,
@@ -1226,7 +1573,25 @@ def main() -> int:
                     "wheel": wheel_probe,
                     "uninstalled": uninstalled_probe,
                     "sdist_rebuilt_wheel": sdist_probe,
+                    "resource_wheel": resource_wheel_probe,
+                    "resource_uninstalled": resource_uninstalled_probe,
+                    "resource_sdist_rebuilt_wheel": resource_sdist_probe,
                     **negative_probes,
+                },
+                "official_resource_plugin": {
+                    "wheel": artifact_record(path_artifact(resource_plugin_wheel, "wheel")),
+                    "sdist": artifact_record(path_artifact(resource_plugin_sdist, "sdist")),
+                    "rebuilt_wheel": artifact_record(
+                        path_artifact(rebuilt_resource_plugin, "wheel")
+                    ),
+                    "contract_wheels": {
+                        COMMON_CONTRACTS_DISTRIBUTION: artifact_record(
+                            path_artifact(common_contracts_wheel, "wheel")
+                        ),
+                        RESOURCE_CONTRACTS_DISTRIBUTION: artifact_record(
+                            path_artifact(resource_contracts_wheel, "wheel")
+                        ),
+                    },
                 },
                 "checks": {
                     "real_fixture_wheels_and_sdists_built": True,
@@ -1237,6 +1602,9 @@ def main() -> int:
                     "lazy_factory_instantiation": True,
                     "uninstall_removes_discovery": True,
                     "negative_failures_atomic_and_sourced": True,
+                    "official_resource_wheel_and_sdist_isolated": True,
+                    "official_resource_entry_point_discovered": True,
+                    "official_resource_no_domain_core_install": True,
                 },
             }
             if args.report is not None:
@@ -1249,7 +1617,7 @@ def main() -> int:
             print(
                 "Behavior-tree plugin delivery check passed: isolated wheel and "
                 "sdist-rebuilt installation, discovery, selection, lazy factories, "
-                "uninstall, and atomic failure cases verified."
+                "official resource decorator, uninstall, and atomic failure cases verified."
             )
     except (OSError, RuntimeError, ValueError, zipfile.BadZipFile) as exc:
         print(str(exc), file=sys.stderr)

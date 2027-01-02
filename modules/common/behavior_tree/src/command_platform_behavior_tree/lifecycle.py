@@ -318,6 +318,7 @@ class Scope:
         self._next_generation = 0
         self._cleanup_deadline: float | None = None
         self._cleanup_failure: str | None = None
+        self._cleanup_diagnostic: str | None = None
         self._released = False
 
     @property
@@ -367,6 +368,18 @@ class Scope:
         for current in self._subtree_locked():
             if current._cleanup_failure is not None:
                 return current._cleanup_failure
+        return None
+
+    @property
+    def cleanup_diagnostic(self) -> str | None:
+        """Return the first detailed diagnostic retained for unresolved cleanup."""
+        with self._lock:
+            return self._cleanup_diagnostic_locked()
+
+    def _cleanup_diagnostic_locked(self) -> str | None:
+        for current in self._subtree_locked():
+            if current._cleanup_diagnostic is not None:
+                return current._cleanup_diagnostic
         return None
 
     def _release_from_parent_if_idle(self) -> bool:
@@ -427,6 +440,21 @@ class Scope:
                     current._cleanup_failure = raw_reason
                 current = current._parent
 
+    def record_cleanup_diagnostic(self, diagnostic: str) -> None:
+        """Retain detailed cleanup facts without changing the first failure reason."""
+        raw_diagnostic: object = diagnostic
+        if (
+            not isinstance(raw_diagnostic, str)  # pyright: ignore[reportUnnecessaryIsInstance]
+            or not raw_diagnostic.strip()
+        ):
+            raise ValueError("cleanup diagnostic must be a non-empty string")
+        with self._lock:
+            current: Scope | None = self
+            while current is not None:
+                if current._cleanup_diagnostic is None:
+                    current._cleanup_diagnostic = raw_diagnostic
+                current = current._parent
+
     def create_child(self) -> Scope:
         """Create a nested scope that shares this Goal's protection lock."""
         with self._lock:
@@ -444,6 +472,7 @@ class Scope:
             child._next_generation = 0
             child._cleanup_deadline = self._cleanup_deadline
             child._cleanup_failure = None
+            child._cleanup_diagnostic = None
             child._released = False
             self._children.add(child)
             return child

@@ -50,7 +50,9 @@ class WorkspaceProject:
 
     @property
     def has_plugins(self) -> bool:
-        return any(self.plugins.values())
+        return any(
+            group in PLUGIN_GROUP_TYPES and entries for group, entries in self.plugins.items()
+        )
 
 
 @dataclass(frozen=True)

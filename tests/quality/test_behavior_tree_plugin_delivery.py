@@ -7,7 +7,10 @@ from copy import deepcopy
 from typing import Any
 
 import pytest
-from scripts.check_behavior_tree_plugin_delivery import validate_probe_summary
+from scripts.check_behavior_tree_plugin_delivery import (
+    validate_probe_summary,
+    validate_resource_probe_summary,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -107,3 +110,112 @@ def test_plugin_probe_validator_rejects_untrusted_or_incomplete_evidence(
             mode="good",
             expected_entries=_expected_entries(),
         )
+
+
+def _resource_summary(mode: str) -> dict[str, Any]:
+    return {
+        "mode": mode,
+        "python_version": "3.12.13",
+        "entry_points": (
+            [
+                {
+                    "name": "resource",
+                    "value": "command_platform_resource_bt_nodes:register_nodes",
+                    "distribution": "command-platform-resource-bt-nodes",
+                }
+            ]
+            if mode == "installed"
+            else []
+        ),
+        "module_origins": {
+            "command_platform_behavior_tree": (
+                "site-packages/command_platform_behavior_tree/__init__.py"
+            ),
+            **(
+                {
+                    "command_platform_resource_bt_nodes": (
+                        "site-packages/command_platform_resource_bt_nodes/__init__.py"
+                    )
+                }
+                if mode == "installed"
+                else {}
+            ),
+        },
+        "checks": {
+            "default_discovery": True,
+        }
+        if mode == "installed"
+        else {"entry_point_removed": True},
+    }
+
+
+@pytest.mark.parametrize("mode", ["installed", "uninstalled"])
+def test_resource_plugin_probe_validator_accepts_isolation_evidence(mode: str) -> None:
+    """Official resource-plugin evidence requires exact entry points and origins."""
+    validate_resource_probe_summary(_resource_summary(mode), mode=mode)
+
+
+def _break_resource_mode(summary: dict[str, Any]) -> None:
+    summary["mode"] = "other"
+
+
+def _break_resource_entries(summary: dict[str, Any]) -> None:
+    summary["entry_points"] = []
+
+
+def _break_resource_origin(summary: dict[str, Any]) -> None:
+    summary["module_origins"]["command_platform_resource_bt_nodes"] = (
+        "/workspace/src/command_platform_resource_bt_nodes/__init__.py"
+    )
+
+
+def _fail_resource_check(summary: dict[str, Any]) -> None:
+    summary["checks"]["default_discovery"] = False
+
+
+def _leave_resource_origin_after_uninstall(summary: dict[str, Any]) -> None:
+    summary["module_origins"]["command_platform_resource_bt_nodes"] = (
+        "site-packages/command_platform_resource_bt_nodes/__init__.py"
+    )
+
+
+@pytest.mark.parametrize(
+    ("mode", "mutate", "match"),
+    [
+        (
+            "installed",
+            _break_resource_mode,
+            "mode",
+        ),
+        (
+            "installed",
+            _break_resource_entries,
+            "entries",
+        ),
+        (
+            "installed",
+            _break_resource_origin,
+            "site-packages",
+        ),
+        (
+            "installed",
+            _fail_resource_check,
+            "checks",
+        ),
+        (
+            "uninstalled",
+            _leave_resource_origin_after_uninstall,
+            "uninstalled",
+        ),
+    ],
+)
+def test_resource_plugin_probe_validator_rejects_incomplete_evidence(
+    mode: str,
+    mutate: Callable[[dict[str, Any]], None],
+    match: str,
+) -> None:
+    """Missing discovery, unsafe origins, or failed checks cannot count as delivery."""
+    summary = _resource_summary(mode)
+    mutate(summary)
+    with pytest.raises(RuntimeError, match=match):
+        validate_resource_probe_summary(summary, mode=mode)

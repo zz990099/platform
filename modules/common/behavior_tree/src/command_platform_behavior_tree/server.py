@@ -6,11 +6,11 @@ import asyncio
 import inspect
 import math
 import time
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import suppress
 from enum import Enum
-from types import TracebackType
-from typing import Self
+from types import MappingProxyType, TracebackType
+from typing import Self, cast
 from uuid import UUID
 
 from google.protobuf import message
@@ -125,6 +125,7 @@ class BtActionServer[
         sleep: Sleep = asyncio.sleep,
         node_registry: NodeRegistry | None = None,
         bt_plugins: Sequence[str] | None = None,
+        dependencies: Mapping[str, object] | None = None,
     ) -> None:
         if not isinstance(node, Node):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("node must be a command_platform_sdk.Node")
@@ -134,6 +135,8 @@ class BtActionServer[
             _require_async_callback(on_loop, label="on_loop")
         if node_registry is not None and not isinstance(node_registry, NodeRegistry):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError("node_registry must be a NodeRegistry")
+        if dependencies is not None and not isinstance(dependencies, Mapping):  # pyright: ignore[reportUnnecessaryIsInstance]
+            raise TypeError("dependencies must be a mapping")
         _require_sync_callable(clock, label="clock")
         _require_async_callback(sleep, label="sleep")
 
@@ -156,10 +159,21 @@ class BtActionServer[
             cleanup_timeout_s,
             label="cleanup_timeout_s",
         )
+        validated_dependencies: dict[str, object] = {}
+        raw_dependencies: Mapping[object, object] = (
+            {} if dependencies is None else cast(Mapping[object, object], dependencies)
+        )
+        for raw_name, value in raw_dependencies.items():
+            if not isinstance(raw_name, str) or not raw_name.strip():
+                raise ValueError("dependency names must be non-empty strings")
+            if raw_name in {"node", NODE_RUNTIME_DEPENDENCY}:
+                raise ValueError(f"dependency name {raw_name!r} is reserved by BtActionServer")
+            validated_dependencies[raw_name] = value
 
         _ = asyncio.get_running_loop()
         self._node = node
         self._node_runtime = NodeRuntime(node)
+        self._dependencies = MappingProxyType(validated_dependencies)
         self._action_spec = action_spec
         self._on_goal = on_goal
         self._on_completion = on_completion
@@ -311,6 +325,7 @@ class BtActionServer[
             dependencies={
                 "node": self._node,
                 NODE_RUNTIME_DEPENDENCY: self._node_runtime,
+                **self._dependencies,
             },
             cleanup_timeout_s=self._cleanup_timeout_s,
             external_stop_requested=lambda: goal_context.stop_requested,
@@ -444,6 +459,9 @@ class BtActionServer[
             stop_reason = goal_context.stop_reason
             if not cleanup_ok:
                 cleanup_reason = execution.scope.cleanup_failure_reason or "CLEANUP_TIMEOUT"
+                diagnostic = execution.scope.cleanup_diagnostic
+                if diagnostic is not None and diagnostic not in cleanup_reason:
+                    cleanup_reason = f"{cleanup_reason}|{diagnostic}"
                 return Outcome.aborted(
                     cleanup_reason,
                     result=completion_result,

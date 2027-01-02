@@ -26,6 +26,7 @@ MEMBER_DISTRIBUTIONS = {
     "modules/device_manager/contracts": "command-platform-device-contracts",
     "modules/device_manager/devkit": "command-platform-device-devkit",
     "modules/device_manager/server": "command-platform-device-manager",
+    "modules/resource_manager/bt_nodes": "command-platform-resource-bt-nodes",
     "modules/resource_manager/contracts": "command-platform-resource-contracts",
     "modules/resource_manager/server": "command-platform-resource-manager",
     "modules/task_control/contracts": "command-platform-task-contracts",
@@ -192,6 +193,53 @@ def test_behavior_tree_importing_background_custodian_is_rejected(tmp_path: Path
     result = run_script(tmp_path, source_file)
     assert result.returncode == 1
     assert "forbidden import symbol 'py_trees.trees.BehaviourTree'" in result.stderr
+
+
+def test_resource_bt_nodes_importing_public_dependencies_is_allowed(tmp_path: Path) -> None:
+    """The resource plugin may use public behavior-tree, SDK, and contract packages."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "resource_manager"
+        / "bt_nodes"
+        / "src"
+        / "command_platform_resource_bt_nodes"
+        / "good.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "from command_platform.common.v1 import task_pb2\n"
+        "from command_platform.resources.v1 import resource_pb2\n"
+        "from command_platform_behavior_tree import NodeSpec\n"
+        "from command_platform_sdk import Node\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 0, result.stderr
+
+
+def test_resource_bt_nodes_importing_server_or_other_domain_is_rejected(tmp_path: Path) -> None:
+    """The resource plugin must not depend on business Core or other domain contracts."""
+    source_file = (
+        tmp_path
+        / "modules"
+        / "resource_manager"
+        / "bt_nodes"
+        / "src"
+        / "command_platform_resource_bt_nodes"
+        / "bad.py"
+    )
+    source_file.parent.mkdir(parents=True)
+    source_file.write_text(
+        "import resource_manager\nfrom command_platform.devices.v1 import device_pb2\n",
+        encoding="utf-8",
+    )
+
+    result = run_script(tmp_path, source_file)
+    assert result.returncode == 1
+    assert "forbidden import root 'resource_manager'" in result.stderr
+    assert "forbidden import module 'command_platform.devices'" in result.stderr
 
 
 def test_action_utils_importing_sdk_is_allowed(tmp_path: Path) -> None:
