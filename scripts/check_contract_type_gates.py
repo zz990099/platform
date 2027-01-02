@@ -30,6 +30,7 @@ from command_platform.resources.v1 import resource_pb2
 from command_platform.resources.v1.bindings import RESOURCE_SERVICE_BINDINGS
 from command_platform.tasks.v1 import task_control_pb2, task_pb2 as task_contract_pb2
 from command_platform.tasks.v1.bindings import TASK_CONTROL_SERVICE_BINDINGS
+from command_platform.web.v1 import gateway_pb2
 from command_platform_sdk import ActionSpec, ServiceHandler, ServiceSpec
 
 compute_method = (
@@ -132,6 +133,7 @@ assert task_control_pb2.ListTasksRequest.LIMIT_FIELD_NUMBER == 3
 assert move_to_pb2.MoveToParams.DESCRIPTOR.full_name == (
     "command_platform.builtin_tasks.v1.MoveToParams"
 )
+assert gateway_pb2.GatewayEvent.PAYLOAD_FIELD_NUMBER == 2
 assert handler is handle_ping
 """
 
@@ -330,6 +332,7 @@ def run_sample_suite(temporary_root: Path) -> dict[str, list[str]]:
             str(ROOT / "modules" / "resource_manager" / "contracts" / "src"),
             str(ROOT / "modules" / "task_control" / "contracts" / "src"),
             str(ROOT / "modules" / "task_control" / "tasks" / "builtin" / "contracts" / "src"),
+            str(ROOT / "modules" / "web_gateway" / "contracts" / "src"),
         ],
     }
     config_path = temporary_root / "pyrightconfig.json"

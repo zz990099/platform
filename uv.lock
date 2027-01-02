@@ -27,6 +27,7 @@ members = [
     "command-platform-task-control",
     "command-platform-task-devkit",
     "command-platform-web-gateway",
+    "command-platform-web-gateway-contracts",
     "command-platform-workspace",
 ]
 
@@ -510,6 +511,23 @@ requires-dist = [
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "uvicorn", specifier = "==0.58.0" },
     { name = "websockets", specifier = "==17.4" },
+]
+
+[[package]]
+name = "command-platform-web-gateway-contracts"
+version = "0.1.0"
+source = { editable = "modules/web_gateway/contracts" }
+dependencies = [
+    { name = "command-platform-common-contracts" },
+    { name = "command-platform-device-contracts" },
+    { name = "protobuf" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "command-platform-common-contracts", editable = "modules/common/contracts" },
+    { name = "command-platform-device-contracts", editable = "modules/device_manager/contracts" },
+    { name = "protobuf", specifier = "==7.37.1" },
 ]
 
 [[package]]

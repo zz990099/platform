@@ -490,10 +490,11 @@ class TaskManager:
                 "SubmitTaskRequest.params is required",
             )
         expected_name = _descriptor_of(definition.params_type).full_name
-        if request.params.TypeName() != expected_name:
+        expected_url = f"type.googleapis.com/{expected_name}"
+        if request.params.type_url != expected_url:
             raise TaskControlError(
                 TaskControlReason.INVALID_TASK_PARAMS,
-                f"params type {request.params.TypeName()!r} does not match {expected_name!r}",
+                f"params Any type_url {request.params.type_url!r} must be {expected_url!r}",
             )
         decoded: message.Message = definition.params_type()
         try:

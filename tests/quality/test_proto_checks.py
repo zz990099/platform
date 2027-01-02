@@ -18,6 +18,7 @@ EXPECTED_PROTO_MODULES = (
     "modules/resource_manager/contracts/proto",
     "modules/task_control/contracts/proto",
     "modules/task_control/tasks/builtin/contracts/proto",
+    "modules/web_gateway/contracts/proto",
     "applications/inspection/contracts/proto",
     "examples/phase1/contracts/proto",
     "modules/device_manager/adapters/mock/proto",
@@ -55,7 +56,7 @@ def test_real_proto_inventory_and_descriptors_cover_every_logical_file(tmp_path:
     inventories = check_protos.inventory_proto_modules(ROOT)
     assert [inventory.module for inventory in inventories] == list(EXPECTED_PROTO_MODULES)
     logical = {name for inventory in inventories for name in inventory.files}
-    assert len(logical) == 16
+    assert len(logical) == 17
     descriptors = check_protos.descriptor_inventory(
         ROOT,
         logical,
@@ -65,6 +66,10 @@ def test_real_proto_inventory_and_descriptors_cover_every_logical_file(tmp_path:
     assert (
         "command_platform.devices.v1.Navigation"
         in descriptors.files["command_platform/devices/v1/navigation.proto"]
+    )
+    assert (
+        "command_platform.web.v1.GatewayEvent"
+        in descriptors.files["command_platform/web/v1/gateway.proto"]
     )
 
 
@@ -163,6 +168,64 @@ def test_action_feedback_option_change_is_rejected(tmp_path: Path) -> None:
     )
     errors = check_action_options.compare_contents(baseline_descriptors, current_descriptors)
     assert any("feedback_type changed" in error for error in errors)
+
+
+@pytest.mark.parametrize(
+    ("original", "replacement", "expected"),
+    [
+        (
+            "  string scenario_id = 1;\n",
+            "",
+            'Previously present field "1" with name "scenario_id"',
+        ),
+        (
+            "  optional string field = 3;\n",
+            "  string field = 3;\n",
+            'changed cardinality from "optional with explicit presence"',
+        ),
+    ],
+)
+def test_web_gateway_contract_field_and_presence_breaks_are_rejected(
+    tmp_path: Path,
+    original: str,
+    replacement: str,
+    expected: str,
+) -> None:
+    """Removing a Web field or explicit presence option is rejected by FILE breaking."""
+    baseline = tmp_path / "web-baseline"
+    current = tmp_path / "web-current"
+    for destination in (baseline, current):
+        destination.mkdir()
+        shutil.copy2(ROOT / "buf.yaml", destination / "buf.yaml")
+        for module in EXPECTED_PROTO_MODULES:
+            shutil.copytree(ROOT / module, destination / module)
+
+    gateway = (
+        current
+        / "modules"
+        / "web_gateway"
+        / "contracts"
+        / "proto"
+        / "command_platform"
+        / "web"
+        / "v1"
+        / "gateway.proto"
+    )
+    text = gateway.read_text(encoding="utf-8")
+    assert original in text
+    gateway.write_text(text.replace(original, replacement, 1), encoding="utf-8")
+
+    comparison, counts = check_protos.prepare_comparison_workspace(
+        current,
+        baseline,
+        temporary_root=tmp_path / "comparison",
+    )
+    with pytest.raises(
+        check_protos.ProtoCheckError,
+        match="buf breaking for modules/web_gateway/contracts/proto failed",
+    ) as exc_info:
+        check_protos.run_buf_breaking(current, comparison, counts)
+    assert expected in str(exc_info.value)
 
 
 def test_normal_baseline_still_rejects_field_deletion(tmp_path: Path) -> None:

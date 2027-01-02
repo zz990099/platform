@@ -62,6 +62,14 @@ modules:
       use:
         - FILE
 
+  - path: modules/web_gateway/contracts/proto
+    lint:
+      use:
+        - STANDARD
+    breaking:
+      use:
+        - FILE
+
   - path: applications/inspection/contracts/proto
     lint:
       use:

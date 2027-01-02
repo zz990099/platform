@@ -76,6 +76,18 @@ plugins:
   - protoc_builtin: python
     protoc_path: scripts/protoc
     strategy: all
+    out: modules/web_gateway/contracts/src
+    types:
+      - command_platform.web.**
+  - protoc_builtin: pyi
+    protoc_path: scripts/protoc
+    strategy: all
+    out: modules/web_gateway/contracts/src
+    types:
+      - command_platform.web.**
+  - protoc_builtin: python
+    protoc_path: scripts/protoc
+    strategy: all
     out: applications/inspection/contracts/src
     types:
       - command_platform.inspection.**

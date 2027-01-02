@@ -1,0 +1,12 @@
+version: v2
+
+plugins:
+  - local: ./web/node_modules/.bin/protoc-gen-es
+    out: web/src/generated
+    opt:
+      - target=ts
+    include_imports: true
+    types:
+      - command_platform.web.**
+      - command_platform.tasks.**
+      - command_platform.builtin_tasks.**

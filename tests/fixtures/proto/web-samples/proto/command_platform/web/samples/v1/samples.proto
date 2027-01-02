@@ -1,0 +1,20 @@
+syntax = "proto3";
+
+package command_platform.web.samples.v1;
+
+import "google/protobuf/any.proto";
+
+message Empty {}
+
+message BoundarySamples {
+  uint64 revision = 1;
+  optional bool accepted = 2;
+  optional string label = 3;
+  oneof selection {
+    string local_id = 4;
+    string geo_id = 5;
+  }
+  string text = 6;
+  repeated string items = 7;
+  google.protobuf.Any payload = 8;
+}
